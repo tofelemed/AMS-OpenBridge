@@ -14,6 +14,13 @@ public static class TransientReads
     public static readonly IReadOnlyList<TimeSpan> Backoff =
         new[] { TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(120) };
 
+    private static long _retries;
+    private static long _exhausted;
+
+    /// <summary>CHG-228 Task 6.1e (/health): retries made so far and reads that failed after the last retry.</summary>
+    public static (long Retries, long Exhausted) Snapshot() =>
+        (Interlocked.Read(ref _retries), Interlocked.Read(ref _exhausted));
+
     public static bool IsTransient(Exception ex, CancellationToken ct) => ex switch
     {
         OperationCanceledException => !ct.IsCancellationRequested,   // an HttpClient timeout, not a host stop
@@ -32,8 +39,14 @@ public static class TransientReads
         for (var attempt = 0; ; attempt++)
         {
             try { return await read(); }
-            catch (Exception ex) when (attempt < Backoff.Count && IsTransient(ex, ct))
+            catch (Exception ex) when (IsTransient(ex, ct))
             {
+                if (attempt >= Backoff.Count)
+                {
+                    Interlocked.Increment(ref _exhausted);
+                    throw;
+                }
+                Interlocked.Increment(ref _retries);
                 log.LogWarning("Backfill: {What} failed ({Message}); trying again in {Seconds} s (attempt {Attempt} of {Max})",
                     what, ex.Message, Backoff[attempt].TotalSeconds, attempt + 2, Backoff.Count + 1);
                 await clock.DelayAsync(Backoff[attempt], ct);

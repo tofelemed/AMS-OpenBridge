@@ -55,6 +55,7 @@ builder.Services.AddBackfillRuns(); // CHG-228 Task 1.5: preview, run register, 
 builder.Services.AddBackfillRollupAndRunEvents(); // CHG-228 Task 1.5b: real 1m rollup rebuild + cplm-api run events
 builder.Services.AddLateSampleRouting(); // CHG-228 Task 1.7: late live messages take the backfill path
 Traverse.IngestionService.Backfill.Gaps.AutoBackfillWiring.AddDataGapAutomation(builder.Services); // CHG-236 5.1-5.2: gaps + auto backfill
+Traverse.IngestionService.Health.IngestionHealthWiring.AddIngestionHealthReport(builder.Services); // CHG-228 / CHG-236 Task 6.1e: backfill, lateRouting and gaps on /health
 // v2.5 (1H.2): the Instrumental NE107 health plane has its own producer and DLQ.
 builder.Services.AddSingleton<Traverse.IngestionService.Health.IInstrumentalHealthSink, Traverse.IngestionService.Health.InstrumentalHealthProducer>();
 builder.Services.AddHttpClient(); // IHttpClientFactory for the registry client
@@ -96,7 +97,8 @@ static string HostOf(string url)
 }
 
 // ── GET /health ─────────────────────────────────────────────────────────────
-app.MapGet("/health", async (NpgsqlDataSource dataSource, SubscriberStatusRegistry statusRegistry) =>
+app.MapGet("/health", async (NpgsqlDataSource dataSource, SubscriberStatusRegistry statusRegistry,
+    Traverse.IngestionService.Health.IngestionHealthReport report, CancellationToken ct) =>
 {
     var checks = new Dictionary<string, object>();
     var healthy = true;
@@ -134,9 +136,12 @@ app.MapGet("/health", async (NpgsqlDataSource dataSource, SubscriberStatusRegist
     }
 
     var overall = healthy ? "Healthy" : "Degraded";
+    // CHG-228 / CHG-236 Task 6.1e: informational parts; they never change the status code. Never throws.
+    var parts = await report.BuildAsync(ct);
+    var body = new { status = overall, checks, backfill = parts.Backfill, lateRouting = parts.LateRouting, gaps = parts.Gaps };
     return healthy
-        ? Results.Json(new { status = overall, checks })
-        : Results.Json(new { status = overall, checks }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        ? Results.Json(body)
+        : Results.Json(body, statusCode: StatusCodes.Status503ServiceUnavailable);
 });
 
 app.UseHttpMetrics();

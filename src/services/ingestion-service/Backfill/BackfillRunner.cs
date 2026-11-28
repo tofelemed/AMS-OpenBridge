@@ -54,6 +54,15 @@ public sealed class BackfillRunner : BackgroundService
         _log = log;
     }
 
+    private volatile RunState? _current;
+
+    /// <summary>Task 6.1e (/health): the run being driven right now (state and counts as of this moment), or null.</summary>
+    public Health.ActiveRunInfo? ActiveRun() => _current is { } r
+        ? new Health.ActiveRunInfo(r.Id, r.State, r.Row.Trigger, BackfillTime.Iso(r.Row.FromMs), BackfillTime.Iso(r.Row.ToMs),
+            r.Row.LoopIds.Length, r.Read, r.Published, r.Skipped,
+            BackfillTime.Iso(r.StartedAt.UtcDateTime))
+        : null;
+
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
         while (!stop.IsCancellationRequested)
@@ -78,7 +87,8 @@ public sealed class BackfillRunner : BackgroundService
     {
         var row = await _store.NextRunnableAsync(ct);
         if (row is null) return false;
-        var run = new RunState(row);
+        var run = new RunState(row) { StartedAt = _clock.UtcNow };
+        _current = run;
         try
         {
             await DriveAsync(run, ct);
@@ -89,6 +99,10 @@ public sealed class BackfillRunner : BackgroundService
             _log.LogError(ex, "Backfill {Id} failed in {State}", run.Id, run.State);
             await _store.TryTransitionAsync(run.Id, run.State, BackfillStates.Failed, ex.Message, CancellationToken.None);
             await DrainAsync(run.Publisher, CancellationToken.None);
+        }
+        finally
+        {
+            _current = null;
         }
         // A run still VERIFYING after its pass (LOADED could not be stored) is taken again after the poll delay, not at
         // once, so a failing database is not hammered with announcements.
@@ -272,6 +286,7 @@ public sealed class BackfillRunner : BackgroundService
         public Guid Id => Row.BackfillId;
         public string State { get; set; }
         public BackfillCursor Cursor { get; }
+        public DateTimeOffset StartedAt { get; init; }
         public long Read { get; set; }
         public long Published { get; set; }
         public long Skipped { get; set; }

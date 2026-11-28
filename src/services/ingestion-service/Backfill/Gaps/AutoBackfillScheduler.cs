@@ -108,6 +108,28 @@ public sealed class AutoBackfillScheduler : BackgroundService
     /// <summary>One check (tests call it directly). Throws when the gap register or the loop registry cannot be read.</summary>
     public async Task CheckOnceAsync(CancellationToken ct)
     {
+        try
+        {
+            await CheckCoreAsync(ct);
+            LastError = null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            LastError = Traverse.IngestionService.Health.HealthText.Describe(ex);   // Task 6.1e: shown on /health
+            throw;
+        }
+        finally
+        {
+            LastPassAt = _clock.UtcNow;
+        }
+    }
+
+    /// <summary>Task 6.1e (/health): when the last check ended, and why it failed (null after a good one).</summary>
+    public DateTimeOffset? LastPassAt { get; private set; }
+    public string? LastError { get; private set; }
+
+    private async Task CheckCoreAsync(CancellationToken ct)
+    {
         var now = _clock.UtcNow;
         // Merged first: following a run must not act on a row a merge replaced (review Important 2).
         await MergeReplacedAsync(ct);

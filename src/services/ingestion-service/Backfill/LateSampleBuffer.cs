@@ -92,6 +92,12 @@ internal sealed class LateSampleBuffer
         lock (_gate) return _lanes.Where(kv => kv.Value.Queue.Count > 0).Select(kv => kv.Key).ToList();
     }
 
+    /// <summary>Task 6.1e (/health): samples waiting across all loops.</summary>
+    public long TotalWaiting()
+    {
+        lock (_gate) return _lanes.Values.Sum(l => (long)l.Queue.Count);
+    }
+
     public int Waiting(string loopId)
     {
         lock (_gate) return _lanes.TryGetValue(loopId, out var lane) ? lane.Queue.Count : 0;

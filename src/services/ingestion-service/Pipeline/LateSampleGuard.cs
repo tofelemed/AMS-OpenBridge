@@ -24,6 +24,8 @@ public static class LateOutcomes
     public const string Routed = "routed";
     public const string TooOld = "too_old";
     public const string BufferFull = "buffer_full";
+    /// <summary>Every outcome label (Task 6.1e: /health lists them all).</summary>
+    public static readonly string[] All = { Routed, TooOld, BufferFull };
 }
 
 /// <summary>

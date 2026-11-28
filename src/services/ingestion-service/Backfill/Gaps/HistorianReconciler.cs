@@ -69,6 +69,33 @@ public sealed class HistorianReconciler : BackgroundService
     /// <summary>One check of every live loop source (tests call it directly). Returns the gap rows written.</summary>
     public async Task<int> RunOnceAsync(CancellationToken ct)
     {
+        try
+        {
+            var written = await RunCoreAsync(ct);
+            LastResult = $"{written} gap row(s) recorded" + (_skippedSources > 0 ? $"; {_skippedSources} source(s) skipped" : "");
+            LastError = null;
+            return written;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            LastError = Traverse.IngestionService.Health.HealthText.Describe(ex);   // Task 6.1e: shown on /health
+            throw;
+        }
+        finally
+        {
+            LastRunAt = _clock.UtcNow;
+        }
+    }
+
+    /// <summary>Task 6.1e (/health): when the last run ended, what it recorded, and why it failed (null after a good one).</summary>
+    public DateTimeOffset? LastRunAt { get; private set; }
+    public string? LastResult { get; private set; }
+    public string? LastError { get; private set; }
+    private int _skippedSources;
+
+    private async Task<int> RunCoreAsync(CancellationToken ct)
+    {
+        _skippedSources = 0;
         var (from, to) = ReconcileRules.Range(_clock.UtcNow.ToUnixTimeMilliseconds(), _options.Days);
         var active = (await _registry.LoopsAsync(ct)).Where(l => l.IsActive).Select(l => l.LoopId)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -82,6 +109,7 @@ public sealed class HistorianReconciler : BackgroundService
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
+                _skippedSources++;
                 _log.LogWarning(ex, "Daily historian check: source {Source} skipped: {Message}", source.SourceId, ex.Message);
             }
         }

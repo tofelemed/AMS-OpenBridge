@@ -70,6 +70,13 @@ public sealed class LateSampleRouter : BackgroundService, ILateSampleRouter
         _buffer = new LateSampleBuffer(options.MaxBufferedPerLoop);
     }
 
+    /// <summary>Task 6.1e (/health): open late-runs (0 or 1), when the open one began, and the samples waiting.</summary>
+    public (int OpenRuns, DateTimeOffset? OpenedAt, long Buffered) Status()
+    {
+        var run = _run;
+        return (run is null ? 0 : 1, run?.OpenedAt, _buffer.TotalWaiting());
+    }
+
     public int MaxAgeDays => _backfill.MaxAgeDays;
     public Guid? OpenRunId => _run?.Id;
     public int Pending(string loopId) => _buffer.Waiting(loopId);

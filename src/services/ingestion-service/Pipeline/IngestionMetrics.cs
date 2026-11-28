@@ -67,6 +67,9 @@ public static class IngestionMetrics
     public static void BackfillRollupFailed() => BackfillRollupFailures.Inc();
     public static void LateSample(string outcome, double count = 1) => LateSamples.WithLabels(outcome).Inc(count);
     internal static double LateSampleCount(string outcome) => LateSamples.WithLabels(outcome).Value;   // tests
+    /// <summary>CHG-228 Task 6.1e: the late-sample counters by outcome, for /health.</summary>
+    public static IReadOnlyDictionary<string, double> LateSampleCounts() =>
+        LateOutcomes.All.ToDictionary(o => o, o => LateSamples.WithLabels(o).Value);
     public static void JoinerActiveLoops(string source, int count) => ActiveLoops.WithLabels(source).Set(count);
 
     /// <summary>Publish the fleet roll-up. Alert on `held` climbing: it means the OT
