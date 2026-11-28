@@ -9,6 +9,7 @@
 # NOT submitted here:
 #   - CplmGateStreamJob        (legacy monolith; would double-produce gate results)
 #   - CplmHistoricalReplayJob  (on-demand batch, per-request job name)
+#   - backfill.CplmBackfillRecalcJob (CHG-232: batch, submitted by cplm-api per backfill segment, per-run job name)
 #   - LoopLiveRbeJob           (Phase 6; produces to traverse.cpa.live.loop.metrics — its own topic,
 #                               kept apart from LiveStateJob's traverse.live.metrics)
 set -euo pipefail

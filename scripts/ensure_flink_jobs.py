@@ -135,6 +135,8 @@ CORE_JOBS: tuple[FlinkJobSpec, ...] = (
     # clpm.normalized.samples.v1. Do NOT add CplmGateStreamJob (legacy monolith —
     # would double-produce gate results) or CplmHistoricalReplayJob (on-demand
     # batch with a per-request name that defeats name-based reconciliation).
+    # CHG-232: nor backfill.CplmBackfillRecalcJob - cplm-api submits it per backfill
+    # segment ("AMS - CPLM Backfill Recalculation [<run>]"), BATCH, and it ends.
 )
 # CHG-102 5a: PLANT_TIME_ZONE (default local) resolved on this host - see plant_time_zone.py
 PLANT_TIME_ZONE = resolve_plant_time_zone()

@@ -64,6 +64,9 @@ $allowedTopics = @(
 $cplmRetention30d = "2592000000"
 $ensureTopics = @(
     @{ Name = "traverse.cpa.loop.samples.v1"; Partitions = 16; Config = "retention.ms=$retentionMs,segment.ms=$segmentMs,cleanup.policy=delete,min.insync.replicas=$minIsr,compression.type=lz4" },
+    # CHG-228 data-gap backfill: samples (3 d) and run events (30 d). Ensure-only, like the live samples topic.
+    @{ Name = "traverse.cpa.loop.samples.backfill.v1"; Partitions = 16; Config = "retention.ms=259200000,segment.ms=$segmentMs,cleanup.policy=delete,min.insync.replicas=$minIsr,compression.type=lz4" },
+    @{ Name = "traverse.cpa.backfill.runs.v1"; Partitions = 1; Config = "retention.ms=$cplmRetention30d,segment.ms=$segmentMs,cleanup.policy=delete,min.insync.replicas=$minIsr,compression.type=lz4" },
     # OT ingestion dead letters (ingestion-service subscriber): quarantined MQTT
     # messages with reason codes. The -dlq suffix keys the DlqReceivingMessages
     # Prometheus alert and scripts/replay-kafka-dlq.ps1. Ensure-only: evidence.
@@ -73,6 +76,8 @@ $ensureTopics = @(
     @{ Name = "traverse.cpa.clpm.gate.results.v1"; Partitions = 8; Config = "retention.ms=259200000,segment.ms=$segmentMs,cleanup.policy=delete,min.insync.replicas=$minIsr" },
     # v2.5 (Task 1D.4): fast G10/G11 condition events (OPEN/UPDATE/CLOSED, keyed by loop_id).
     @{ Name = "traverse.cpa.clpm.condition.v1"; Partitions = 8; Config = "retention.ms=$retentionMs,segment.ms=$segmentMs,cleanup.policy=delete,min.insync.replicas=$minIsr" },
+    # CHG-235 (ruling 28 Nov): recalculated conditions after a backfill (purpose BACKFILL), read ONLY by cplm-api; 3 d, lz4.
+    @{ Name = "traverse.cpa.clpm.condition.backfill.v1"; Partitions = 8; Config = "retention.ms=259200000,segment.ms=$segmentMs,cleanup.policy=delete,min.insync.replicas=$minIsr,compression.type=lz4" },
     # v2.5 (Task 1G.3): evidence manifests + chunks (<= 256 KiB gzip, base64 in JSON), keyed by method_run_id; 6 h (plant floor, 2026-09-25).
     @{ Name = "traverse.cpa.clpm.gate.evidence.v1"; Partitions = 8; Config = "retention.ms=21600000,segment.ms=$segmentMs,cleanup.policy=delete,max.message.bytes=1048576,min.insync.replicas=$minIsr" },
     # CHG-102 5c: on-demand evaluation requests (cplm-api -> CplmOnDemandEvaluationJob, keyed by loop_id) and their
@@ -81,6 +86,8 @@ $ensureTopics = @(
     @{ Name = "traverse.cpa.clpm.evaluation.status.v1"; Partitions = 2; Config = "retention.ms=259200000,segment.ms=$segmentMs,cleanup.policy=delete,min.insync.replicas=$minIsr" },
     # v2.5 (Task 2B.1): G12 response results (one record per captured event), keyed by loop_id; 3 d.
     @{ Name = "traverse.cpa.clpm.response.results.v1"; Partitions = 8; Config = "retention.ms=259200000,segment.ms=$segmentMs,cleanup.policy=delete,min.insync.replicas=$minIsr" },
+    # CHG-235 (ruling 28 Nov): recalculated System Response events after a backfill (purpose BACKFILL), read ONLY by cplm-api; 3 d, lz4.
+    @{ Name = "traverse.cpa.clpm.response.results.backfill.v1"; Partitions = 8; Config = "retention.ms=259200000,segment.ms=$segmentMs,cleanup.policy=delete,min.insync.replicas=$minIsr,compression.type=lz4" },
     # v2.5 (Task 1H.2): Instrumental NE107 health observations (gateway-wrapped, keyed by device_id; 3 d) and their DLQ.
     @{ Name = "traverse.cpa.instrument.health.v1"; Partitions = 8; Config = "retention.ms=259200000,segment.ms=$segmentMs,cleanup.policy=delete,min.insync.replicas=$minIsr" },
     @{ Name = "traverse.ingestion.health-dlq"; Partitions = 2; Config = "retention.ms=259200000,segment.ms=$segmentMs,cleanup.policy=delete,min.insync.replicas=$minIsr" },

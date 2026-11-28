@@ -1066,6 +1066,17 @@ services:
       # calls itself - service principal scope stays empty.
       Auth__ServiceKey: ${TRAVERSE_SERVICE_KEY:?TRAVERSE_SERVICE_KEY must be set (generate with openssl rand -hex 24)}
       Auth__ServicePermissions: ""
+      # CHG-228: OUR IoTDB, for the backfill runner (hour counts before/after a load) and the 1m rollup rebuild.
+      # Same .env values as cplm-api / ams-api; without them the code falls back to root/root and root.site1.cpm.
+      IotDb__RestUrl:        http://iotdb:8181
+      IotDb__Username:       ${IOTDB_USER:-root}
+      IotDb__Password:       ${IOTDB_PASSWORD:?IOTDB_PASSWORD must be set}
+      IotDb__LoopRootPrefix: ${LOOP_ROOT_PREFIX:-root.site1.cpm}
+      # Rebuild {KpiDb}.m1 over a backfilled range: the same switches as iotdb-init (ROLLUP_1M / KPI_DB).
+      Backfill__Rollup1m:    ${IOTDB_ROLLUP_1M:-true}
+      # The m1 tree and its continuous query exist only on layout v2: the rebuild runs on v2 only (default v1, as everywhere).
+      Backfill__IotDbLayout: ${IOTDB_LAYOUT:-v1}
+      Backfill__KpiDb:       ${IOTDB_KPI_DB:-root.hdpe.kpi}
     # No published port - reachable only through the gateway (8081) / compose network.
     networks:
       ams-backend:
@@ -1447,6 +1458,8 @@ services:
       # CHG-106: the local time the plant day starts (HH:MM, a whole quarter hour; 06:00 for 06:00 / 18:00 shifts).
       # The SAME value goes to the Flink submitters below, so KPI days and evidence boundaries stay on one clock.
       Cpm__PlantDayStart:      ${PLANT_DAY_START:-00:00}
+      # CHG-233 (3.4c): the backfill recalculation job gets the live jobs' evidence boundary kinds (empty = none)
+      Cplm__Backfill__EvidenceBoundaryKinds: ${CPLM_EVIDENCE_BOUNDARY_KINDS-12h,24h}
       # Platform auth (RBAC): validate RS256 tokens from auth-service; X-Service-Key authenticates
       # internal service-to-service calls that carry no user token.
       Auth__JwksUrl:   http://auth-service:3002/api/auth/.well-known/jwks.json
