@@ -39,6 +39,13 @@ public sealed partial class PostgresEvidenceBlobStore : IEvidenceBlobStore
 
     public PostgresEvidenceBlobStore([FromKeyedServices("cplm")] NpgsqlDataSource db) => _db = db;
 
+    /// <summary>N-1: the manifest's own validation - raised before any database call.</summary>
+    internal static void ValidateManifest(JsonElement m)
+    {
+        if (!Guid.TryParse(S(m, "evidence_id"), out _) || !Guid.TryParse(S(m, "method_run_id"), out _))
+            throw new ArgumentException("manifest without a valid evidence_id / method_run_id");
+    }
+
     private static string? S(JsonElement e, string n) =>
         e.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
     private static long L(JsonElement e, string n) =>
@@ -46,11 +53,16 @@ public sealed partial class PostgresEvidenceBlobStore : IEvidenceBlobStore
 
     public async Task<Guid?> UpsertManifestAsync(JsonElement m, CancellationToken ct)
     {
-        if (!Guid.TryParse(S(m, "evidence_id"), out var evidenceId) || !Guid.TryParse(S(m, "method_run_id"), out _))
-            throw new ArgumentException("manifest without a valid evidence_id / method_run_id");
-        var retentionClass = RetentionClassOf(m);
+        // N-1: all payload reads (validation, retention class, run id, a dry-run bind) before the connection opens
+        var (evidenceId, retentionClass, analysisRunId) = RecordRejectedException.Parse(() =>
+        {
+            ValidateManifest(m);
+            var id = Guid.Parse(S(m, "evidence_id")!);
+            using var probe = new NpgsqlCommand();
+            BindManifest(probe, m, id);
+            return (id, RetentionClassOf(m), AnalysisRunOf(m));
+        });
         var reconstruct = retentionClass == "STANDARD";
-        var analysisRunId = AnalysisRunOf(m);
         await using var conn = await _db.OpenConnectionAsync(ct);
         // the stale-chunk DELETE and the upsert are ONE transaction; the manifest row is locked first so a chunk insert
         // (FK key-share lock) cannot slip between them (CHG-076)

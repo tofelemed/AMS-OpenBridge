@@ -1480,8 +1480,10 @@ services:
     networks:
       - ams-backend
     healthcheck:
-      # /health verifies current_database()=traverse_cplm, so use it rather than a bare TCP probe.
-      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/5000 && printf \"GET /health HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q Healthy <&3' || exit 1"]
+      # /health verifies current_database()=traverse_cplm, so use it rather than a bare TCP probe. Status-based (CHG-238 N-4):
+      # healthy only on HTTP 200, whatever the body says - the 503 body is large and a 200 may read Degraded. The image has no
+      # curl or wget, only bash: read the status line. ($$ is compose's escape for $.)
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/5000 && printf \"GET /health HTTP/1.0\\r\\n\\r\\n\" >&3 && read -r s <&3 && [[ $${s} == *\" 200 \"* ]]' || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5

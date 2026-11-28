@@ -201,7 +201,8 @@ public sealed class CplmResultConsumerService : BackgroundService
             return false;
         }
 
-        var loopId = GetString(root, "loop_id") ?? GetString(root, "tagId");
+        // N-1: every read of the record's own payload happens here, before the connection opens (a dry-run bind included)
+        var loopId = RecordRejectedException.Parse(() => GetString(root, "loop_id") ?? GetString(root, "tagId"));
         if (string.IsNullOrWhiteSpace(loopId))
         {
             _logger.LogWarning("Gate result without loop_id/tagId skipped: {Snippet}", Snippet(json));
@@ -212,7 +213,7 @@ public sealed class CplmResultConsumerService : BackgroundService
         // (NOT NULL). Without this check a missing/zero windowEndMs threw on
         // insert, the offset was never stored, and the 2s retry loop wedged all
         // three result streams on one message. Skip + advance, loudly.
-        if (!HasUsableWindowEnd(root))
+        if (!RecordRejectedException.Parse(() => HasUsableWindowEnd(root)))
         {
             _logger.LogError("Gate result with missing/invalid windowEndMs skipped (loop {LoopId}): {Snippet}",
                 loopId, Snippet(json));
@@ -223,7 +224,8 @@ public sealed class CplmResultConsumerService : BackgroundService
         // place with a revision, or skipped, in one transaction (Services/Backfill/BackfillGateRule.cs). CHG-238: a transient
         // database error is thrown (the retry reads the row again); a row the database refuses for good is logged and counted
         // there (/health, backfill.failed) and skipped here, as is a row without its run id.
-        if (Traverse.CplmApi.Services.Backfill.BackfillGateRule.IsBackfill(GetString(root, "purpose")))
+        RecordRejectedException.Parse(() => { using var probe = new NpgsqlCommand(); BindGateParameters(probe, root, loopId, json); });
+        if (RecordRejectedException.Parse(() => Traverse.CplmApi.Services.Backfill.BackfillGateRule.IsBackfill(GetString(root, "purpose"))))
         {
             var action = await _backfill.PersistAsync(_dataSource, root, loopId, json, ct);
             return action is not (Traverse.CplmApi.Services.Backfill.BackfillGateAction.Failed
@@ -360,7 +362,7 @@ public sealed class CplmResultConsumerService : BackgroundService
             return false;
         }
 
-        var loopId = GetString(root, "loop_id") ?? GetString(root, "tagId");
+        var loopId = RecordRejectedException.Parse(() => GetString(root, "loop_id") ?? GetString(root, "tagId"));   // N-1: payload reads first
         if (string.IsNullOrWhiteSpace(loopId))
         {
             _logger.LogWarning("{Kind} feature without loop_id skipped: {Snippet}", isLong ? "Long" : "Short", Snippet(json));
@@ -368,7 +370,7 @@ public sealed class CplmResultConsumerService : BackgroundService
         }
 
         // Poison-pill guard — see PersistGateAsync; same NOT NULL partition column.
-        if (!HasUsableWindowEnd(root))
+        if (!RecordRejectedException.Parse(() => HasUsableWindowEnd(root)))
         {
             _logger.LogError("{Kind} feature with missing/invalid windowEndMs skipped (loop {LoopId}): {Snippet}",
                 isLong ? "Long" : "Short", loopId, Snippet(json));
@@ -387,8 +389,18 @@ public sealed class CplmResultConsumerService : BackgroundService
             : new[] { "iae", "ise", "mae", "rmse", "good_error_pct", "effort_ratio",
                       "travel_per_day", "reversals_per_hour", "auto_pct", "completeness" };
 
+        // N-1: bind the parameters on an unconnected command first - a malformed field is rejected before any database call
+        RecordRejectedException.Parse(() => { using var probe = new NpgsqlCommand(); BindFeatureParameters(probe, root, loopId, json, isLong, fields); });
         await using var conn = await _dataSource.OpenConnectionAsync(ct);
         await using var cmd = new NpgsqlCommand(sql, conn);
+        BindFeatureParameters(cmd, root, loopId, json, isLong, fields);
+        await cmd.ExecuteNonQueryAsync(ct);
+
+        return true;
+    }
+
+    private static void BindFeatureParameters(NpgsqlCommand cmd, JsonElement root, string loopId, string json, bool isLong, string[] fields)
+    {
         cmd.Parameters.AddWithValue("loopId", loopId);
         cmd.Parameters.AddWithValue("windowKind", (object?)GetString(root, "window_kind") ?? (isLong ? "24h" : "5m"));
         AddTimestamp(cmd, "winStart", root, "windowStartMs");
@@ -403,9 +415,6 @@ public sealed class CplmResultConsumerService : BackgroundService
         // sources) while the feature tables could not represent that at all.
         cmd.Parameters.AddWithValue("source", ResultSource(GetString(root, "purpose"), GetString(root, "calculation_source")));
         AddIdentityParameters(cmd, root);
-        await cmd.ExecuteNonQueryAsync(ct);
-
-        return true;
     }
 
     // ── Self-healing DDL (mirrors database/scripts/30_cplm_analytics_schema.sql) ──

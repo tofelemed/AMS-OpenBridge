@@ -43,8 +43,7 @@ public sealed class ResponseResultStore
     {
         JsonElement root;
         try { root = JsonDocument.Parse(json).RootElement; } catch (JsonException) { return false; }
-        var eventId = G(S(root, "event_id"));
-        var methodRunId = G(S(root, "method_run_id"));
+        var (eventId, methodRunId) = RecordRejectedException.Parse(() => (G(S(root, "event_id")), G(S(root, "method_run_id"))));   // N-1: parse step
         if (eventId is null || methodRunId is null || root.ValueKind != JsonValueKind.Object) return false;
         if (BackfillGateRule.IsBackfill(S(root, "purpose")))
         {

@@ -11,7 +11,7 @@ using Traverse.CplmApi.Services.Kpi;
 
 namespace Traverse.CplmApi.Tests.Backfill;
 
-public sealed class FakeBackfillStore : IBackfillRecalcStore
+public class FakeBackfillStore : IBackfillRecalcStore
 {
     public List<BackfillLoop> Loops { get; } = new();
     public int Persistence { get; set; }
@@ -37,7 +37,7 @@ public sealed class FakeBackfillStore : IBackfillRecalcStore
     public Task<IReadOnlyList<BackfillRunRow>> RunsAsync(Guid backfillId, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<BackfillRunRow>>(Runs.Where(r => r.Info.BackfillId == backfillId).ToList());
 
-    public Task<IReadOnlyList<BackfillRunRow>> OpenRunsAsync(CancellationToken ct) =>
+    public virtual Task<IReadOnlyList<BackfillRunRow>> OpenRunsAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<BackfillRunRow>>(Runs.Where(r => !Closed.Contains(r.Info.BackfillId)).ToList());
 
     public Task MarkRunAsync(Guid analysisRunId, string state, string? error, CancellationToken ct)
@@ -175,28 +175,31 @@ public sealed record BackfillRecalcRig(BackfillRunEventConsumer Consumer, Backfi
 
     /// <param name="episodes">CHG-235 (Task 4.1): the episode rebuild the monitor triggers after DONE (null = none).</param>
     /// <param name="settings">Cplm:Backfill (default values when null).</param>
-    public static BackfillRecalcRig Create(PlantClock? clock = null, BackfillEpisodeRebuilder? episodes = null, BackfillRecalcOptions? settings = null)
+    public static BackfillRecalcRig Create(PlantClock? clock = null, BackfillEpisodeRebuilder? episodes = null, BackfillRecalcOptions? settings = null,
+        bool withHealth = false)
     {
         var endOffsets = new FakeGateResultsEndOffsets();
         var positions = new GateResultsPositions();
         var store = new FakeBackfillStore();
+        var health = withHealth ? new BackfillRecalcHealth(store) : null;   // /health recalculation part (Task 6.1f)
         var recompute = DispatchProxy.Create<ICplmRecomputeService, BackfillRecomputeStub>();
         var flink = (BackfillRecomputeStub)(object)recompute;
         flink.Store = store;
         var published = new FakeRunEventPublisher();
         var options = Options.Create(settings ?? new BackfillRecalcOptions());
-        var starter = new BackfillRecalcStarter(store, recompute, published, options, NullLogger<BackfillRecalcStarter>.Instance);
+        var starter = new BackfillRecalcStarter(store, recompute, published, options, NullLogger<BackfillRecalcStarter>.Instance, health);
         var heartbeat = new ConsumerHeartbeat();
         var guard = new SingleMemberGuard(NullLogger<SingleMemberGuard>.Instance, heartbeat, "unused:9092");
         var consumer = new BackfillRunEventConsumer(NullLogger<BackfillRunEventConsumer>.Instance, Options.Create(new KafkaOptions()),
             options, heartbeat, guard, store, starter);
         var monitor = new BackfillRecalcMonitor(NullLogger<BackfillRecalcMonitor>.Instance, options, store, recompute, starter,
-            clock ?? PlantClock.Utc, endOffsets, positions, episodes);
-        return new BackfillRecalcRig(consumer, monitor, store, flink, published, endOffsets, positions) { Settings = options.Value, Clock = clock };
+            clock ?? PlantClock.Utc, endOffsets, positions, episodes, health);
+        return new BackfillRecalcRig(consumer, monitor, store, flink, published, endOffsets, positions) { Settings = options.Value, Clock = clock, Health = health };
     }
 
     public BackfillRecalcOptions Settings { get; private init; } = new();
     public PlantClock? Clock { get; private init; }
+    public BackfillRecalcHealth? Health { get; private init; }
 
     /// <summary>Final review B-I1: cplm-api restarted - a new consumer and monitor (nothing kept in memory) over the same
     /// database (store), Flink, Kafka and result consumer.</summary>

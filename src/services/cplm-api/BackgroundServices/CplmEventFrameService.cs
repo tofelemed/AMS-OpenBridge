@@ -213,7 +213,7 @@ public sealed class CplmEventFrameService : BackgroundService
         JsonElement root;
         try { root = JsonDocument.Parse(json).RootElement; }
         catch (JsonException) { return false; }
-        var v = ParseVerdict(root);
+        var v = RecordRejectedException.Parse(() => ParseVerdict(root));   // N-1: parse step, no database call yet
         if (v is null) return true;
         // CHG-235: through the per-loop gate a backfill's episode rebuild also holds (BackfillEpisodeRebuilder); it records
         // this verdict's window as the newest applied, which the rebuild must match before it writes

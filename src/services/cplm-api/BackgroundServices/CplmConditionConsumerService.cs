@@ -124,7 +124,7 @@ public sealed class CplmConditionConsumerService : BackgroundService
     {
         var route = topics.Classify(topic, BackfillTopicGuard.IsBackfillRecord(json));
         if (route is BackfillRoute.DropLiveOnBackfillTopic or BackfillRoute.DropBackfillOnLiveTopic) return true;
-        var row = ConditionEventStore.Parse(json);
+        var row = RecordRejectedException.Parse(() => ConditionEventStore.Parse(json));   // N-1: parse step, no database call yet
         if (row is null)
         {
             // Not a condition record (or unusable): skip and advance — a poison pill must

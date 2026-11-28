@@ -225,6 +225,7 @@ if (config.GetValue("Cplm:ConsumersEnabled", false))
         config.GetSection(Traverse.CplmApi.Services.Backfill.BackfillRecalcOptions.SectionName));
     builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.IBackfillRunEventPublisher, Traverse.CplmApi.Services.Backfill.KafkaBackfillRunEventPublisher>();
     builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.IBackfillRecalcStore, Traverse.CplmApi.Services.Backfill.BackfillRecalcStore>();
+    builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.BackfillRecalcHealth>();   // Task 6.1f: /health backfill.recalculation
     builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.BackfillRecalcStarter>();
     builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.IGateResultsEndOffsets, Traverse.CplmApi.Services.Backfill.KafkaGateResultsEndOffsets>();
     // CHG-235 (Task 4.1): after DONE the monitor rebuilds the episodes of the recalculated range (fill-gaps: extend or split)

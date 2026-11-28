@@ -146,6 +146,7 @@ public sealed partial class EvidenceArchiver
             }
         });
         _stats.OnBackfill(counts.Added, counts.Replaced);
+        _stats.OnBackfillPass(counts.Probed, counts.Waiting);   // Task 6.1f: shown on /health
         return new BackfillArchiveResult(counts.Added, counts.Replaced, counts.Skipped, counts.Waiting);
     }
 

@@ -95,9 +95,17 @@ public sealed class CplmConfigAckConsumerService : BackgroundService
         JsonElement root;
         try { root = JsonDocument.Parse(json).RootElement.Clone(); }
         catch (JsonException) { _logger.LogWarning("Skipping unparseable gate-config ACK record: {Snippet}", json.Length <= 160 ? json : json[..160] + "…"); return false; }
-        var kind = root.TryGetProperty("record_kind", out var k) ? k.GetString() : null;
+        // N-1: every read of the record's own payload happens here, before any database call
+        var kind = RecordRejectedException.Parse(() => root.TryGetProperty("record_kind", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString() : null);
         if (kind == "CAPABILITY")
         {
+            var cap = RecordRejectedException.Parse(() => new
+            {
+                job = root.GetProperty("job_name").GetString(), jar = S(root, "jar_sha256") ?? "unknown", commit = S(root, "source_commit"), catalogue = S(root, "catalogue_hash") ?? "",
+                readable = root.TryGetProperty("readable_property_ids", out var r) ? r.GetRawText() : "[]", unsupported = root.TryGetProperty("unsupported_property_reasons", out var u) ? u.GetRawText() : "{}",
+                capacity = root.TryGetProperty("execution_plan_capacity", out var c) ? c.GetRawText() : "{}", payload = root.GetRawText(),
+                announced = root.TryGetProperty("emitted_at_ms", out var e) && e.ValueKind == JsonValueKind.Number ? e.GetInt64() : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            });
             await using var conn = await _db.OpenConnectionAsync(ct);
             await conn.ExecuteAsync("""
                 INSERT INTO cpm.config_worker_capability (job_name, jar_sha256, source_commit, catalogue_hash, readable_property_ids, unsupported, execution_plan_capacity, payload, announced_at_ms)
@@ -106,22 +114,19 @@ public sealed class CplmConfigAckConsumerService : BackgroundService
                     readable_property_ids = EXCLUDED.readable_property_ids, unsupported = EXCLUDED.unsupported, execution_plan_capacity = EXCLUDED.execution_plan_capacity,
                     payload = EXCLUDED.payload, announced_at_ms = EXCLUDED.announced_at_ms, received_at = now()
                 WHERE EXCLUDED.announced_at_ms >= cpm.config_worker_capability.announced_at_ms
-                """, new
-            {
-                job = root.GetProperty("job_name").GetString(), jar = S(root, "jar_sha256") ?? "unknown", commit = S(root, "source_commit"), catalogue = S(root, "catalogue_hash") ?? "",
-                readable = root.TryGetProperty("readable_property_ids", out var r) ? r.GetRawText() : "[]", unsupported = root.TryGetProperty("unsupported_property_reasons", out var u) ? u.GetRawText() : "{}",
-                capacity = root.TryGetProperty("execution_plan_capacity", out var c) ? c.GetRawText() : "{}", payload = root.GetRawText(),
-                announced = root.TryGetProperty("emitted_at_ms", out var e) && e.ValueKind == JsonValueKind.Number ? e.GetInt64() : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            });
+                """, cap);
             return true;
         }
         if (kind == "ACK" || kind == "NACK")
         {
             if (!Guid.TryParse(S(root, "deployment_id"), out var deploymentId)) { _logger.LogWarning("gate-config {Kind} without a deployment_id ignored", kind); return false; }
+            var ack = RecordRejectedException.Parse(() => (Job: S(root, "job_name") ?? "?",
+                Subtask: root.TryGetProperty("subtask_index", out var si) && si.ValueKind == JsonValueKind.Number ? si.GetInt32() : 0,
+                Phase: S(root, "phase") ?? "PREPARE", Bundle: S(root, "bundle_hash") ?? "", Jar: S(root, "jar_sha256") ?? "unknown",
+                Commit: S(root, "source_commit"), Topology: S(root, "topology_generation"), Reason: S(root, "reason")));
             using var scope = _scopes.CreateScope();
             var deployments = scope.ServiceProvider.GetRequiredService<ConfigDeploymentService>();
-            await deployments.RecordAckAsync(deploymentId, S(root, "job_name") ?? "?", root.TryGetProperty("subtask_index", out var si) && si.ValueKind == JsonValueKind.Number ? si.GetInt32() : 0,
-                S(root, "phase") ?? "PREPARE", kind, S(root, "bundle_hash") ?? "", S(root, "jar_sha256") ?? "unknown", S(root, "source_commit"), S(root, "topology_generation"), S(root, "reason"), ct);
+            await deployments.RecordAckAsync(deploymentId, ack.Job, ack.Subtask, ack.Phase, kind, ack.Bundle, ack.Jar, ack.Commit, ack.Topology, ack.Reason, ct);
         }
         return true;   // another record kind: not ours
     }

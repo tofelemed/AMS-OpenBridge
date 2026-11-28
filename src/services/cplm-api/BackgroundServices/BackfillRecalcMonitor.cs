@@ -53,14 +53,16 @@ public sealed class BackfillRecalcMonitor : BackgroundService
     private readonly IGateResultsEndOffsets _endOffsets;
     private readonly GateResultsPositions _positions;
     private readonly BackfillEpisodeRebuilder? _episodes;
+    private readonly BackfillRecalcHealth? _health;
     /// <summary>Backfills whose last segment has been submitted (no replan while DONE waits for the result consumer).</summary>
     private readonly ConcurrentDictionary<Guid, byte> _allSubmitted = new();
 
     /// <param name="episodes">CHG-235 (Task 4.1): the episode rebuild after DONE (null = episodes are not rebuilt).</param>
     public BackfillRecalcMonitor(ILogger<BackfillRecalcMonitor> logger, IOptions<BackfillRecalcOptions> options, IBackfillRecalcStore store,
         ICplmRecomputeService recompute, BackfillRecalcStarter starter, PlantClock clock, IGateResultsEndOffsets endOffsets,
-        GateResultsPositions positions, BackfillEpisodeRebuilder? episodes = null)
+        GateResultsPositions positions, BackfillEpisodeRebuilder? episodes = null, BackfillRecalcHealth? health = null)
     {
+        _health = health;
         _episodes = episodes;
         _logger = logger;
         _options = options.Value;
@@ -81,7 +83,7 @@ public sealed class BackfillRecalcMonitor : BackgroundService
         {
             try { await TickAsync(DateTimeOffset.UtcNow, stoppingToken); }
             catch (Exception) when (stoppingToken.IsCancellationRequested) { break; }
-            catch (Exception ex) { _logger.LogWarning(ex, "Backfill recalculation pass failed; the next pass repeats it"); }
+            catch (Exception ex) { _health?.OnError(ex); _logger.LogWarning(ex, "Backfill recalculation pass failed; the next pass repeats it"); }
             try { await Task.Delay(period, stoppingToken); } catch (OperationCanceledException) { break; }
         }
     }
@@ -101,6 +103,7 @@ public sealed class BackfillRecalcMonitor : BackgroundService
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
+                _health?.OnError(ex);
                 _logger.LogWarning(ex, "Backfill {Backfill}: recalculation not advanced; retried on the next pass", runs[0].Info.BackfillId);
             }
         }
@@ -111,6 +114,7 @@ public sealed class BackfillRecalcMonitor : BackgroundService
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
+            _health?.OnError(ex);
             _logger.LogWarning(ex, "Queued backfill recalculation not started; retried on the next pass");
         }
         if (_episodes is not null)
@@ -118,9 +122,11 @@ public sealed class BackfillRecalcMonitor : BackgroundService
             try { await _episodes.RebuildPendingAsync(ct); }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
+                _health?.OnError(ex);
                 _logger.LogWarning(ex, "Backfill episode rebuild pass failed; the next pass repeats it");
             }
         }
+        _health?.OnPass(now);   // /health: the monitor's last pass
         return finished;
     }
 

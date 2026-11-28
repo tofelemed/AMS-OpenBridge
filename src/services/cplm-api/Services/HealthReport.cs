@@ -29,6 +29,7 @@ public static class HealthReport
     {
         // review I-1: built first (no database call), so even the outage's 503 carries it
         var (consumers, degraded) = Consumers(beats, guard, sp, consumersEnabled);
+        var backfill = await BackfillPartAsync(sp, queryDatabase: false, ct);   // in-process state only until the probe below passes
         string? db;
         try
         {
@@ -40,11 +41,35 @@ public static class HealthReport
         }
         catch (Exception ex)
         {
-            return new(503, new { status = "Unhealthy", error = ex.Message, consumers });
+            return new(503, new { status = "Unhealthy", error = ex.Message, consumers, backfill });
         }
         if (db != "traverse_cplm")
-            return new(503, new { status = "Unhealthy", error = $"connected to '{db}', expected traverse_cplm", consumers });
-        return new(200, new { status = degraded ? "Degraded" : "Healthy", database = db, consumers });
+            return new(503, new { status = "Unhealthy", error = $"connected to '{db}', expected traverse_cplm", consumers, backfill });
+        // the database answered: the recalculation part may use its one cached query
+        backfill = await BackfillPartAsync(sp, queryDatabase: true, ct);
+        return new(200, new { status = degraded ? "Degraded" : "Healthy", database = db, consumers, backfill });
+    }
+
+    /// <summary>
+    /// CHG-233 (Task 6.1f) - the backfill part: the recalculation (queue, active, last finished, monitor; its one query is
+    /// cached 15 s with a 2 s timeout, see <see cref="BackfillRecalcHealth"/>), the backfill counters and the evidence archive's
+    /// recalculated-set pass. Never throws and never changes the HTTP status; a part whose service is not registered is null.
+    /// </summary>
+    internal static async Task<object> BackfillPartAsync(IServiceProvider sp, bool queryDatabase, CancellationToken ct)
+    {
+        var gate = sp.GetService<Backfill.BackfillGateStats>();
+        var drops = sp.GetService<Backfill.BackfillTopicDrops>()?.Snapshot();
+        var archive = sp.GetService<EvidenceArchiveStats>();
+        return new
+        {
+            recalculation = sp.GetService<Backfill.BackfillRecalcHealth>() is { } r ? await r.SnapshotAsync(queryDatabase, ct) : null,
+            counters = new
+            {
+                gateRowsDroppedNoRun = gate?.DroppedNoRun, unchangedSkipped = gate?.Unchanged, revisionsWritten = gate?.Replaced,
+                topicGuardDrops = drops?.Values.Sum(d => d.LiveOnBackfillDropped + d.BackfillOnLiveDropped)
+            },
+            evidenceArchive = new { probedLastPass = archive?.BackfillProbedLastPass, waitingSets = archive?.BackfillWaitingSets }
+        };
     }
 
     /// <summary>The consumers block - in-memory state only, no database call.</summary>

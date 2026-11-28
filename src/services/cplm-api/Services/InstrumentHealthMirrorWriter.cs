@@ -31,27 +31,26 @@ public sealed class InstrumentHealthMirrorWriter
     private static DateTime? OptMs(JsonElement e, string n) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.Number ? Ms(p.GetInt64()) : null;
 
+    // N-1: each Apply method reads EVERYTHING it needs from the record first (RecordRejectedException.Parse), then opens the
+    // connection - a malformed record is rejected (skipped and counted) before any database call; a type error after the
+    // connection opens is the database's or the code's, so it waits and retries.
+
     /// <summary>One record from traverse.cpa.instrument.health.v1 (gateway wrapper + observation). Returns false when not JSON.</summary>
     public async Task<bool> ApplyObservationAsync(string json, CancellationToken ct)
     {
         JsonElement root;
         try { root = JsonDocument.Parse(json).RootElement; } catch (JsonException) { return false; }
-        var gw = root.TryGetProperty("gateway", out var g) ? g : default;
-        var o = root.TryGetProperty("observation", out var ob) ? ob : root;
-        var kind = S(o, "message_kind");
-        var tenant = S(o, "tenant_id") ?? ""; var site = S(o, "site_id") ?? ""; var source = S(o, "source_id") ?? "";
-        var receivedAt = Ts(S(gw, "received_at")) ?? Ts(S(o, "published_at")) ?? DateTime.UtcNow;
+        var p = RecordRejectedException.Parse(() => ParseObservation(root, json));
         await using var conn = await _db.OpenConnectionAsync(ct);
-        if (kind == "SOURCE_AVAILABILITY")
+        if (p.Availability is { } a)
         {
             await conn.ExecuteAsync("""
                 INSERT INTO cpm.source_availability (tenant_id, site, source_id, state, since_at, received_at, last_will)
                 VALUES (@tenant, @site, @source, @state, @since, @received, @lastWill)
                 ON CONFLICT (tenant_id, site, source_id, since_at) DO NOTHING
-                """, new { tenant, site, source, state = S(o, "state") ?? "UNKNOWN", since = Ts(S(o, "since")) ?? receivedAt, received = receivedAt, lastWill = B(o, "last_will") });
+                """, a);
             return true;
         }
-        var state = o.TryGetProperty("state", out var st) ? st : default;
         await using var cmd = new NpgsqlCommand("""
             INSERT INTO cpm.instrument_health_observation
                 (observation_id, tenant_id, site, source_id, device_id, message_kind, producer_id, producer_epoch, sequence,
@@ -61,30 +60,37 @@ public sealed class InstrumentHealthMirrorWriter
                     @published, @received, @retained, @auth, @gwFlags, @flags, @collection, @impact, @payload)
             ON CONFLICT (tenant_id, site, source_id, observation_id) DO NOTHING
             """, conn);
-        cmd.Parameters.AddWithValue("obs", S(o, "observation_id") ?? "");
-        cmd.Parameters.AddWithValue("tenant", tenant);
-        cmd.Parameters.AddWithValue("site", site);
-        cmd.Parameters.AddWithValue("source", source);
-        cmd.Parameters.AddWithValue("device", S(o, "device_id") ?? "");
-        cmd.Parameters.AddWithValue("kind", kind ?? "");
-        cmd.Parameters.AddWithValue("producer", S(o, "producer_id") ?? "");
-        cmd.Parameters.AddWithValue("epoch", L(o, "producer_epoch"));
-        cmd.Parameters.AddWithValue("seq", L(o, "sequence"));
-        cmd.Parameters.AddWithValue("rev", L(o, "state_revision"));
-        cmd.Parameters.AddWithValue("complete", B(o, "state_complete"));
-        cmd.Parameters.AddWithValue("observed", (object?)Ts(S(o, "observed_at")) ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("verified", (object?)Ts(S(o, "verified_at")) ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("published", (object?)Ts(S(o, "published_at")) ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("received", receivedAt);
-        cmd.Parameters.AddWithValue("retained", B(gw, "mqtt_retained"));
-        cmd.Parameters.AddWithValue("auth", (object?)S(gw, "authenticated_producer") ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("gwFlags", Arr(gw, "flags"));
-        cmd.Parameters.AddWithValue("flags", Arr(state, "active_flags"));
-        cmd.Parameters.AddWithValue("collection", S(state, "collection_state") ?? "UNKNOWN");
-        cmd.Parameters.AddWithValue("impact", S(state, "measurement_impact") ?? "UNKNOWN");
-        cmd.Parameters.Add(new NpgsqlParameter("payload", NpgsqlDbType.Jsonb) { Value = json });
+        foreach (var (name, value) in p.Values!) cmd.Parameters.Add(value is NpgsqlParameter np ? np : new NpgsqlParameter(name, value));
         await cmd.ExecuteNonQueryAsync(ct);
         return true;
+    }
+
+    private sealed record ObservationParse(object? Availability, List<(string Name, object Value)>? Values);
+
+    private static ObservationParse ParseObservation(JsonElement root, string json)
+    {
+        var gw = root.TryGetProperty("gateway", out var g) ? g : default;
+        var o = root.TryGetProperty("observation", out var ob) ? ob : root;
+        var kind = S(o, "message_kind");
+        var tenant = S(o, "tenant_id") ?? ""; var site = S(o, "site_id") ?? ""; var source = S(o, "source_id") ?? "";
+        var receivedAt = Ts(S(gw, "received_at")) ?? Ts(S(o, "published_at")) ?? DateTime.UtcNow;
+        if (kind == "SOURCE_AVAILABILITY")
+            return new(new { tenant, site, source, state = S(o, "state") ?? "UNKNOWN", since = Ts(S(o, "since")) ?? receivedAt,
+                received = receivedAt, lastWill = B(o, "last_will") }, null);
+        var state = o.ValueKind == JsonValueKind.Object && o.TryGetProperty("state", out var st) ? st : default;
+        return new(null, new List<(string, object)>
+        {
+            ("obs", S(o, "observation_id") ?? ""), ("tenant", tenant), ("site", site), ("source", source),
+            ("device", S(o, "device_id") ?? ""), ("kind", kind ?? ""), ("producer", S(o, "producer_id") ?? ""),
+            ("epoch", L(o, "producer_epoch")), ("seq", L(o, "sequence")), ("rev", L(o, "state_revision")),
+            ("complete", B(o, "state_complete")),
+            ("observed", (object?)Ts(S(o, "observed_at")) ?? DBNull.Value), ("verified", (object?)Ts(S(o, "verified_at")) ?? DBNull.Value),
+            ("published", (object?)Ts(S(o, "published_at")) ?? DBNull.Value), ("received", receivedAt),
+            ("retained", B(gw, "mqtt_retained")), ("auth", (object?)S(gw, "authenticated_producer") ?? DBNull.Value),
+            ("gwFlags", Arr(gw, "flags")), ("flags", Arr(state, "active_flags")),
+            ("collection", S(state, "collection_state") ?? "UNKNOWN"), ("impact", S(state, "measurement_impact") ?? "UNKNOWN"),
+            ("payload", new NpgsqlParameter("payload", NpgsqlDbType.Jsonb) { Value = json }),
+        });
     }
 
     /// <summary>One record from traverse.cpa.context.instrument-health.v1 (DEVICE_INTERVAL or LOOP_CONTEXT).</summary>
@@ -92,9 +98,10 @@ public sealed class InstrumentHealthMirrorWriter
     {
         JsonElement root;
         try { root = JsonDocument.Parse(json).RootElement; } catch (JsonException) { return false; }
-        var kind = S(root, "record_kind");
+        var (kind, args) = RecordRejectedException.Parse(() => ParseContext(root));
+        if (args is null) return false;
         await using var conn = await _db.OpenConnectionAsync(ct);
-        if (kind == "DEVICE_INTERVAL" && root.TryGetProperty("interval", out var i) && i.ValueKind == JsonValueKind.Object)
+        if (kind == "DEVICE_INTERVAL")
         {
             await conn.ExecuteAsync("""
                 INSERT INTO cpm.device_health_interval
@@ -106,20 +113,9 @@ public sealed class InstrumentHealthMirrorWriter
                     collection_state = EXCLUDED.collection_state, measurement_impact = EXCLUDED.measurement_impact,
                     health_state_id = EXCLUDED.health_state_id, affected_variable_ids = EXCLUDED.affected_variable_ids,
                     recorded_at = now()
-                """, new
-                {
-                    tenant = S(i, "tenant_id") ?? "", site = S(i, "site") ?? "", device = S(i, "device_id") ?? "",
-                    from = Ms(L(i, "from_ms")) ?? DateTime.UtcNow, to = OptMs(i, "to_ms"),
-                    boundary = S(i, "boundary_kind") ?? "OPEN", flags = Arr(i, "active_flags"),
-                    collection = S(i, "collection_state") ?? "UNKNOWN", impact = S(i, "measurement_impact") ?? "UNKNOWN",
-                    stateId = S(i, "health_state_id") ?? "", affected = Arr(i, "affected_variable_ids"),
-                    obs = S(i, "from_observation_id") ?? "", rev = (int)L(i, "revision"),
-                });
+                """, args);
             return true;
         }
-        if (kind != "LOOP_CONTEXT") return false;
-        var hasInterval = root.TryGetProperty("interval", out var iv) && iv.ValueKind == JsonValueKind.Object;
-        var emitted = Ms(L(root, "emitted_at_ms")) ?? DateTime.UtcNow;
         await conn.ExecuteAsync("""
             INSERT INTO cpm.loop_health_context
                 (loop_id, signal_role, device_id, binding_id, from_at, to_at, eligibility, descriptive_eligibility, reason,
@@ -131,19 +127,39 @@ public sealed class InstrumentHealthMirrorWriter
                 reason = EXCLUDED.reason, health_state_id = EXCLUDED.health_state_id, active_flags = EXCLUDED.active_flags,
                 collection_state = EXCLUDED.collection_state, measurement_impact = EXCLUDED.measurement_impact,
                 emitted_at = EXCLUDED.emitted_at
-            """, new
-            {
-                loop = S(root, "loop_id") ?? "", role = S(root, "role") ?? "", device = S(root, "device_id") ?? "",
-                binding = S(root, "binding_id") ?? "",
-                from = hasInterval ? Ms(L(iv, "from_ms")) ?? emitted : emitted,
-                to = hasInterval ? OptMs(iv, "to_ms") : null,
-                elig = S(root, "eligibility") ?? "UNKNOWN", desc = S(root, "descriptive_eligibility") ?? "UNKNOWN",
-                reason = S(root, "reason") ?? "", stateId = hasInterval ? S(iv, "health_state_id") ?? "" : "",
-                flags = hasInterval ? Arr(iv, "active_flags") : Array.Empty<string>(),
-                collection = hasInterval ? S(iv, "collection_state") ?? "UNKNOWN" : "UNKNOWN",
-                impact = hasInterval ? S(iv, "measurement_impact") ?? "UNKNOWN" : "UNKNOWN",
-                rev = hasInterval ? (int)L(iv, "revision") : 0, emitted,
-            });
+            """, args);
         return true;
+    }
+
+    /// <summary>The statement's arguments for a context record (null: not a record kind this mirror stores).</summary>
+    private static (string? Kind, object? Args) ParseContext(JsonElement root)
+    {
+        var kind = S(root, "record_kind");
+        if (kind == "DEVICE_INTERVAL" && root.TryGetProperty("interval", out var i) && i.ValueKind == JsonValueKind.Object)
+            return (kind, new
+            {
+                tenant = S(i, "tenant_id") ?? "", site = S(i, "site") ?? "", device = S(i, "device_id") ?? "",
+                from = Ms(L(i, "from_ms")) ?? DateTime.UtcNow, to = OptMs(i, "to_ms"),
+                boundary = S(i, "boundary_kind") ?? "OPEN", flags = Arr(i, "active_flags"),
+                collection = S(i, "collection_state") ?? "UNKNOWN", impact = S(i, "measurement_impact") ?? "UNKNOWN",
+                stateId = S(i, "health_state_id") ?? "", affected = Arr(i, "affected_variable_ids"),
+                obs = S(i, "from_observation_id") ?? "", rev = (int)L(i, "revision"),
+            });
+        if (kind != "LOOP_CONTEXT") return (kind, null);
+        var hasInterval = root.TryGetProperty("interval", out var iv) && iv.ValueKind == JsonValueKind.Object;
+        var emitted = Ms(L(root, "emitted_at_ms")) ?? DateTime.UtcNow;
+        return (kind, new
+        {
+            loop = S(root, "loop_id") ?? "", role = S(root, "role") ?? "", device = S(root, "device_id") ?? "",
+            binding = S(root, "binding_id") ?? "",
+            from = hasInterval ? Ms(L(iv, "from_ms")) ?? emitted : emitted,
+            to = hasInterval ? OptMs(iv, "to_ms") : null,
+            elig = S(root, "eligibility") ?? "UNKNOWN", desc = S(root, "descriptive_eligibility") ?? "UNKNOWN",
+            reason = S(root, "reason") ?? "", stateId = hasInterval ? S(iv, "health_state_id") ?? "" : "",
+            flags = hasInterval ? Arr(iv, "active_flags") : Array.Empty<string>(),
+            collection = hasInterval ? S(iv, "collection_state") ?? "UNKNOWN" : "UNKNOWN",
+            impact = hasInterval ? S(iv, "measurement_impact") ?? "UNKNOWN" : "UNKNOWN",
+            rev = hasInterval ? (int)L(iv, "revision") : 0, emitted,
+        });
     }
 }

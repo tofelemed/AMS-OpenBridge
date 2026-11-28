@@ -18,10 +18,13 @@ public sealed class BackfillRecalcStarter
     private readonly IReadOnlyList<string> _windowKinds;
     private readonly int _maxMarkHoursPerJob;
     private readonly ILogger<BackfillRecalcStarter> _logger;
+    private readonly BackfillRecalcHealth? _health;
 
     public BackfillRecalcStarter(IBackfillRecalcStore store, ICplmRecomputeService recompute, IBackfillRunEventPublisher publisher,
-        Microsoft.Extensions.Options.IOptions<BackfillRecalcOptions> options, ILogger<BackfillRecalcStarter> logger)
+        Microsoft.Extensions.Options.IOptions<BackfillRecalcOptions> options, ILogger<BackfillRecalcStarter> logger,
+        BackfillRecalcHealth? health = null)
     {
+        _health = health;
         _store = store;
         _recompute = recompute;
         _publisher = publisher;
@@ -62,6 +65,7 @@ public sealed class BackfillRecalcStarter
         if (position < 0) return null;
         var next = plan.Segments[position];
         var handle = (await _recompute.StartBackfillRecalcAsync(plan with { Segments = new[] { next } }, ct)).FirstOrDefault();
+        _health?.OnSubmitted(plan.Info.BackfillId, position + 1, plan.Segments.Count);   // /health: chunk n of m
         _logger.LogInformation(
             "Backfill {Backfill}: recalculation part {Part} of {Parts} submitted (segment {Segment}, chunk {Chunk}) - {Loops} loop(s), marks {First:o} .. {Last:o}, read from {ReadFrom:o}, {Targets} window(s), bundle {Bundle}, job {Job}",
             plan.Info.BackfillId, position + 1, plan.Segments.Count, next.Index, next.Chunk, next.Loops.Count,
@@ -72,7 +76,11 @@ public sealed class BackfillRecalcStarter
     }
 
     /// <summary>cplm-api's run event (origin cplm-api). The counts go on DONE only.</summary>
-    public Task PublishAsync(BackfillRunInfo info, string state, DateTimeOffset at, CancellationToken ct,
-        long? resultsUpdated = null, long? daysUpdated = null, string? error = null) =>
-        _publisher.PublishAsync(info.Event(state, at) with { ResultsUpdated = resultsUpdated, DaysUpdated = daysUpdated, Error = error }, ct);
+    public async Task PublishAsync(BackfillRunInfo info, string state, DateTimeOffset at, CancellationToken ct,
+        long? resultsUpdated = null, long? daysUpdated = null, string? error = null)
+    {
+        var evt = info.Event(state, at) with { ResultsUpdated = resultsUpdated, DaysUpdated = daysUpdated, Error = error };
+        await _publisher.PublishAsync(evt, ct);
+        if (state is BackfillRunEvent.Done or BackfillRunEvent.Failed) _health?.OnFinished(evt);   // /health: the last finished
+    }
 }

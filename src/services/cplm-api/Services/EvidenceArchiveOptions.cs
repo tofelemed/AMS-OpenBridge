@@ -90,6 +90,10 @@ public sealed class EvidenceArchiveStats
     private long _backfillAdded, _backfillReplaced;
     public long BackfillAdded => Interlocked.Read(ref _backfillAdded);
     public long BackfillReplaced => Interlocked.Read(ref _backfillReplaced);
+    public int BackfillProbedLastPass { get; private set; }
+    public int BackfillWaitingSets { get; private set; }
+    /// <summary>Task 6.1f (/health): the last pass's probes and the recalculated sets still waiting for their result.</summary>
+    public void OnBackfillPass(int probed, int waiting) { BackfillProbedLastPass = probed; BackfillWaitingSets = waiting; }
     public void OnBackfill(int added, int replaced)
     {
         Interlocked.Add(ref _backfillAdded, added);

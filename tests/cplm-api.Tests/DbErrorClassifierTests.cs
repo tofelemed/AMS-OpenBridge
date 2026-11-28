@@ -81,19 +81,49 @@ public sealed class DbErrorClassifierTests
     }
 
     [Fact]
-    public void Record_parse_and_validation_errors_are_permanent()
+    public void A_record_rejected_by_the_parse_step_is_permanent_whatever_its_cause()
     {
-        DbErrorClassifier.IsTransient(new JsonException("bad payload")).Should().BeFalse();
-        DbErrorClassifier.IsTransient(new FormatException("not base64")).Should().BeFalse();
-        DbErrorClassifier.IsTransient(new InvalidCastException()).Should().BeFalse();
-        DbErrorClassifier.IsTransient(new KeyNotFoundException("job_name")).Should().BeFalse();
-        DbErrorClassifier.IsTransient(new ArgumentException("manifest without a valid evidence_id")).Should().BeFalse();
-        DbErrorClassifier.IsTransient(new ArgumentNullException("loopId")).Should().BeFalse();
+        // N-1: only a failure raised by the parse / validation step, before any database call, marks the record bad
+        DbErrorClassifier.IsTransient(new RecordRejectedException("bad payload", new JsonException("bad payload"))).Should().BeFalse();
+        DbErrorClassifier.IsTransient(new RecordRejectedException("not base64", new FormatException())).Should().BeFalse();
+        DbErrorClassifier.IsTransient(new RecordRejectedException("no job_name", new KeyNotFoundException("job_name"))).Should().BeFalse();
+        DbErrorClassifier.IsTransient(new RecordRejectedException("no evidence_id")).Should().BeFalse();
+        DbErrorClassifier.IsTransient(new InvalidOperationException("consumer step", new RecordRejectedException("x"))).Should().BeFalse();
+    }
 
-        InvalidOperationException wrongKind;
-        try { JsonDocument.Parse("42").RootElement.GetString(); throw new InvalidOperationException("unreachable"); }
-        catch (InvalidOperationException ex) when (ex.Message != "unreachable") { wrongKind = ex; }
-        DbErrorClassifier.IsTransient(wrongKind).Should().BeFalse("a JSON value of the wrong kind is the record's own fault");
+    [Fact]
+    public void Parse_helper_marks_what_the_step_throws_and_passes_the_result_through()
+    {
+        RecordRejectedException.Parse(() => 42).Should().Be(42);
+        var act = () => RecordRejectedException.Parse<int>(() => throw new KeyNotFoundException("job_name"));
+        var rejected = act.Should().Throw<RecordRejectedException>().Which;
+        rejected.InnerException.Should().BeOfType<KeyNotFoundException>();
+        DbErrorClassifier.IsTransient(rejected).Should().BeFalse();
+        var cancelled = () => RecordRejectedException.Parse<int>(() => throw new OperationCanceledException());
+        cancelled.Should().Throw<OperationCanceledException>("a stop is not a bad record");
+    }
+
+    [Fact]
+    public void A_parse_type_error_raised_during_or_after_a_database_call_waits()
+    {
+        // a column-type migration: Dapper maps the row and fails with a DataException over an InvalidCastException
+        DbErrorClassifier.IsTransient(new System.Data.DataException("Error parsing column 3 (n=NULL)", new InvalidCastException())).Should().BeTrue();
+        // JSON read back from the database, missing a key the code expects
+        DbErrorClassifier.IsTransient(new KeyNotFoundException("job_name")).Should().BeTrue();
+        DbErrorClassifier.IsTransient(new JsonException("bad payload")).Should().BeTrue();
+        DbErrorClassifier.IsTransient(new FormatException("not base64")).Should().BeTrue();
+        DbErrorClassifier.IsTransient(new InvalidCastException()).Should().BeTrue();
+        DbErrorClassifier.IsTransient(new ArgumentException("manifest")).Should().BeTrue();
+        DbErrorClassifier.IsTransient(new InvalidOperationException("wrong kind")).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_database_error_of_the_record_stays_permanent_even_inside_a_rejected_record()
+    {
+        DbErrorClassifier.IsTransient(new InvalidOperationException("apply failed", Pg("23505"))).Should().BeFalse();
+        DbErrorClassifier.IsTransient(new System.Data.DataException("mapping", Pg("22P02"))).Should().BeFalse();
+        // a server state of the environment decides first, even under a rejected-record wrapper
+        DbErrorClassifier.IsTransient(new RecordRejectedException("x", Pg("57P01"))).Should().BeTrue();
     }
 
     [Fact]

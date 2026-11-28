@@ -105,8 +105,20 @@ public sealed class CplmEvidenceConsumerService : BackgroundService
         JsonElement root;
         try { root = JsonDocument.Parse(json).RootElement; }
         catch (JsonException) { _logger.LogWarning("Unparseable evidence record skipped"); return false; }
-        var kind = root.TryGetProperty("record_kind", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString() : null;
-        if (!root.TryGetProperty("evidence_id", out var idEl) || !Guid.TryParse(idEl.GetString(), out var evidenceId))
+        // N-1: every read of the record's own payload happens here, before any database call
+        var (kind, evidenceId, hasId, chunkNo, sha, payload) = RecordRejectedException.Parse(() =>
+        {
+            var kd = root.TryGetProperty("record_kind", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString() : null;
+            var okId = root.TryGetProperty("evidence_id", out var idEl) && idEl.ValueKind == JsonValueKind.String;
+            var id = Guid.Empty;
+            okId = okId && Guid.TryParse(idEl.GetString(), out id);
+            var no = root.TryGetProperty("chunk_no", out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out var v) ? v : -1;
+            var sh = root.TryGetProperty("sha256", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() ?? "" : "";
+            var bytes = kd == "EVIDENCE_CHUNK" && root.TryGetProperty("payload_b64", out var p) ? Convert.FromBase64String(p.GetString() ?? "") : Array.Empty<byte>();
+            if (okId && kd == "EVIDENCE_MANIFEST") PostgresEvidenceBlobStore.ValidateManifest(root);
+            return (kd, id, okId, no, sh, bytes);
+        });
+        if (!hasId)
         {
             _logger.LogWarning("Evidence record without evidence_id skipped ({Kind})", kind);
             return false;
@@ -117,14 +129,11 @@ public sealed class CplmEvidenceConsumerService : BackgroundService
             {
                 // CHG-099: a reconstruction beside a held original is stored under its own id; evaluate that row
                 var stored = await _store.UpsertManifestAsync(root, ct);
-                await EvaluateAsync(stored is { } s && s != Guid.Empty ? s : evidenceId, ct);
+                await EvaluateAsync(stored is { } st && st != Guid.Empty ? st : evidenceId, ct);
                 break;
             }
             case "EVIDENCE_CHUNK":
             {
-                var chunkNo = root.TryGetProperty("chunk_no", out var n) && n.TryGetInt32(out var v) ? v : -1;
-                var sha = root.TryGetProperty("sha256", out var s) ? s.GetString() ?? "" : "";
-                var payload = root.TryGetProperty("payload_b64", out var p) ? Convert.FromBase64String(p.GetString() ?? "") : Array.Empty<byte>();
                 var chunk = new EvidenceChunkSpec(chunkNo, sha, payload);
                 // CHG-099: the row that declares this chunk (the original, or a reconstruction stored beside it); none =
                 // already stored (redelivery) or its manifest is gone - dropped, never appended to another row's chunks
