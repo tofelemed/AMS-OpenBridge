@@ -19,7 +19,7 @@ public sealed class BackfillEpisodeVerdictKeysTests
     {
         var source = File.ReadAllText(PlainCplmDb.RepoFile("src", "services", "cplm-api", "BackgroundServices", "CplmEventFrameService.cs"));
         var from = source.IndexOf("internal static bool IsLiveVerdict(", StringComparison.Ordinal);
-        var to = source.IndexOf("private async Task ApplyAsync(", StringComparison.Ordinal);
+        var to = source.IndexOf("private async Task<bool> ApplyAsync(", StringComparison.Ordinal);   // CHG-238: returns usable / not
         from.Should().BePositive("IsLiveVerdict and ToVerdict are the parser the rebuild shares");
         to.Should().BeGreaterThan(from, "ToVerdict sits between IsLiveVerdict and ApplyAsync");
         var parser = source[from..to];

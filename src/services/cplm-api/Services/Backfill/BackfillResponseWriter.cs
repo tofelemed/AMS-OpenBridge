@@ -18,8 +18,9 @@ namespace Traverse.CplmApi.Services.Backfill;
 /// VALIDATED row for review, never overwriting a review decision; it is dated by the event end (created_at, coordinator
 /// ruling 2), so the readers that pick the newest model sort it by data time.
 ///
-/// Single writer: called by the response consumer (single-member group, one record at a time). Errors are logged with
-/// the event's identity and passed on, exactly like a live event's (the consumer does not store the offset).
+/// Single writer: called by the response consumer (single-member group, one record at a time). Errors are passed on, exactly
+/// like a live event's; CHG-238: the consumer retries a transient one (seek back) and skips a permanent one, which is also
+/// logged here with the event's identity. A retry is safe: one transaction, and the run's own event is skipped.
 /// </summary>
 public sealed class BackfillResponseWriter
 {
@@ -90,7 +91,7 @@ public sealed class BackfillResponseWriter
             Tally(runId, decision.Action);
             return decision.Action;
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested && !DbErrorClassifier.IsTransient(ex))   // CHG-238: transient = retried
         {
             _logger.LogError(ex, "Recalculated response event NOT stored: loop {Loop}, event {Event} starting {T0}, run {Run}",
                 loopId, eventId, DateTimeOffset.FromUnixTimeMilliseconds(incoming.T0Ms), runId);

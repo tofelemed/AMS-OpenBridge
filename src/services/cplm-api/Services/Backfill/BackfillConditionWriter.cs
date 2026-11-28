@@ -15,8 +15,9 @@ namespace Traverse.CplmApi.Services.Backfill;
 /// go into its evidence (no schema change); the live upsert's guard reads the run id there. A replaced condition is recorded
 /// on the new one and in the log (one Information line each); the table keeps no history.
 ///
-/// Single writer: called by the condition consumer (single-member group, one record at a time). Errors are logged with the
-/// condition's identity and passed on, exactly like a live record's (the consumer does not store the offset).
+/// Single writer: called by the condition consumer (single-member group, one record at a time). Errors are passed on, exactly
+/// like a live record's; CHG-238: the consumer retries a transient one (seek back) and skips a permanent one, which is also
+/// logged here with the condition's identity. A retry is safe: one transaction, and the run's own row is skipped.
 /// </summary>
 public sealed class BackfillConditionWriter
 {
@@ -79,7 +80,7 @@ public sealed class BackfillConditionWriter
             Tally(runId, decision.Action);
             return decision.Action;
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested && !DbErrorClassifier.IsTransient(ex))   // CHG-238: transient = retried
         {
             _logger.LogError(ex, "Recalculated condition NOT stored: loop {Loop}, {Gate} {Kind} starting {Start}, run {Run}",
                 row.LoopId, row.Gate, row.Kind, DateTimeOffset.FromUnixTimeMilliseconds(row.StartMs), runId);

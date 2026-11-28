@@ -106,7 +106,9 @@ public sealed class BackfillKpiHistoryTests
         var writer = new BackfillGateWriter(NullLogger.Instance, new BackfillGateStats(), history: rig.History);
         var json = Result().GetRawText();
 
-        var action = await writer.PersistAsync(_ => throw new NpgsqlException("refused"), JsonDocument.Parse(json).RootElement, "FIC-101", json, Ct);
+        // CHG-238: refused for good = a record-level server state (a bare NpgsqlException is the environment: it waits)
+        var action = await writer.PersistAsync(_ => throw new PostgresException("insert violates foreign key constraint", "ERROR", "ERROR", "23503"),
+            JsonDocument.Parse(json).RootElement, "FIC-101", json, Ct);
 
         action.Should().Be(BackfillGateAction.Failed);
         rig.History.Queued.Should().Be(0);

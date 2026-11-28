@@ -4,6 +4,9 @@
 // of skipping. Verbatim persistence: nothing is recomputed here.
 // CHG-235 (data-gap backfill, ruling 28 Nov): the same group also reads traverse.cpa.clpm.response.results.backfill.v1, the
 // recalculation's own topic (recalculated events never travel on the live one); misplaced records are dropped and counted.
+// CHG-238: the loop used to leave a failed record's offset unstored but read on, so the next stored offset passed it (lost).
+// Every record now runs through ConsumerDbRetry: a transient database error seeks back and retries it until stored (the
+// write is one transaction, idempotent on event_id); a permanent one is skipped and counted.
 using Confluent.Kafka;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
@@ -22,6 +25,7 @@ public sealed class CplmResponseConsumerService : BackgroundService
     private readonly SingleMemberGuard _guard;
     private readonly ResponseResultStore _store;
     private readonly BackfillTopicGuard _topics;
+    private readonly ConsumerDbRetry _retry;
 
     public CplmResponseConsumerService(
         ILogger<CplmResponseConsumerService> logger,
@@ -30,7 +34,8 @@ public sealed class CplmResponseConsumerService : BackgroundService
         ConsumerHeartbeat heartbeat,
         SingleMemberGuard guard,
         ResponseResultStore store,
-        Traverse.CplmApi.Services.Backfill.BackfillTopicDrops? drops = null)   // CHG-235 (final review, minor 8)
+        Traverse.CplmApi.Services.Backfill.BackfillTopicDrops? drops = null,   // CHG-235 (final review, minor 8)
+        ConsumerRetryStats? retryStats = null)                                  // CHG-238: /health database state
     {
         _logger = logger;
         _options = cplmOptions.Value;
@@ -48,8 +53,10 @@ public sealed class CplmResponseConsumerService : BackgroundService
             EnableAutoCommit = true,
             EnableAutoOffsetStore = false,
         })
-        .SetPartitionsAssignedHandler((_, parts) => _guard.VerifySoleMembership(ConsumerName, parts))
+        // CHG-238 (review M-1): the sole-member check plus the retry's waiting partitions on assign / revoke / lost
+            .WithRetryRebalance(parts => _guard.VerifySoleMembership(ConsumerName, parts), () => _retry)
         .Build();
+        _retry = new ConsumerDbRetry(ConsumerName, new KafkaRecordCursor(_consumer), logger, heartbeat, retryStats);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -60,28 +67,34 @@ public sealed class CplmResponseConsumerService : BackgroundService
         _logger.LogInformation("CplmResponseConsumerService subscribed to {Topics}", string.Join(", ", _topics.Topics));
         while (!stoppingToken.IsCancellationRequested)
         {
-            _heartbeat.Report(ConsumerName, "CONSUMING");
+            _heartbeat.Report(ConsumerName, _retry.Phase);   // CHG-238: CONSUMING or WAITING_FOR_DATABASE
             try
             {
                 var result = _consumer.Consume(TimeSpan.FromMilliseconds(500));
                 if (result is null) continue;
-                if (!string.IsNullOrWhiteSpace(result.Message.Value))
-                {
-                    var ok = await ApplyAsync(_store, _topics, result.Topic, result.Message.Value, stoppingToken);
-                    if (!ok) _logger.LogWarning("Unparseable response record at offset {Offset} skipped", result.Offset);
-                }
-                _consumer.StoreOffset(result);
-                _heartbeat.ReportLag(ConsumerName, (long)(DateTimeOffset.UtcNow - result.Message.Timestamp.UtcDateTime).TotalMilliseconds);
+                await HandleAsync(result, stoppingToken);
             }
             catch (ConsumeException ex) { _logger.LogError(ex, "Kafka consume error in CplmResponseConsumerService"); }
-            catch (OperationCanceledException) { break; }
+            catch (Exception) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error persisting response result; offset not stored");
+                _logger.LogError(ex, "Unexpected error in the response consume loop");
                 try { await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken); } catch (OperationCanceledException) { break; }
             }
         }
         _consumer.Close();
+    }
+
+    /// <summary>CHG-238: one consumed record through the shared retry (the loop's step; tests call it). An unparseable record
+    /// is skipped and counted by the retry, with its offset.</summary>
+    internal async Task<RecordOutcome> HandleAsync(ConsumeResult<string, string> result, CancellationToken ct)
+    {
+        var outcome = await _retry.ProcessAsync(result, c => string.IsNullOrWhiteSpace(result.Message.Value)
+            ? Task.FromResult(true)
+            : ApplyAsync(_store, _topics, result.Topic, result.Message.Value, c), ct);
+        if (outcome == RecordOutcome.Stored)
+            _heartbeat.ReportLag(ConsumerName, (long)(DateTimeOffset.UtcNow - result.Message.Timestamp.UtcDateTime).TotalMilliseconds);
+        return outcome;
     }
 
     /// <summary>

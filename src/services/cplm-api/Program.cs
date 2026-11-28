@@ -139,6 +139,8 @@ builder.Services.Configure<Traverse.CplmApi.BackgroundServices.CplmOptions>(
 // P3-11: always registered so /health can tell "consumers disabled by config"
 // apart from "consumers enabled but silent".
 builder.Services.AddSingleton<Traverse.CplmApi.Services.ConsumerHeartbeat>();
+// CHG-238: each Postgres consumer's database retry state (waiting, attempt, last error, retried / skipped records) for /health
+builder.Services.AddSingleton<Traverse.CplmApi.Services.ConsumerRetryStats>();
 // STR-06: detects a second member stealing partitions from the CPLM consumer groups.
 builder.Services.AddSingleton(sp => new Traverse.CplmApi.Services.SingleMemberGuard(
     sp.GetRequiredService<ILogger<Traverse.CplmApi.Services.SingleMemberGuard>>(),
@@ -287,9 +289,7 @@ app.MapGet("/authcheck", (System.Security.Claims.ClaimsPrincipal user) => Result
 })).RequireAuthorization(Perms.AnalyticsView);
 
 // ── GET /health — liveness + the one dependency that must never be wrong ───
-// P3-11: also surfaces both Kafka consumers. A stalled/missing consumer makes
-// the status "Degraded" but still HTTP 200 — the container healthcheck must
-// not restart-loop the read API because Kafka wobbled; 503 stays DB-only.
+// P3-11 / CHG-238: built by Services/HealthReport.cs (every consumer's heartbeat and database retry state; 503 stays DB-only).
 var cplmConsumersEnabled = config.GetValue("Cplm:ConsumersEnabled", false);
 app.MapGet("/health", async (
     NpgsqlDataSource ds,
@@ -297,117 +297,8 @@ app.MapGet("/health", async (
     Traverse.CplmApi.Services.SingleMemberGuard guard,
     IServiceProvider sp) =>
 {
-    try
-    {
-        await using var conn = await ds.OpenConnectionAsync();
-        await using var cmd = conn.CreateCommand();
-        // Not SELECT 1: prove we are in the RIGHT database, not just A database.
-        cmd.CommandText = "SELECT current_database()";
-        var db = (string?)await cmd.ExecuteScalarAsync();
-        if (db != "traverse_cplm")
-            return Results.Json(new { status = "Unhealthy", error = $"connected to '{db}', expected traverse_cplm" }, statusCode: 503);
-
-        (string State, string? Phase, double? AgeSeconds) ConsumerState(string name)
-        {
-            if (!cplmConsumersEnabled) return ("DISABLED_BY_CONFIG", null, null);
-            var b = beats.Get(name);
-            if (b == null) return ("NEVER_STARTED", null, null);
-            var age = (DateTimeOffset.UtcNow - b.Value.At).TotalSeconds;
-            // Poll cycle is 500 ms; 60 s of silence means the loop is wedged.
-            return (age > 60 ? "STALLED" : "RUNNING", b.Value.Phase, Math.Round(age, 1));
-        }
-
-        var r = ConsumerState("results");
-        var f = ConsumerState("frames");
-        var e = ConsumerState("evidence");
-        var hl = ConsumerState("health");
-        var rs = ConsumerState("response");
-        var kh = ConsumerState(Traverse.CplmApi.BackgroundServices.KpiHistoryConsumerService.HeartbeatName);
-        var khStats = sp.GetService<Traverse.CplmApi.BackgroundServices.KpiHistoryStats>();
-        // v2.5 (1G.3, NR-058): projection lag per consumer (persist time - record timestamp).
-        object? LagOf(string name) { var l = beats.Lag(name); return l is null ? null : new { lastMs = l.Value.Last, maxMsThisMinute = l.Value.MaxThisMinute }; }
-        // CHG-233: recalculated gate results this process stored, skipped or could not store (failed = lost, repeat the run)
-        var bf = sp.GetService<Traverse.CplmApi.Services.Backfill.BackfillGateStats>();
-        var bh = sp.GetService<Traverse.CplmApi.Services.Backfill.BackfillKpiHistory>();
-        var results = new
-        {
-            state = r.State, phase = r.Phase, heartbeatAgeSeconds = r.AgeSeconds, projectionLag = LagOf("results"),
-            backfill = bf is null ? null : new
-            {
-                inserted = bf.Inserted, replaced = bf.Replaced, skipped = bf.Skipped, failed = bf.Failed,
-                // final review: unchanged (B-I2), kept out on assumed quality (C-I3), dropped without a run id (minor a)
-                unchanged = bf.Unchanged, keptAssumedQuality = bf.KeptAssumedQuality, droppedNoRun = bf.DroppedNoRun,
-                lastRunId = bf.LastRunId, lastFailureUtc = bf.LastFailureUtc, lastFailure = bf.LastFailure,
-                // CHG-233 (Task 3.5): their IoTDB KPI history points (failed = IoTDB keeps the earlier point; not retried)
-                historyWritten = bf.HistoryWritten, historyFailed = bf.HistoryFailed, historyQueued = bh?.Queued,
-                historyPausedUntil = bh is { } h && h.PausedUntil > DateTimeOffset.UtcNow ? h.PausedUntil : (DateTimeOffset?)null,
-                lastHistoryFailureUtc = bf.LastHistoryFailureUtc, lastHistoryFailure = bf.LastHistoryFailure
-            }
-        };
-        var frames = new { state = f.State, phase = f.Phase, heartbeatAgeSeconds = f.AgeSeconds };
-        var evidence = new { state = e.State, phase = e.Phase, heartbeatAgeSeconds = e.AgeSeconds, projectionLag = LagOf("evidence") };
-        var health = new { state = hl.State, phase = hl.Phase, heartbeatAgeSeconds = hl.AgeSeconds, projectionLag = LagOf("health") };
-        var response = new { state = rs.State, phase = rs.Phase, heartbeatAgeSeconds = rs.AgeSeconds, projectionLag = LagOf("response") };
-        // CHG-102: KPI history is IoTDB's only long-term copy - surface writes, rejects and outages.
-        var kpiHistory = new
-        {
-            state = kh.State, phase = kh.Phase, heartbeatAgeSeconds = kh.AgeSeconds,
-            projectionLag = LagOf(Traverse.CplmApi.BackgroundServices.KpiHistoryConsumerService.HeartbeatName),
-            written = khStats?.Written, rejected = khStats?.Rejected, skipped = khStats?.Skipped,
-            lastWriteUtc = khStats?.LastWriteUtc, iotdbUnavailableSinceUtc = khStats?.UnavailableSinceUtc
-        };
-        // CHG-102 Phase 5b-1: the boundary archive - behind / lost-to-sweep are what an operator must see
-        var ea = sp.GetService<Traverse.CplmApi.Services.EvidenceArchiveStats>();
-        // CHG-102 Phase 5b-2: trace references - archive side (this instance's archiver) and read side (rebuilds served here)
-        var tr = sp.GetService<Traverse.CplmApi.Services.EvidenceTraceReadStats>();
-        var traceOpts = sp.GetService<Microsoft.Extensions.Options.IOptions<Traverse.CplmApi.Services.EvidenceArchiveOptions>>()?.Value;
-        var traces = new
-        {
-            enabled = traceOpts?.TraceReferencesFor(sp.GetService<Microsoft.Extensions.Options.IOptions<Traverse.CplmApi.Services.IotDbWriteOptions>>()?.Value.IsLayoutV2 ?? false),
-            setting = traceOpts?.TraceReferences?.ToString() ?? "auto (on with IotDb:Layout v2)", historianRetentionDays = traceOpts?.HistorianRetentionDays,
-            referencedColumns = ea?.Traces.ReferencedColumns, referencedArtifacts = ea?.Traces.ReferencedArtifacts,
-            bytesSaved = ea?.Traces.BytesSaved, inlineByReason = ea?.Traces.InlineByReason,
-            rebuilt = tr?.Rebuilt, rebuildCacheHits = tr?.CacheHits, rebuildFailuresByReason = tr?.FailuresByReason,
-            lastRebuildFailure = tr?.LastFailure
-        };
-        var evidenceArchive = ea is null ? (object)new { traces } : new
-        {
-            enabled = ea.Enabled, installed = ea.Installed, lastPassUtc = ea.LastPassUtc, pendingSets = ea.PendingSets, behind = ea.Behind,
-            archivedSets = ea.ArchivedSets, archivedArtifacts = ea.ArchivedArtifacts, missingArtifacts = ea.MissingArtifacts,
-            lateArtifacts = ea.LateArtifacts, lostToSweep = ea.LostToSweep, packBytes = ea.PackBytes, sourceBytes = ea.SourceBytes,
-            archiveBytes = ea.ArchiveBytes, lastError = ea.LastError, traces,
-            backfillAdded = ea.BackfillAdded, backfillReplaced = ea.BackfillReplaced   // CHG-233: recalculated sets
-        };
-        // STR-06: a partition split means another member is persisting half the
-        // windows. The heartbeat cannot see this — both members look "RUNNING".
-        var degraded = r.State is "STALLED" or "NEVER_STARTED"
-                    || f.State is "STALLED" or "NEVER_STARTED"
-                    || guard.SplitDetected;
-        return Results.Json(new
-        {
-            status = degraded ? "Degraded" : "Healthy",
-            database = db,
-            consumers = new
-            {
-                enabled = cplmConsumersEnabled,
-                results,
-                frames,
-                evidence,
-                health,
-                response,
-                kpiHistory,
-                evidenceArchive,
-                // CHG-235 (final review, minor 8): misplaced records dropped by the condition / response topic guards
-                backfillTopicDrops = sp.GetService<Traverse.CplmApi.Services.Backfill.BackfillTopicDrops>()?.Snapshot(),
-                groupSplitDetected = guard.SplitDetected,
-                groupSplitDetail = guard.SplitDetail
-            }
-        });
-    }
-    catch (Exception ex)
-    {
-        return Results.Json(new { status = "Unhealthy", error = ex.Message }, statusCode: 503);
-    }
+    var health = await Traverse.CplmApi.Services.HealthReport.BuildAsync(ds, beats, guard, sp, cplmConsumersEnabled);
+    return Results.Json(health.Body, statusCode: health.StatusCode);
 });
 
 app.Run();

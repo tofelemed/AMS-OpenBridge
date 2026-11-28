@@ -2,8 +2,9 @@ namespace Traverse.CplmApi.Services.Backfill;
 
 /// <summary>
 /// CHG-233 - recalculated gate results (purpose BACKFILL) this process handled, surfaced by /health
-/// (consumers.results.backfill), in the KpiHistoryStats pattern. <c>Failed</c> rows were NOT stored and are not retried
-/// (the result consumer never seeks back): a non-zero count means a recalculation run must be repeated.
+/// (consumers.results.backfill), in the KpiHistoryStats pattern. <c>Failed</c> rows were refused by the database for good
+/// (a permanent error) and NOT stored: a non-zero count means a recalculation run must be repeated. CHG-238: a transient
+/// database error is not counted here - the result consumer seeks back and retries the row (consumers.results.database).
 /// Final-review fixes: <c>Unchanged</c> (B-I2: the stored row already said the same, nothing written),
 /// <c>KeptAssumedQuality</c> (C-I3: judged on assumed historian quality, a stored row is never replaced) and
 /// <c>DroppedNoRun</c> (minor a: no analysis_run_id, never stored).

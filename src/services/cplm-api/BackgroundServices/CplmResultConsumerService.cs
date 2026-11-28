@@ -8,6 +8,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Traverse.CplmApi.Infrastructure;
+using Traverse.CplmApi.Services;   // CHG-238: ConsumerRebalance.WithRetryRebalance
 using Npgsql;
 using NpgsqlTypes;
 using System.Text.Json;
@@ -26,7 +27,10 @@ using static Traverse.CplmApi.Services.ResultPayloadReader;
 ///   * self-healing DDL on startup (same statements as 30_cplm_analytics_schema.sql),
 ///     so an existing Postgres volume converges without a wipe
 ///   * at-least-once: offsets are stored only after a successful persist
-///     (CPA auto-committed before persisting, silently losing rows on DB errors)
+///     (CPA auto-committed before persisting, silently losing rows on DB errors).
+///     CHG-238: every record runs through ConsumerDbRetry - a transient database error seeks the
+///     partition back to the record and retries it (1 s doubling to 30 s) until it is stored; a
+///     permanent one (unparseable, refused for good) is skipped, counted and logged with its identity
 ///   * idempotent upsert on (loop_id, window_kind, window_end, source) —
 ///     replays and redeliveries update in place instead of appending duplicates
 ///   * parse failures are logged (CPA swallowed them with an empty catch)
@@ -42,6 +46,7 @@ using static Traverse.CplmApi.Services.ResultPayloadReader;
 /// </summary>
 public sealed class CplmResultConsumerService : BackgroundService
 {
+    private const string Name = "results";
     private readonly ILogger<CplmResultConsumerService> _logger;
     private readonly NpgsqlDataSource _dataSource;
     private readonly CplmOptions _options;
@@ -51,6 +56,7 @@ public sealed class CplmResultConsumerService : BackgroundService
     private readonly Traverse.CplmApi.Services.Backfill.BackfillGateWriter _backfill;
     private readonly Traverse.CplmApi.Services.Backfill.GateResultsPositions _positions;
     private readonly IConsumer<string, string> _consumer;
+    private readonly Traverse.CplmApi.Services.ConsumerDbRetry _retry;
 
     public CplmResultConsumerService(
         ILogger<CplmResultConsumerService> logger,
@@ -62,7 +68,8 @@ public sealed class CplmResultConsumerService : BackgroundService
         Traverse.CplmApi.Services.Backfill.BackfillGateStats backfillStats,
         Traverse.CplmApi.Services.Backfill.GateResultsPositions positions,
         [FromKeyedServices("cplm")] NpgsqlDataSource dataSource,
-        Traverse.CplmApi.Services.Backfill.IBackfillKpiHistory? backfillHistory = null)   // CHG-233: KPI history of stored rows
+        Traverse.CplmApi.Services.Backfill.IBackfillKpiHistory? backfillHistory = null,   // CHG-233: KPI history of stored rows
+        Traverse.CplmApi.Services.ConsumerRetryStats? retryStats = null)                  // CHG-238: /health database state
     {
         _logger = logger;
         _dataSource = dataSource;
@@ -91,9 +98,12 @@ public sealed class CplmResultConsumerService : BackgroundService
         _consumer = new ConsumerBuilder<string, string>(config)
             // STR-06: a second member would silently take half the partitions and
             // persist half the windows. Assert we hold all of them.
-            .SetPartitionsAssignedHandler((_, parts) =>
-                _guard.VerifySoleMembership("results", parts))
+            // CHG-238 (review M-1): the sole-member check plus the retry's waiting partitions on assign / revoke / lost
+            .WithRetryRebalance(parts => _guard.VerifySoleMembership(Name, parts), () => _retry)
             .Build();
+        // CHG-238: the gate position (backfill DONE check) advances only once a record is stored or deliberately skipped
+        _retry = new Traverse.CplmApi.Services.ConsumerDbRetry(Name, new Traverse.CplmApi.Services.KafkaRecordCursor(_consumer),
+            logger, heartbeat, retryStats, settled: TrackGatePosition);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -127,55 +137,53 @@ public sealed class CplmResultConsumerService : BackgroundService
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            _heartbeat.Report("results", "CONSUMING"); // P3-11: beats even when idle (500 ms poll)
-            ConsumeResult<string, string>? result = null;
+            _heartbeat.Report(Name, _retry.Phase); // P3-11: beats even when idle (500 ms poll); CHG-238: or WAITING_FOR_DATABASE
             try
             {
-                result = _consumer.Consume(TimeSpan.FromMilliseconds(500));
+                var result = _consumer.Consume(TimeSpan.FromMilliseconds(500));
                 if (result == null) continue;
-
-                var json = result.Message.Value;
-                if (string.IsNullOrWhiteSpace(json)) { _consumer.StoreOffset(result); TrackGatePosition(result); continue; }
-
-                var topic = result.Topic;
-                bool persisted;
-                if (topic == _options.GateResultsTopic)
-                    persisted = await PersistGateAsync(json, stoppingToken);
-                else if (topic == _options.ShortFeatureTopic)
-                    persisted = await PersistFeatureAsync(json, isLong: false, stoppingToken);
-                else if (topic == _options.LongFeatureTopic)
-                    persisted = await PersistFeatureAsync(json, isLong: true, stoppingToken);
-                else
-                    persisted = true; // unexpected topic — skip, don't wedge the partition
-
-                // Unparseable messages return true (skip + advance); only DB
-                // failures leave the offset unstored so the message is retried.
-                if (persisted)
-                {
-                    _consumer.StoreOffset(result);
-                    TrackGatePosition(result);
-                    _heartbeat.ReportLag("results", (long)(DateTimeOffset.UtcNow - result.Message.Timestamp.UtcDateTime).TotalMilliseconds);
-                }
+                await HandleAsync(result, stoppingToken);
             }
             catch (ConsumeException ex)
             {
                 _logger.LogError(ex, "Kafka consume error in CplmResultConsumerService");
             }
-            catch (OperationCanceledException) { break; }
+            catch (Exception) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex)
             {
-                _logger.LogError(ex,
-                    "Error persisting CPLM message from {Topic}; offset not stored, will retry",
-                    result?.Topic ?? "?");
-                await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
+                // record errors are judged inside HandleAsync (retried or skipped); this is anything else
+                _logger.LogError(ex, "Unexpected error in the CPLM result consume loop");
+                try { await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken); } catch (OperationCanceledException) { break; }
             }
         }
 
         _consumer.Close();
     }
 
+    /// <summary>CHG-238: one consumed record through the shared retry (the loop's step; tests call it). Stored or Skipped: the
+    /// offset is stored and the gate position recorded. Retrying: the partition was sought back to this record.</summary>
+    internal async Task<Traverse.CplmApi.Services.RecordOutcome> HandleAsync(ConsumeResult<string, string> result, CancellationToken ct)
+    {
+        var outcome = await _retry.ProcessAsync(result, c => PersistAsync(result.Topic, result.Message.Value, c), ct);
+        if (outcome == Traverse.CplmApi.Services.RecordOutcome.Stored)
+            _heartbeat.ReportLag(Name, (long)(DateTimeOffset.UtcNow - result.Message.Timestamp.UtcDateTime).TotalMilliseconds);
+        return outcome;
+    }
+
+    /// <summary>False: the record is not usable (logged here; skipped and counted by the retry). A database error is thrown.</summary>
+    private Task<bool> PersistAsync(string topic, string? json, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return Task.FromResult(true);   // a tombstone: nothing to store
+        if (topic == _options.GateResultsTopic) return PersistGateAsync(json, ct);
+        if (topic == _options.ShortFeatureTopic) return PersistFeatureAsync(json, isLong: false, ct);
+        if (topic == _options.LongFeatureTopic) return PersistFeatureAsync(json, isLong: true, ct);
+        return Task.FromResult(true);   // unexpected topic - skip, don't wedge the partition
+    }
+
     /// <summary>CHG-233 (Task 3.4): a gate record this consumer is done with (offset stored). The backfill monitor waits for
-    /// these positions to pass the end offsets taken when a recalculation job finished. Bookkeeping only.</summary>
+    /// these positions to pass the end offsets taken when a recalculation job finished. Bookkeeping only. CHG-238: called by
+    /// the retry only for a record stored or deliberately skipped, never for one waiting on the database (nor a later one of
+    /// its partition).</summary>
     private void TrackGatePosition(ConsumeResult<string, string> result)
     {
         if (result.Topic == _options.GateResultsTopic) _positions.Record(result.Partition.Value, result.Offset.Value);
@@ -190,14 +198,14 @@ public sealed class CplmResultConsumerService : BackgroundService
         catch (JsonException ex)
         {
             _logger.LogWarning(ex, "Unparseable gate result skipped: {Snippet}", Snippet(json));
-            return true;
+            return false;
         }
 
         var loopId = GetString(root, "loop_id") ?? GetString(root, "tagId");
         if (string.IsNullOrWhiteSpace(loopId))
         {
             _logger.LogWarning("Gate result without loop_id/tagId skipped: {Snippet}", Snippet(json));
-            return true;
+            return false;
         }
 
         // Poison-pill guard: window_end is the hypertable partition column
@@ -208,16 +216,18 @@ public sealed class CplmResultConsumerService : BackgroundService
         {
             _logger.LogError("Gate result with missing/invalid windowEndMs skipped (loop {LoopId}): {Snippet}",
                 loopId, Snippet(json));
-            return true;
+            return false;
         }
 
         // CHG-233: a recalculated row (purpose BACKFILL) is mapped onto the LIVE row of its window - inserted, replaced in
-        // place with a revision, or skipped, in one transaction (Services/Backfill/BackfillGateRule.cs). A row the database
-        // refuses is logged and counted there (/health) and never thrown here: the offset advances deliberately.
+        // place with a revision, or skipped, in one transaction (Services/Backfill/BackfillGateRule.cs). CHG-238: a transient
+        // database error is thrown (the retry reads the row again); a row the database refuses for good is logged and counted
+        // there (/health, backfill.failed) and skipped here, as is a row without its run id.
         if (Traverse.CplmApi.Services.Backfill.BackfillGateRule.IsBackfill(GetString(root, "purpose")))
         {
-            await _backfill.PersistAsync(_dataSource, root, loopId, json, ct);
-            return true;
+            var action = await _backfill.PersistAsync(_dataSource, root, loopId, json, ct);
+            return action is not (Traverse.CplmApi.Services.Backfill.BackfillGateAction.Failed
+                or Traverse.CplmApi.Services.Backfill.BackfillGateAction.DroppedNoRun);
         }
 
         const string sql = GateUpsertSql;
@@ -347,14 +357,14 @@ public sealed class CplmResultConsumerService : BackgroundService
         catch (JsonException ex)
         {
             _logger.LogWarning(ex, "Unparseable {Kind} feature skipped: {Snippet}", isLong ? "long" : "short", Snippet(json));
-            return true;
+            return false;
         }
 
         var loopId = GetString(root, "loop_id") ?? GetString(root, "tagId");
         if (string.IsNullOrWhiteSpace(loopId))
         {
             _logger.LogWarning("{Kind} feature without loop_id skipped: {Snippet}", isLong ? "Long" : "Short", Snippet(json));
-            return true;
+            return false;
         }
 
         // Poison-pill guard — see PersistGateAsync; same NOT NULL partition column.
@@ -362,7 +372,7 @@ public sealed class CplmResultConsumerService : BackgroundService
         {
             _logger.LogError("{Kind} feature with missing/invalid windowEndMs skipped (loop {LoopId}): {Snippet}",
                 isLong ? "Long" : "Short", loopId, Snippet(json));
-            return true;
+            return false;
         }
 
         string sql = isLong ? Traverse.CplmApi.Data.CplmFeatureUpsertSql.Long : Traverse.CplmApi.Data.CplmFeatureUpsertSql.Short;

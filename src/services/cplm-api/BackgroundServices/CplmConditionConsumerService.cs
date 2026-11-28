@@ -19,6 +19,8 @@ namespace Traverse.CplmApi.BackgroundServices;
 /// recalculation found over a gap) go to BackfillConditionWriter: stored once from the CLOSED record, replacing the live
 /// condition the gap closed (SOURCE_GAP) and live's restart after the gap. Misplaced records are dropped and counted
 /// (BackfillTopicGuard).
+/// CHG-238: every record runs through ConsumerDbRetry - a transient database error seeks back and retries it until stored
+/// (the live upsert is one idempotent statement, the recalculated write one transaction); a permanent one is skipped and counted.
 /// </summary>
 public sealed class CplmConditionConsumerService : BackgroundService
 {
@@ -31,6 +33,7 @@ public sealed class CplmConditionConsumerService : BackgroundService
     private readonly SingleMemberGuard _guard;
     private readonly BackfillConditionWriter _backfill;
     private readonly BackfillTopicGuard _topics;
+    private readonly ConsumerDbRetry _retry;
     private static int _schemaEnsured;
 
     public CplmConditionConsumerService(
@@ -40,7 +43,8 @@ public sealed class CplmConditionConsumerService : BackgroundService
         ConsumerHeartbeat heartbeat,
         SingleMemberGuard guard,
         [FromKeyedServices("cplm")] NpgsqlDataSource dataSource,
-        BackfillTopicDrops? drops = null)   // CHG-235 (final review, minor 8): the guard's drop counters in /health
+        BackfillTopicDrops? drops = null,             // CHG-235 (final review, minor 8): the guard's drop counters in /health
+        ConsumerRetryStats? retryStats = null)        // CHG-238: /health database state
     {
         _logger = logger;
         _dataSource = dataSource;
@@ -58,8 +62,11 @@ public sealed class CplmConditionConsumerService : BackgroundService
             EnableAutoCommit = true,
             EnableAutoOffsetStore = false
         })
-        .SetPartitionsAssignedHandler((_, parts) => _guard.VerifySoleMembership(Name, parts))
+        // CHG-238 (review M-1): the sole-member check plus the retry's waiting partitions on assign / revoke / lost
+            .WithRetryRebalance(parts => _guard.VerifySoleMembership(Name, parts), () => _retry)
         .Build();
+        // CHG-238: a transient database error seeks back and retries the record (live and recalculated alike)
+        _retry = new ConsumerDbRetry(Name, new KafkaRecordCursor(_consumer), logger, heartbeat, retryStats);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -84,56 +91,58 @@ public sealed class CplmConditionConsumerService : BackgroundService
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            _heartbeat.Report(Name, "CONSUMING");
-            ConsumeResult<string, string>? result = null;
+            _heartbeat.Report(Name, _retry.Phase);   // CHG-238: CONSUMING or WAITING_FOR_DATABASE
             try
             {
-                result = _consumer.Consume(TimeSpan.FromMilliseconds(500));
+                var result = _consumer.Consume(TimeSpan.FromMilliseconds(500));
                 if (result is null) continue;
-                if (!string.IsNullOrWhiteSpace(result.Message.Value))
-                    await ApplyAsync(result.Topic, result.Message.Value, stoppingToken);
-                _consumer.StoreOffset(result);
+                await HandleAsync(result, stoppingToken);
             }
             catch (ConsumeException ex) { _logger.LogError(ex, "Kafka consume error in CplmConditionConsumerService"); }
-            catch (OperationCanceledException) { break; }
+            catch (Exception) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error persisting condition event; offset not stored");
-                await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
+                _logger.LogError(ex, "Unexpected error in the condition-event consume loop");
+                try { await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken); } catch (OperationCanceledException) { break; }
             }
         }
         _consumer.Close();
     }
 
-    private Task ApplyAsync(string topic, string json, CancellationToken ct) =>
-        ApplyAsync(_dataSource, _backfill, _topics, _logger, topic, json, ct);
+    /// <summary>CHG-238: one consumed record through the shared retry (the loop's step; tests call it).</summary>
+    internal Task<RecordOutcome> HandleAsync(ConsumeResult<string, string> result, CancellationToken ct) =>
+        _retry.ProcessAsync(result, c => string.IsNullOrWhiteSpace(result.Message.Value)
+            ? Task.FromResult(true)
+            : ApplyAsync(_dataSource, _backfill, _topics, _logger, result.Topic, result.Message.Value, c), ct);
 
     /// <summary>One record: a live condition is upserted as before; CHG-235 a BACKFILL condition (the recalculation's
     /// detector replay over a gap, on the backfill topic) goes to <see cref="BackfillConditionWriter"/>. A misplaced record
-    /// (BACKFILL on the live topic, or not BACKFILL on the backfill topic) is dropped and counted by <paramref name="topics"/>.</summary>
-    internal static async Task ApplyAsync(NpgsqlDataSource dataSource, BackfillConditionWriter backfill, BackfillTopicGuard topics,
+    /// (BACKFILL on the live topic, or not BACKFILL on the backfill topic) is dropped and counted by <paramref name="topics"/>.
+    /// CHG-238: false when the record is not a condition (skipped and counted by the retry); a database error is thrown.</summary>
+    internal static async Task<bool> ApplyAsync(NpgsqlDataSource dataSource, BackfillConditionWriter backfill, BackfillTopicGuard topics,
         ILogger logger, string topic, string json, CancellationToken ct)
     {
         var route = topics.Classify(topic, BackfillTopicGuard.IsBackfillRecord(json));
-        if (route is BackfillRoute.DropLiveOnBackfillTopic or BackfillRoute.DropBackfillOnLiveTopic) return;
+        if (route is BackfillRoute.DropLiveOnBackfillTopic or BackfillRoute.DropBackfillOnLiveTopic) return true;
         var row = ConditionEventStore.Parse(json);
         if (row is null)
         {
             // Not a condition record (or unusable): skip and advance — a poison pill must
             // not block the partition. Logged so a producer change is not silent.
             logger.LogWarning("Skipping unparseable condition record: {Snippet}", json.Length <= 160 ? json : json[..160] + "…");
-            return;
+            return false;
         }
         if (route == BackfillRoute.Backfill)
         {
             await backfill.PersistAsync(dataSource, json, row, ct);
-            return;
+            return true;
         }
         // fix round 1 (ruling): one statement - skip the live write when a recalculated condition covers its span (the backfill
         // topic has no order against this one), otherwise the upsert exactly as before
         await using var conn = await dataSource.OpenConnectionAsync(ct);
         var (superseded, _) = await conn.QuerySingleAsync<(bool Superseded, long Written)>(ConditionEventStore.LiveUpsertSql, row);
         if (superseded) backfill.NoteLiveSuperseded(row);
+        return true;
     }
 
     private async Task EnsureSchemaAsync(CancellationToken ct)

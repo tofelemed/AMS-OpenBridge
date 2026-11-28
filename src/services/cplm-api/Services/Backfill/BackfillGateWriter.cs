@@ -17,10 +17,12 @@ namespace Traverse.CplmApi.Services.Backfill;
 /// analytics.cplm_gate_results. The lock covers the found row only; if a second writer ever appears, take
 /// pg_advisory_xact_lock over (loop, kind, window end) before the lookup.
 ///
-/// Failures (fix round 1, I3): the consumer never seeks back, so a row that fails here is NOT retried. Every failure is
-/// caught per row, logged with the row's identity, counted (<see cref="BackfillGateStats"/>, /health) and the call
-/// returns <see cref="BackfillGateAction.Failed"/>; nothing is thrown into the consumer loop except during shutdown (any error
-/// while the token is cancelled: the offset is then not stored and the message comes again after the restart).
+/// Failures (CHG-238, replaces fix round 1, I3): a TRANSIENT database error (<see cref="DbErrorClassifier"/>: outage,
+/// timeout, deadlock, too many connections) is passed on - the result consumer seeks back and retries the row until it is
+/// stored, so an outage loses nothing. A PERMANENT failure is caught per row, logged with the row's identity, counted
+/// (<see cref="BackfillGateStats"/>, /health) and returned <see cref="BackfillGateAction.Failed"/> (the offset advances).
+/// During shutdown any error is passed on (the offset is then not stored and the message comes again after the restart).
+/// A retry is safe: the row is written in one transaction, and a redelivery of the run's own row is skipped by the rule.
 ///
 /// The run mode is read once per run (analysis_run.manifest->>'mode') and cached; a run not registered yet reads as
 /// FILL_GAPS and is not cached.
@@ -54,8 +56,9 @@ public sealed class BackfillGateWriter
         _history = history;
     }
 
-    /// <summary>Applies the rule to one message (loop id and window end already validated by the consumer). Never throws,
-    /// except while <paramref name="ct"/> is cancelled (shutdown): then any error is passed on, so the offset is not stored.</summary>
+    /// <summary>Applies the rule to one message (loop id and window end already validated by the consumer). Throws only a
+    /// transient database error (CHG-238: the consumer retries the row) or, while <paramref name="ct"/> is cancelled (shutdown),
+    /// any error - in both cases the offset is not stored.</summary>
     public Task<BackfillGateAction> PersistAsync(NpgsqlDataSource db, JsonElement root, string loopId, string json, CancellationToken ct)
         => PersistAsync(c => db.OpenConnectionAsync(c), root, loopId, json, ct);
 
@@ -83,6 +86,8 @@ public sealed class BackfillGateWriter
         // CHG-233 (Task 3.3 re-review): stopping can surface as an I/O or Npgsql error, not only a cancellation; counted
         // Failed it would advance the offset and lose the row - pass it on, the message comes again after the restart
         catch (Exception) when (ct.IsCancellationRequested) { throw; }
+        // CHG-238: the database is away or busy - not this row's fault; the consumer seeks back and reads the row again
+        catch (Exception ex) when (DbErrorClassifier.IsTransient(ex)) { throw; }
         catch (Exception ex)
         {
             var kind = GetString(root, "window_kind");

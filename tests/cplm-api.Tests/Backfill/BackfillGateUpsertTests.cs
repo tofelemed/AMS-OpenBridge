@@ -265,8 +265,9 @@ public sealed class BackfillGateUpsertWireTests
 }
 
 /// <summary>
-/// Fix round 1 (I3): the consumer never seeks back, so a row the database cannot take is lost - it must be logged,
-/// counted and never thrown into the consumer loop. No database: the data source points at a closed local port.
+/// CHG-238 (replaces fix round 1, I3): a transient database error (outage, timeout, deadlock) is passed on, so the result
+/// consumer seeks back and retries the row - never counted lost. A row the database refuses for good is logged, counted and
+/// never thrown (the offset advances deliberately). No database: the data source points at a closed local port.
 /// </summary>
 public sealed class BackfillGateFailureTests
 {
@@ -279,20 +280,36 @@ public sealed class BackfillGateFailureTests
         """;
 
     [Fact]
-    public async Task A_row_the_database_refuses_is_counted_and_never_thrown()
+    public async Task backfill_row_is_retried_not_dropped_on_transient_error()
     {
         var stats = new BackfillGateStats();
         var writer = new BackfillGateWriter(NullLogger.Instance, stats);
         await using var db = NpgsqlDataSource.Create(Unreachable);
 
-        var action = await writer.PersistAsync(db, JsonDocument.Parse(Json).RootElement, "FIC-101", Json, CancellationToken.None);
+        var act = () => writer.PersistAsync(db, JsonDocument.Parse(Json).RootElement, "FIC-101", Json, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<NpgsqlException>("the consumer must read the row again")).Which.IsTransient.Should().BeTrue();
+        stats.Failed.Should().Be(0, "an outage is not a refused row");
+        (stats.Inserted + stats.Replaced + stats.Skipped).Should().Be(0);
+        stats.LastFailure.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_row_the_database_refuses_for_good_is_counted_and_never_thrown()
+    {
+        var stats = new BackfillGateStats();
+        var writer = new BackfillGateWriter(NullLogger.Instance, stats);
+        Func<CancellationToken, ValueTask<NpgsqlConnection>> open = _ =>
+            throw new PostgresException("insert or update violates foreign key constraint", "ERROR", "ERROR", "23503");
+
+        var action = await writer.PersistAsync(open, JsonDocument.Parse(Json).RootElement, "FIC-101", Json, CancellationToken.None);
 
         action.Should().Be(BackfillGateAction.Failed);
         stats.Failed.Should().Be(1);
         (stats.Inserted + stats.Replaced + stats.Skipped).Should().Be(0);
         stats.LastRunId.Should().Be(Run);
         stats.LastFailureUtc.Should().NotBeNull();
-        stats.LastFailure.Should().Contain("FIC-101").And.Contain("12h").And.Contain("2025-11-20T12:00:00");
+        stats.LastFailure.Should().Contain("FIC-101").And.Contain("12h").And.Contain("2025-11-20T12:00:00").And.Contain("23503");
     }
 
     [Fact]

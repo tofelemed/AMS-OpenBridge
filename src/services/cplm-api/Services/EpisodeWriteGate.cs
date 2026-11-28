@@ -37,9 +37,10 @@ public sealed class EpisodeWriteGate
     }
 
     /// <summary>The live service applies one verdict holding the gate; its window is recorded as the newest applied only when
-    /// <paramref name="apply"/> succeeded. A verdict whose apply failed is not recorded and not applied again (the consume loop
-    /// moves on, and the next stored offset commits past it), so a rebuild of that loop waits until a later live verdict
-    /// moves the position past the stored rows (or gives up after Cplm:Backfill:EpisodeRebuildMaxWaitMinutes).</summary>
+    /// <paramref name="apply"/> succeeded. A verdict whose apply failed is not recorded: CHG-238 - on a transient database error
+    /// the frame consumer seeks back and applies it again (recorded then); a verdict refused for good is skipped, so a rebuild
+    /// of that loop waits until a later live verdict moves the position past the stored rows (or gives up after
+    /// Cplm:Backfill:EpisodeRebuildMaxWaitMinutes).</summary>
     public async Task ApplyLiveAsync(string loopId, string windowKind, DateTime windowEnd, Func<Task> apply, CancellationToken ct)
     {
         var gate = Lock(loopId, windowKind);

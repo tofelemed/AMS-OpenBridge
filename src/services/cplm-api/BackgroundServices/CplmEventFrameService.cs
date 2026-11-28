@@ -12,6 +12,8 @@
 //
 // CHG-235 (data-gap backfill, Task 4.1): each verdict is applied through EpisodeWriteGate, the per-loop gate the backfill
 // episode rebuild (Services/Backfill/BackfillEpisodeRebuilder) also holds; the lifecycle and the writes are unchanged.
+// CHG-238: each record runs through ConsumerDbRetry - a transient database error seeks back and retries the verdict (the
+// frame write is one transaction), so a Postgres outage no longer drops verdicts from the episode timeline.
 using System.Text.Json;
 using Confluent.Kafka;
 using Dapper;
@@ -51,6 +53,7 @@ public sealed class CplmEventFrameService : BackgroundService
     private readonly int _familyChangeWindows;
     /// <summary>CHG-235: one writer per loop and window kind - a backfill's episode rebuild holds the same gate.</summary>
     private readonly EpisodeWriteGate _gate;
+    private readonly ConsumerDbRetry _retry;
     private static int _schemaEnsured;
 
     public CplmEventFrameService(
@@ -61,7 +64,8 @@ public sealed class CplmEventFrameService : BackgroundService
         SingleMemberGuard guard,
         IConfiguration config,
         EpisodeWriteGate gate,
-        [FromKeyedServices("cplm")] NpgsqlDataSource dataSource)
+        [FromKeyedServices("cplm")] NpgsqlDataSource dataSource,
+        ConsumerRetryStats? retryStats = null)   // CHG-238: /health database state
     {
         _logger = logger;
         _captureMax = Math.Max(0, config.GetValue("Cplm:EpisodeCaptureMax", 3));
@@ -83,8 +87,10 @@ public sealed class CplmEventFrameService : BackgroundService
         })
         // STR-06: assert this process holds every partition — a split would have it
         // persisting only some event frames, silently.
-        .SetPartitionsAssignedHandler((_, parts) => _guard.VerifySoleMembership("frames", parts))
+        // CHG-238 (review M-1): the sole-member check plus the retry's waiting partitions on assign / revoke / lost
+            .WithRetryRebalance(parts => _guard.VerifySoleMembership("frames", parts), () => _retry)
         .Build();
+        _retry = new ConsumerDbRetry("frames", new KafkaRecordCursor(_consumer), logger, heartbeat, retryStats);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -108,26 +114,27 @@ public sealed class CplmEventFrameService : BackgroundService
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            _heartbeat.Report("frames", "CONSUMING"); // P3-11: beats even when idle (500 ms poll)
-            ConsumeResult<string, string>? result = null;
+            _heartbeat.Report("frames", _retry.Phase); // P3-11: beats even when idle (500 ms poll); CHG-238: or WAITING_FOR_DATABASE
             try
             {
-                result = _consumer.Consume(TimeSpan.FromMilliseconds(500));
+                var result = _consumer.Consume(TimeSpan.FromMilliseconds(500));
                 if (result is null) continue;
-                if (!string.IsNullOrWhiteSpace(result.Message.Value))
-                    await ApplyAsync(result.Message.Value, stoppingToken);
-                _consumer.StoreOffset(result);
+                await HandleAsync(result, stoppingToken);
             }
             catch (ConsumeException ex) { _logger.LogError(ex, "Kafka consume error in CplmEventFrameService"); }
-            catch (OperationCanceledException) { break; }
+            catch (Exception) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error applying gate result to event frames; offset not stored");
-                await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
+                _logger.LogError(ex, "Unexpected error in the event-frame consume loop");
+                try { await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken); } catch (OperationCanceledException) { break; }
             }
         }
         _consumer.Close();
     }
+
+    /// <summary>CHG-238: one consumed record through the shared retry (the loop's step; tests call it).</summary>
+    internal Task<RecordOutcome> HandleAsync(ConsumeResult<string, string> result, CancellationToken ct) =>
+        _retry.ProcessAsync(result, c => ApplyAsync(result.Message.Value, c), ct);
 
     /// <summary>CHG-034 (CHG-235: shared with the backfill episode rebuild, which must debounce exactly as live does).</summary>
     internal static int FamilyChangeWindowsFrom(IConfiguration config) =>
@@ -199,16 +206,19 @@ public sealed class CplmEventFrameService : BackgroundService
             runIds);
     }
 
-    private async Task ApplyAsync(string json, CancellationToken ct)
+    /// <summary>False: not JSON (skipped and counted by the retry). A verdict that is not ours to apply is handled (true).</summary>
+    private async Task<bool> ApplyAsync(string? json, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(json)) return true;
         JsonElement root;
         try { root = JsonDocument.Parse(json).RootElement; }
-        catch (JsonException) { return; }
+        catch (JsonException) { return false; }
         var v = ParseVerdict(root);
-        if (v is null) return;
+        if (v is null) return true;
         // CHG-235: through the per-loop gate a backfill's episode rebuild also holds (BackfillEpisodeRebuilder); it records
         // this verdict's window as the newest applied, which the rebuild must match before it writes
         await _gate.ApplyLiveAsync(v.LoopId, v.WindowKind, v.WindowEnd, () => ApplyVerdictAsync(v, ct), ct);
+        return true;
     }
 
     private async Task ApplyVerdictAsync(GateVerdict v, CancellationToken ct)

@@ -14,6 +14,9 @@ namespace Traverse.CplmApi.BackgroundServices;
 /// (what each running job can be configured with; newest per job kept) and the workers' PREPARE /
 /// APPLY ACK / NACK records, which advance the deployment state machine. Own group, one member.
 /// A 30 s timer also re-evaluates open deployments (probe, ACK window).
+/// CHG-238: each record runs through ConsumerDbRetry - a transient database error seeks back and retries it, so an ACK is
+/// never lost to an outage (a lost ACK leaves a deployment stuck); the writes are idempotent upserts and the state machine
+/// re-evaluates. An unusable record or a permanent error is skipped and counted.
 /// </summary>
 public sealed class CplmConfigAckConsumerService : BackgroundService
 {
@@ -25,10 +28,11 @@ public sealed class CplmConfigAckConsumerService : BackgroundService
     private readonly ConsumerHeartbeat _heartbeat;
     private readonly SingleMemberGuard _guard;
     private readonly IServiceScopeFactory _scopes;
+    private readonly ConsumerDbRetry _retry;
 
     public CplmConfigAckConsumerService(ILogger<CplmConfigAckConsumerService> logger, IOptions<Traverse.CplmApi.Infrastructure.KafkaOptions> kafkaOptions,
         IOptions<CplmOptions> cplmOptions, ConsumerHeartbeat heartbeat, SingleMemberGuard guard, IServiceScopeFactory scopes,
-        [FromKeyedServices("cplm")] NpgsqlDataSource db)
+        [FromKeyedServices("cplm")] NpgsqlDataSource db, ConsumerRetryStats? retryStats = null)   // CHG-238: /health database state
     {
         _logger = logger; _db = db; _options = cplmOptions.Value; _heartbeat = heartbeat; _guard = guard; _scopes = scopes;
         _consumer = new ConsumerBuilder<string, string>(new ConsumerConfig
@@ -39,7 +43,10 @@ public sealed class CplmConfigAckConsumerService : BackgroundService
             AutoOffsetReset = AutoOffsetReset.Earliest,
             EnableAutoCommit = true,
             EnableAutoOffsetStore = false,
-        }).SetPartitionsAssignedHandler((_, parts) => _guard.VerifySoleMembership(Name, parts)).Build();
+        })
+        // CHG-238 (review M-1): the sole-member check plus the retry's waiting partitions on assign / revoke / lost
+            .WithRetryRebalance(parts => _guard.VerifySoleMembership(Name, parts), () => _retry).Build();
+        _retry = new ConsumerDbRetry(Name, new KafkaRecordCursor(_consumer), logger, heartbeat, retryStats);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -50,38 +57,44 @@ public sealed class CplmConfigAckConsumerService : BackgroundService
         var lastSweep = DateTimeOffset.MinValue;
         while (!stoppingToken.IsCancellationRequested)
         {
-            _heartbeat.Report(Name, "CONSUMING");
+            _heartbeat.Report(Name, _retry.Phase);   // CHG-238: CONSUMING or WAITING_FOR_DATABASE
             try
             {
                 var result = _consumer.Consume(TimeSpan.FromMilliseconds(500));
-                if (result is not null)
-                {
-                    if (!string.IsNullOrWhiteSpace(result.Message.Value)) await ApplyAsync(result.Message.Value, stoppingToken);
-                    _consumer.StoreOffset(result);
-                }
+                if (result is not null) await HandleAsync(result, stoppingToken);
                 if (DateTimeOffset.UtcNow - lastSweep > TimeSpan.FromSeconds(30))
                 {
                     lastSweep = DateTimeOffset.UtcNow;
-                    await SweepAsync(stoppingToken);
+                    try { await SweepAsync(stoppingToken); }
+                    catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                    {
+                        _logger.LogWarning(ex, "Open deployments not re-evaluated (next try in 30 s)");
+                    }
                 }
             }
             catch (ConsumeException ex) { _logger.LogError(ex, "Kafka consume error in CplmConfigAckConsumerService"); }
-            catch (OperationCanceledException) { break; }
+            catch (Exception) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error applying a gate-config ACK record; offset not stored");
+                _logger.LogError(ex, "Unexpected error in the gate-config ACK consume loop");
                 try { await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken); } catch (OperationCanceledException) { break; }
             }
         }
         _consumer.Close();
     }
 
-    /// <summary>Pure dispatch (tests call it): CAPABILITY → capability table; ACK / NACK → the deployment service.</summary>
-    public async Task ApplyAsync(string json, CancellationToken ct)
+    /// <summary>CHG-238: one consumed record through the shared retry (the loop's step; tests call it).</summary>
+    internal Task<RecordOutcome> HandleAsync(ConsumeResult<string, string> result, CancellationToken ct) =>
+        _retry.ProcessAsync(result, c => string.IsNullOrWhiteSpace(result.Message.Value) ? Task.FromResult(true)
+            : ApplyAsync(result.Message.Value, c), ct);
+
+    /// <summary>Pure dispatch (tests call it): CAPABILITY → capability table; ACK / NACK → the deployment service. CHG-238: false
+    /// when the record is not usable (unparseable, an ACK without a deployment); a database error is thrown.</summary>
+    public async Task<bool> ApplyAsync(string json, CancellationToken ct)
     {
         JsonElement root;
         try { root = JsonDocument.Parse(json).RootElement.Clone(); }
-        catch (JsonException) { _logger.LogWarning("Skipping unparseable gate-config ACK record: {Snippet}", json.Length <= 160 ? json : json[..160] + "…"); return; }
+        catch (JsonException) { _logger.LogWarning("Skipping unparseable gate-config ACK record: {Snippet}", json.Length <= 160 ? json : json[..160] + "…"); return false; }
         var kind = root.TryGetProperty("record_kind", out var k) ? k.GetString() : null;
         if (kind == "CAPABILITY")
         {
@@ -100,16 +113,17 @@ public sealed class CplmConfigAckConsumerService : BackgroundService
                 capacity = root.TryGetProperty("execution_plan_capacity", out var c) ? c.GetRawText() : "{}", payload = root.GetRawText(),
                 announced = root.TryGetProperty("emitted_at_ms", out var e) && e.ValueKind == JsonValueKind.Number ? e.GetInt64() : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             });
-            return;
+            return true;
         }
         if (kind == "ACK" || kind == "NACK")
         {
-            if (!Guid.TryParse(S(root, "deployment_id"), out var deploymentId)) { _logger.LogWarning("gate-config {Kind} without a deployment_id ignored", kind); return; }
+            if (!Guid.TryParse(S(root, "deployment_id"), out var deploymentId)) { _logger.LogWarning("gate-config {Kind} without a deployment_id ignored", kind); return false; }
             using var scope = _scopes.CreateScope();
             var deployments = scope.ServiceProvider.GetRequiredService<ConfigDeploymentService>();
             await deployments.RecordAckAsync(deploymentId, S(root, "job_name") ?? "?", root.TryGetProperty("subtask_index", out var si) && si.ValueKind == JsonValueKind.Number ? si.GetInt32() : 0,
                 S(root, "phase") ?? "PREPARE", kind, S(root, "bundle_hash") ?? "", S(root, "jar_sha256") ?? "unknown", S(root, "source_commit"), S(root, "topology_generation"), S(root, "reason"), ct);
         }
+        return true;   // another record kind: not ours
     }
 
     private async Task SweepAsync(CancellationToken ct)
