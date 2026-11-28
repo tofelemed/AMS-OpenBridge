@@ -41,8 +41,21 @@ export interface LoopIngestConfig {
   quality_protocol?: 'STRING_ENUM' | 'OPC_DA' | 'OPC_UA' | 'SPARKPLUG' | 'NONE';
 }
 
+/** profile_config.iotdb_history (IOTDB source, CHG-234). The screen edits rest_url, path_template and timestamp_precision. */
+export interface IotDbHistoryConfig {
+  rest_url?: string;
+  path_template?: string;
+  timestamp_precision?: 'ms' | 'us' | 'ns';
+  value_measurement?: string;
+  quality_measurement?: string;
+  /** CHG-234 backfill: the quality of samples when the source has no quality series. */
+  quality_when_absent?: 'GOOD' | 'UNKNOWN';
+  page_rows?: number;
+}
+
 export interface ProfileConfig {
   mqtt?: MqttConfig;
+  iotdb_history?: IotDbHistoryConfig;
   loop_ingest?: LoopIngestConfig;
   /**
    * Blocks this UI does not render — today `loop_ingest` (mode_value_map,

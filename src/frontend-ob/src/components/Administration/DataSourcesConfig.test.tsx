@@ -97,6 +97,18 @@ describe('the source list', () => {
 });
 
 describe('the selected source', () => {
+  it('shows Backfill only on an IOTDB source, for a manager (CHG-234)', async () => {
+    api.listDataSources.mockResolvedValue([src('h', 'history', { sourceType: 'IOTDB', profileType: 'IOTDB_LOOP_HISTORY', connectionUrl: 'http://h:18080' }), src('a', 'alpha')]);
+    await show();
+    expect(within(panel()).getByRole('button', { name: 'Backfill' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^alpha/ }));
+    expect(within(panel()).queryByRole('button', { name: 'Backfill' })).toBeNull();
+    cleanup();
+    canManage = false;
+    await show();
+    expect(within(panel()).queryByRole('button', { name: 'Backfill' })).toBeNull();
+  });
+
   it('says the profile, the name and the state once, then the connection rows', async () => {
     await show();
     const p = panel();

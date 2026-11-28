@@ -60,3 +60,5 @@
   .cpm-pipeline-row > [data-label]::before { content: attr(data-label); display: block; color: var(--traverse-text-secondary); font-size: var(--cpm-text-caption); }
   .cpm-pipeline-row__note { grid-column: 1 / -1; }
 }
+/* CHG-234 Task 5.4: the gap list at the end of the page */
+.cpm-pipeline-gaps { display: grid; gap: var(--traverse-size-panel-gap); min-width: 0; }

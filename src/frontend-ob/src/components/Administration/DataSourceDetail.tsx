@@ -5,15 +5,17 @@
  * the profile as eyebrow, the name and the state once (the heading had three pills and no state); the connection rows, every
  * topic filter (only the first was shown), times in the site zone named once ("25 Sep 19:45"); Loop ingest; Test · Edit ·
  * Turn off / Turn on · Delete (owner answer 10a: the button read On / Off) with the test's answer under them. CHG-184 (owner
- * review Q1, Q6): no Record details (the configuration id, client id and record version).
+ * review Q1, Q6): no Record details (the configuration id, client id and record version). CHG-234: a Backfill button on
+ * IOTDB sources, for a manager (opens backfill/BackfillPanel).
  */
-import React from 'react';
+import React, { useState } from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import { Inspector } from '../../ui/Inspector';
 import { KvRow, TonePill } from '../Cpm/shared';
 import type { DataSourceDto, ProfileInfo, TestResult } from './dataSourcesApi';
 import LoopIngestPanel from './LoopIngestPanel';
 import { stamp, zoneTag } from './adminTime';
+import BackfillPanel from './backfill/BackfillPanel';
 
 export const SourceState: React.FC<{ active: boolean }> = ({ active }) =>
   (active ? <TonePill tone="good" glyph="✓">Active</TonePill> : <TonePill tone="muted" glyph="○">Off</TonePill>);
@@ -36,6 +38,7 @@ interface Props {
 export const DataSourceDetail: React.FC<Props> = ({
   source, profile, canManage, testing, lastTest, open, onClose, onTest, onEdit, onToggle, onAskDelete, onSaved,
 }) => {
+  const [backfilling, setBackfilling] = useState(false);
   const mqtt = source.profileConfig?.mqtt;
   const topics = mqtt?.topics ?? [];
   const zone = zoneTag();
@@ -64,6 +67,7 @@ export const DataSourceDetail: React.FC<Props> = ({
           <div className="cpm-admin-part">
             <div className="cpm-admin-inline">
               <ObcButton variant="normal" disabled={testing} onClick={onTest}>{testing ? 'Testing…' : 'Test'}</ObcButton>
+              {source.sourceType === 'IOTDB' && <ObcButton variant="normal" onClick={() => setBackfilling(true)}>Backfill</ObcButton>}
               <ObcButton variant="normal" onClick={onEdit}>Edit</ObcButton>
               <ObcButton variant="normal" onClick={onToggle}>{source.isActive ? 'Turn off' : 'Turn on'}</ObcButton>
               <ObcButton variant="flat" onClick={onAskDelete}>Delete</ObcButton>
@@ -81,6 +85,7 @@ export const DataSourceDetail: React.FC<Props> = ({
           </div>
         )}
       </Inspector>
+      {backfilling && <BackfillPanel dataSourceId={source.configId} sourceName={source.name} onClose={() => setBackfilling(false)} />}
     </>
   );
 };

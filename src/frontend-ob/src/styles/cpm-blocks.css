@@ -24,7 +24,9 @@
  * the dialog is wide (ui/Dialog size wide): result left, the rest right from 1000 px, one column below that.
  */
 .cpm-gate-dialog__heading { margin: 0 0 var(--traverse-space-2); color: var(--traverse-text-primary); }
-.cpm-gate-dialog__window { margin: 0 0 var(--traverse-space-2); color: var(--traverse-text-secondary); font-variant-numeric: tabular-nums; }
+/* CHG-234 (final review B, minor 10): the "Recalculated after backfill" note looks like the window line, under its own class */
+.cpm-gate-dialog__window,
+.cpm-gate-dialog__note { margin: 0 0 var(--traverse-space-2); color: var(--traverse-text-secondary); font-variant-numeric: tabular-nums; }
 .cpm-gate-dialog__cols {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

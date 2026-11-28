@@ -14,7 +14,7 @@ import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/butto
 import { Dialog } from '../../ui/Dialog';
 import { Tabs, tabPanelProps } from '../../ui/Tabs';
 import { createDataSource, extractApiError, updateDataSource, type DataSourceDto, type ProfileInfo } from './dataSourcesApi';
-import { WIZARD_TABS, buildBody, formFrom, stepProblem, type TlsMode, type WizardForm } from './wizard/wizardForm';
+import { buildBody, formFrom, stepProblem, tabsFor, type TlsMode, type WizardForm } from './wizard/wizardForm';
 import { ConnectionPane, NamePane, ProfilePane } from './wizard/WizardBasics';
 import { AdvancedPane } from './wizard/WizardAdvanced';
 
@@ -39,6 +39,7 @@ export const DataSourceWizard: React.FC<{
     setForm(prev => ({ ...prev, [key]: value }));
   };
 
+  const tabs = tabsFor(form);
   const profile = profiles.find(p => p.profileType === form.profileType);
   const problemOf = (s: number) => stepProblem(s, form, { profileKnown: !!profile, isEdit, caError });
   const shownProblem = tried[step] ? problemOf(step) : null;
@@ -79,7 +80,7 @@ export const DataSourceWizard: React.FC<{
   };
 
   const save = async () => {
-    const bad = [0, 1, 2, 3].find(s => problemOf(s));
+    const bad = tabs.map((_, i) => i).find(s => problemOf(s));
     if (bad !== undefined) { markTried(bad); setStep(bad); return; }
     setSaving(true);
     setError(null);
@@ -94,8 +95,8 @@ export const DataSourceWizard: React.FC<{
     }
   };
 
-  const last = step === WIZARD_TABS.length - 1;
-  const tab = WIZARD_TABS[step].value;
+  const last = step === tabs.length - 1;
+  const tab = tabs[step].value;
   const title = isEdit ? 'Edit data source' : 'Add data source';
   const footer = (
     <>
@@ -104,7 +105,7 @@ export const DataSourceWizard: React.FC<{
       </ObcButton>
       {last
         ? <ObcButton variant="raised" disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : isEdit ? 'Save changes' : 'Create data source'}</ObcButton>
-        : <ObcButton variant="raised" onClick={goNext}>Next: {WIZARD_TABS[step + 1].label} {'→'}</ObcButton>}
+        : <ObcButton variant="raised" onClick={goNext}>Next: {tabs[step + 1].label} {'→'}</ObcButton>}
     </>
   );
 
@@ -112,8 +113,8 @@ export const DataSourceWizard: React.FC<{
     <Dialog open size="wide" title={title} subtitle={existing?.name} onClose={() => { if (!saving) onCancel(); }} footer={footer}>
       <div className="cpm-reg-editor">
         <Tabs idBase="admin-source" label={title} value={tab}
-          options={WIZARD_TABS.map((t, i) => ({ value: t.value, label: t.label, disabled: i > reached }))}
-          onChange={v => setStep(WIZARD_TABS.findIndex(t => t.value === v))} />
+          options={tabs.map((t, i) => ({ value: t.value, label: t.label, disabled: i > reached }))}
+          onChange={v => setStep(tabs.findIndex(t => t.value === v))} />
         <div className="cpm-reg-editor__panel" {...tabPanelProps('admin-source', tab)}>
           {step === 0 && <ProfilePane form={form} profiles={profiles} profile={profile} onProfile={onProfileChange} />}
           {step === 1 && <NamePane form={form} set={set} />}

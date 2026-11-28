@@ -28,6 +28,8 @@ export const GateDialog: React.FC<{
   loopResult?: React.ReactNode;
   /** The window the gate was judged on, one line under its name (`gateWindowLine`). Left out where the page names it. */
   windowLine?: React.ReactNode;
+  /** CHG-234: set when a backfill recalculated this result; one note line under the window. */
+  recalculatedAt?: string | null;
   /** CHG-160 (owner review): the page is about this one loop, so the title is the gate and its check, not the loop. */
   loopInView?: boolean;
   rows?: Array<{ label: string; value: React.ReactNode }>;
@@ -36,11 +38,16 @@ export const GateDialog: React.FC<{
   children?: React.ReactNode;
   /** The second column: what the gate asks, its effect on the verdict and the flags. It makes the dialog wide. */
   aside?: React.ReactNode;
-}> = ({ open, onClose, loop, gate, status, flags, loopResult, windowLine, loopInView, rows, actions, children, aside }) => {
+}> = ({ open, onClose, loop, gate, status, flags, loopResult, windowLine, loopInView, rows, actions, children, aside, recalculatedAt }) => {
   if (!open) return null;
   const result = (
     <>
       {windowLine != null && <p className="cpm-gate-dialog__window">{windowLine}</p>}
+      {recalculatedAt && (
+        <p className="cpm-gate-dialog__note" title="Calculated again after missing data was loaded.">
+          {`Recalculated after backfill · ${fmtDateTime(recalculatedAt)}`}
+        </p>
+      )}
       <KvRow label="Check status"><GateBadge status={status} gate={gate} inputFlags={flags} /></KvRow>
       {/* CHG-193 (sweep D9): the result pill, with the last verdict and the score stacked under it */}
       {loopResult != null && <KvRow label="Loop result"><span className="cpm-gate-dialog__result">{loopResult}</span></KvRow>}

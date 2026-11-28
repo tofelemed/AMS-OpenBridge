@@ -56,6 +56,7 @@ export const PerformanceGateDialog: React.FC<{
         </>
       )}
       windowLine={gateWindowLine(windowKind, ev.matrix?.windowStart, ev.matrix?.windowEnd ?? row.windowEnd)}
+      recalculatedAt={ev.matrix?.recalculatedAt}
       rows={rows}
       aside={<EvidenceAbout ev={ev} gateKey={gate} />}
       actions={(

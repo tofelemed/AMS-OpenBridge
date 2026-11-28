@@ -66,6 +66,7 @@ export const SummaryGateDetail: React.FC<SummaryGateDetailProps> = ({
         </>
       )}
       windowLine={gateWindowLine(windowKind, matrix.windowStart, matrix.windowEnd)}
+      recalculatedAt={matrix.recalculatedAt}
       rows={rows}
       aside={<EvidenceAbout ev={ev} gateKey={gate} definition={entry?.definition} />}
       actions={(

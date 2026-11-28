@@ -24,6 +24,26 @@ describe('GateDialog', () => {
     expect(within(dialog).getByRole('button', { name: 'Review FIC10301 →' })).toBeTruthy();
   });
 
+  // CHG-234 (Task 3.6): the note only where a backfill recalculated the result
+  it('shows the recalculated note only when recalculatedAt is set', () => {
+    const { rerender } = render(<GateDialog {...base} />);
+    expect(screen.queryByText(/Recalculated after backfill/)).toBeNull();
+    rerender(<GateDialog {...base} recalculatedAt={null} />);
+    expect(screen.queryByText(/Recalculated after backfill/)).toBeNull();
+    rerender(<GateDialog {...base} recalculatedAt="2026-11-20T10:00:00Z" />);
+    const note = screen.getByText(`Recalculated after backfill · ${fmtDateTime('2026-11-20T10:00:00Z')}`);
+    expect(note.getAttribute('title')).toBe('Calculated again after missing data was loaded.');
+  });
+
+  // final review B, minor 10: the note has its own class, so the window stays the one line CHG-191 counts
+  it('gives the recalculated note its own class beside the one window line', () => {
+    render(<GateDialog {...base} recalculatedAt="2026-11-20T10:00:00Z" />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.querySelectorAll('.cpm-gate-dialog__window')).toHaveLength(1);
+    expect(dialog.querySelectorAll('.cpm-gate-dialog__note')).toHaveLength(1);
+    expect(dialog.querySelector('.cpm-gate-dialog__note')?.textContent).toContain('Recalculated after backfill');
+  });
+
   it('CHG-191: has no caps tier label and no Assessment row; the window is one line', () => {
     render(<GateDialog {...base} />);
     const dialog = screen.getByRole('dialog');

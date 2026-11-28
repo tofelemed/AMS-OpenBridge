@@ -39,6 +39,7 @@ import { JobPanel } from './pipeline/JobPanel';
 import { VerificationCard } from './pipeline/VerificationCard';
 import { CheckpointHistory, useCheckpointSamples } from './pipeline/CheckpointHistory';
 import { PipelineHowToRead } from './pipeline/PipelineHowToRead';
+import { GapList } from './pipeline/GapList';
 import { newestVerdictLoop, rankedNewestEnd } from './pipeline/defaultLoop';
 import { mergeJobs } from './pipeline/mergeJobs';
 
@@ -180,6 +181,8 @@ export const CpmPipeline: React.FC = () => {
           </div>
         </div>
       ) : <CheckpointHistory samples={samples} />}
+
+      <GapList />
 
       <PipelineHowToRead open={guide} onClose={() => setGuide(false)}
         freshMinutes={Math.round(freshMs / 60_000)} windowKind={kpis.data?.basis.windowKind ?? KIND} />

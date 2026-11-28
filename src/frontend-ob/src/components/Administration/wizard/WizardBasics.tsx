@@ -7,7 +7,8 @@ import React, { useId } from 'react';
 import { Toggletip } from '../../../ui/Toggletip';
 import { Field, Grid, Part } from '../../Cpm/registry/wizard/editorParts';
 import type { ProfileInfo } from '../dataSourcesApi';
-import type { WizardForm } from './wizardForm';
+import { isIotDb, type WizardForm } from './wizardForm';
+import { IotDbConnection } from './WizardIotDb';
 
 type Set = <K extends keyof WizardForm>(key: K, value: WizardForm[K]) => void;
 const help = (label: string, text: string) => <Toggletip variant="how-to" label={label}><p>{text}</p></Toggletip>;
@@ -32,12 +33,14 @@ export const ProfilePane: React.FC<{ form: WizardForm; profiles: ProfileInfo[]; 
       </Part>
       {profile && (
         <Part title="Data routing">
-          <p className="cpm-copy">
+          {isIotDb(form) ? (
+            <p className="cpm-copy"><strong>{profile.displayName}</strong>{' → '}<code>{profile.destination}</code>{' → '}<strong>{profile.module}</strong></p>
+          ) : <p className="cpm-copy">
             MQTT topics (Advanced, suggested <code>{profile.defaultTopics.join(', ')}</code>)
             {' → '}<strong>{profile.displayName}</strong> parser
             {' → '}<code>{profile.destination}</code>
             {' → '}<strong>{profile.module}</strong>
-          </p>
+          </p>}
         </Part>
       )}
     </>
@@ -64,6 +67,7 @@ export const NamePane: React.FC<{ form: WizardForm; set: Set }> = ({ form, set }
 
 export const ConnectionPane: React.FC<{ form: WizardForm; set: Set; isEdit: boolean }> = ({ form, set, isEdit }) => {
   const id = useId();
+  if (isIotDb(form)) return <IotDbConnection form={form} set={set} isEdit={isEdit} />;
   return (
     <>
       <Part title="Broker">

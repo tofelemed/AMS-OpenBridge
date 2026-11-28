@@ -84,3 +84,53 @@ describe('the request', () => {
     expect(skip.profileConfig?.mqtt?.tls).toBeUndefined();
   });
 });
+
+describe('the plant-history (IOTDB) source, CHG-234', () => {
+  const iotdb = (): WizardForm => ({
+    ...formFrom(profiles), profileType: 'IOTDB_LOOP_HISTORY', name: 'OT history', connectionUrl: 'http://10.0.0.5:18080',
+    username: 'reader', password: 'secret', pathTemplate: 'root.{site}.{loop}.{param}', timePrecision: 'ns',
+  });
+
+  it('sends Address, Path pattern and Time unit as iotdb_history with the fixed defaults, and no mqtt block', () => {
+    const body = buildBody(iotdb());
+    expect(body).toMatchObject({ sourceType: 'IOTDB', connectionUrl: 'http://10.0.0.5:18080', username: 'reader', password: 'secret', insecureSkipVerify: false });
+    expect(body.profileConfig).toEqual({ iotdb_history: {
+      value_measurement: 'value', quality_measurement: 'quality', page_rows: 10000,
+      rest_url: 'http://10.0.0.5:18080', path_template: 'root.{site}.{loop}.{param}', timestamp_precision: 'ns', quality_when_absent: 'GOOD',
+    } });
+  });
+
+  it('checks the Address and the Path pattern on the Connection tab', () => {
+    const ctx = { profileKnown: true, isEdit: false, caError: null };
+    expect(stepProblem(2, iotdb(), ctx)).toBeNull();
+    expect(stepProblem(2, { ...iotdb(), connectionUrl: 'mqtt://x:1883' }, ctx)).toBe('Address must look like http://host:18080');
+    expect(stepProblem(2, { ...iotdb(), pathTemplate: ' ' }, ctx)).toBe('Path pattern is required');
+  });
+
+  it('accepts one ** directly before the final {loop} and rejects other wildcard use (CHG-228)', () => {
+    const ctx = { profileKnown: true, isEdit: false, caError: null };
+    const check = (pathTemplate: string) => stepProblem(2, { ...iotdb(), pathTemplate }, ctx);
+    expect(check('root.traverse.ua.cpa.**.{loop}')).toBeNull();
+    for (const bad of ['root.**.{loop}.{param}', 'root.a.**.b.{loop}', 'root.a.**.**.{loop}', 'root.a.*.{loop}', 'root.a.{loop}.**', 'root.a.**'])
+      expect(check(bad), bad).toBe('Use ** only once, directly before {loop}, and without {param}');
+  });
+
+  it('starts a new plant-history form with the time unit ms', () => {
+    expect(formFrom(profiles).timePrecision).toBe('ms');
+  });
+
+  it('loads Address from iotdb_history.rest_url on edit', () => {
+    const ex = { ...existing, sourceType: 'IOTDB', profileType: 'IOTDB_LOOP_HISTORY', connectionUrl: 'http://old:1',
+      profileConfig: { iotdb_history: { rest_url: 'http://new:18080', path_template: 'root.x', timestamp_precision: 'us' } } } as unknown as DataSourceDto;
+    expect(formFrom(profiles, ex)).toMatchObject({ connectionUrl: 'http://new:18080', pathTemplate: 'root.x', timePrecision: 'us' });
+  });
+
+  it('defaults quality when missing to GOOD and round-trips it on edit (backfill)', () => {
+    expect(formFrom(profiles)).toMatchObject({ qualityWhenAbsent: 'GOOD', qualitySet: false });
+    const ex = { ...existing, sourceType: 'IOTDB', profileType: 'IOTDB_LOOP_HISTORY',
+      profileConfig: { iotdb_history: { rest_url: 'http://a:1', path_template: 'root.x', quality_measurement: '', quality_when_absent: 'UNKNOWN' } } } as unknown as DataSourceDto;
+    const form = formFrom(profiles, ex);
+    expect(form).toMatchObject({ qualityWhenAbsent: 'UNKNOWN', qualitySet: false });
+    expect(buildBody(form, ex).profileConfig?.iotdb_history).toMatchObject({ quality_when_absent: 'UNKNOWN' });
+  });
+});

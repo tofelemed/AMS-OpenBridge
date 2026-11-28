@@ -47,6 +47,8 @@ export interface CpmGateMatrix extends CpmStoredResult {
   windowKind: string;
   windowStart: string | null;
   windowEnd: string | null;
+  /** CHG-234: when a backfill recalculated this result (ISO); absent or null otherwise. */
+  recalculatedAt?: string | null;
   sampleCount: number | null;
   diagnosis: string | null;
   severity: string | null;
