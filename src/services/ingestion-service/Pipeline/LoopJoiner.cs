@@ -18,6 +18,9 @@ public sealed record LoopTuple(
     /// <summary>Hash of the tag→role binding in force (LoopIngestSettings.BindingRevision).</summary>
     public long BindingRevision { get; init; }
     public int GridSeconds { get; init; }
+    /// <summary>CHG-228: set only on backfill samples; the live JSON never carries it.</summary>
+    public bool Historical { get; init; }
+    public string? BackfillId { get; init; }
 
     /// <summary>Contract fields first (read by Flink CplmNormalizedSample and
     /// RawLoopIotDbConsumer), enrichment extensions after — every existing consumer
@@ -61,6 +64,9 @@ public sealed record LoopTuple(
                 }
                 w.WriteEndObject();
             }
+            // CHG-228: appended last so a backfill sample is the live document plus two keys.
+            if (Historical) w.WriteBoolean("historical", true);
+            if (!string.IsNullOrEmpty(BackfillId)) w.WriteString("backfill_id", BackfillId);
             w.WriteEndObject();
         }
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
@@ -272,6 +278,19 @@ public sealed class LoopJoiner
                     Restored: st.Restored));
             }
             return rows;
+        }
+    }
+
+    /// <summary>CHG-228 Task 1.7: the source timestamp of the value the loop holds for ONE signal (a tuple member, MODE
+    /// or an extra such as p), which the live door compares a message of that signal with. Null when the loop has never
+    /// held that signal.</summary>
+    public long? NewestMemberTsMs(string loopId, string role)
+    {
+        lock (_gate)
+        {
+            if (!_loops.TryGetValue(loopId, out var st)) return null;
+            if (role == "mode") return st.Mode is not null ? st.ModeTsMs : null;
+            return st.Members.TryGetValue(role, out var m) || st.Extras.TryGetValue(role, out m) ? m.TsMs : null;
         }
     }
 

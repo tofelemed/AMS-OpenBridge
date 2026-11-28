@@ -237,4 +237,23 @@ public class LoopJoinerTests
         Assert.Equal(300.0, r.GetProperty("p").GetDouble());
         Assert.False(r.TryGetProperty("vp", out _)); // null vp omitted, never 0
     }
+
+    [Fact]
+    public void NewestMemberTsMs_is_the_timestamp_held_for_that_signal()
+    {
+        // CHG-228 Task 1.7: the live door compares a message with the value held for the same signal.
+        var j = new LoopJoiner();
+        Assert.Null(j.NewestMemberTsMs("FIC10302", "pv"));          // no state: the first sample is accepted
+        Feed(j, "pv", 1, T0 + 100);
+        Feed(j, "sp", 2, T0 + 300);
+        Assert.Equal(T0 + 100, j.NewestMemberTsMs("fic10302", "pv"));   // the joiner keys loops ignoring case
+        Assert.Equal(T0 + 300, j.NewestMemberTsMs("FIC10302", "sp"));
+        Assert.Null(j.NewestMemberTsMs("FIC10302", "op"));          // never held: never late
+        Assert.Null(j.NewestMemberTsMs("FIC10302", "mode"));
+        j.Accept(Loop, "FCS0101", new MappedParameter("mode", true, 4, "AUT"), P(T0 + 900), Cfg, T0 + 900);
+        Assert.Equal(T0 + 900, j.NewestMemberTsMs("FIC10302", "mode"));
+        j.Accept(Loop, "FCS0101", new MappedParameter("p", false, 5, null), P(T0 + 5_000), Cfg, T0 + 5_000);
+        Assert.Equal(T0 + 5_000, j.NewestMemberTsMs("FIC10302", "p"));  // an extra is a signal of its own
+        Assert.Equal(T0 + 100, j.NewestMemberTsMs("FIC10302", "pv"));
+    }
 }

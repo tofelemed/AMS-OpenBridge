@@ -17,7 +17,7 @@ namespace Traverse.IngestionService.Pipeline;
 /// channel (and a stalled Kafka publish) slows MQTT consumption; QoS-1 messages queue
 /// at the broker under the persistent session.
 /// </summary>
-public sealed class OtLoopSubscriber : IAsyncDisposable
+public sealed partial class OtLoopSubscriber : IAsyncDisposable
 {
     private readonly DataSourceRow _row;
     private readonly string _password;
@@ -34,8 +34,13 @@ public sealed class OtLoopSubscriber : IAsyncDisposable
 
     private readonly LoopRegistryCache _registry;
     private readonly LoopJoiner _joiner = new();
-    private readonly Channel<(string Topic, byte[] Payload)> _channel =
-        Channel.CreateBounded<(string, byte[])>(new BoundedChannelOptions(10_000)
+    internal LoopJoiner Joiner => _joiner;   // tests
+    private readonly ILateSampleRouter? _late;   // CHG-228 Task 1.7
+    private readonly LateSource _lateSource;
+    private readonly Backfill.Gaps.GapDetector? _gaps;   // CHG-236 Task 5.1: null when Gaps:Enabled is false
+    internal Backfill.Gaps.GapDetector? Gaps => _gaps;   // tests
+    private readonly Channel<(string Topic, byte[] Payload, bool Retained)> _channel =
+        Channel.CreateBounded<(string, byte[], bool)>(new BoundedChannelOptions(10_000)
         { FullMode = BoundedChannelFullMode.Wait });
     private readonly Dictionary<string, long> _lastLogTicks = new();
     private readonly CancellationTokenSource _cts = new();
@@ -62,14 +67,18 @@ public sealed class OtLoopSubscriber : IAsyncDisposable
         IReadOnlyList<string> topics, int qos, CplmRegistryClient registryClient,
         ILoopSampleSink sink, UnknownSourceInventory inventory, UnknownSourceRepository unknownRepo,
         DataSourceRepository configRepo, SubscriberStatus status, ILogger logger,
-        LoopRegistryCache? registry = null, LoopStateRepository? stateRepo = null)
+        LoopRegistryCache? registry = null, LoopStateRepository? stateRepo = null, ILateSampleRouter? lateRouter = null,
+        Backfill.Gaps.GapDetectorFactory? gaps = null)
     {
         _stateRepo = stateRepo;
+        _late = lateRouter;
+        _lateSource = new LateSource(row.ConfigId, status.Name, settings);
         _row = row; _password = password; _settings = settings; _topics = topics;
         _qos = (MqttQualityOfServiceLevel)Math.Clamp(qos, 0, 2);
         _registryClient = registryClient; _sink = sink; _inventory = inventory;
         _unknownRepo = unknownRepo; _configRepo = configRepo; _status = status; _logger = logger;
         _registry = registry ?? new LoopRegistryCache(); // tests pre-seed; a failed refresh keeps the seed
+        _gaps = gaps?.Create(row.ConfigId, status.Name, _registry);
     }
 
     public async Task StartAsync(CancellationToken hostCt)
@@ -125,7 +134,7 @@ public sealed class OtLoopSubscriber : IAsyncDisposable
             var payload = e.ApplicationMessage.PayloadSegment.Count > 0
                 ? e.ApplicationMessage.PayloadSegment.ToArray()
                 : Array.Empty<byte>();
-            await _channel.Writer.WriteAsync((e.ApplicationMessage.Topic, payload), ct);
+            await _channel.Writer.WriteAsync((e.ApplicationMessage.Topic, payload, e.ApplicationMessage.Retain), ct);
         };
 
         await _client.StartAsync(new ManagedMqttClientOptionsBuilder()
@@ -138,6 +147,7 @@ public sealed class OtLoopSubscriber : IAsyncDisposable
             Name, string.Join(", ", _topics), (int)_qos, _registry.Count);
 
         await SeedFromStateStoreAsync(ct);
+        if (_gaps is not null) await _gaps.AdoptOpenAsync(ct);   // open rows of the previous run, after the seed
 
         _workers.Add(Task.Run(() => ConsumeLoopAsync(ct), ct));
         _workers.Add(Task.Run(() => GridLoopAsync(ct), ct));
@@ -148,9 +158,9 @@ public sealed class OtLoopSubscriber : IAsyncDisposable
     // ── per-message pipeline ────────────────────────────────────────────────
     private async Task ConsumeLoopAsync(CancellationToken ct)
     {
-        await foreach (var (topic, body) in _channel.Reader.ReadAllAsync(ct))
+        await foreach (var (topic, body, retained) in _channel.Reader.ReadAllAsync(ct))
         {
-            try { await ProcessAsync(topic, body, ct); }
+            try { await ProcessAsync(topic, body, retained, ct); }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
@@ -160,7 +170,8 @@ public sealed class OtLoopSubscriber : IAsyncDisposable
         }
     }
 
-    private async Task ProcessAsync(string topic, byte[] body, CancellationToken ct)
+    /// <param name="retained">MQTT retain flag: a broker replay of the topic's last value, never late (CHG-228).</param>
+    internal async Task ProcessAsync(string topic, byte[] body, bool retained, CancellationToken ct)
     {
         IngestionMetrics.MessagesReceived(Name);
         Interlocked.Increment(ref _status.MessagesReceived);
@@ -226,7 +237,13 @@ public sealed class OtLoopSubscriber : IAsyncDisposable
         }
 
         IngestionMetrics.SourceLatency(nowMs - payload.TsMs);
+        // CHG-228 Task 1.7 (owner decision 11): a late message never reaches the live joiner.
+        var door = LateSampleGuard.Admit(_joiner, _late, loop, id.Fcs, id.Parameter, mapped!, payload, retained, _lateSource, nowMs);
+        if (door == LateVerdict.TooOld)
+            await DeadLetterAsync(DlqReasons.TooOld, topic, body, $"older than {_late!.MaxAgeDays} days", key: loop.LoopId, ct);
+        if (door != LateVerdict.Live) return;
         _joiner.Accept(loop, id.Fcs, mapped!, payload, _settings, nowMs);
+        _gaps?.OnSample(loop.LoopId, payload.TsMs);   // CHG-236: accepted live samples only; memory only
     }
 
     private async Task DeadLetterAsync(string reason, string topic, byte[] body, string? detail,
@@ -250,61 +267,6 @@ public sealed class OtLoopSubscriber : IAsyncDisposable
             IngestionMetrics.KafkaPublishFailure(Name);
             RateLimitedLog("dlq-publish-fail", LogLevel.Error,
                 "[{Name}] DLQ publish failed: {Message}", Name, ex.Message);
-        }
-    }
-
-    /// <summary>Restore last-known values saved by a previous run. Best-effort by
-    /// design: a state store that is empty, unreachable or stale must degrade to
-    /// today's behaviour (wait for the wire) and never block ingestion from starting.</summary>
-    private async Task SeedFromStateStoreAsync(CancellationToken ct)
-    {
-        if (_stateRepo is null) return;
-        try
-        {
-            var rows = await _stateRepo.LoadAsync(_row.ConfigId, ct);
-            if (rows.Count == 0) return;
-            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var seeded = 0;
-            foreach (var row in rows)
-            {
-                // Only for loops still registered and active: a retired loop must not be
-                // resurrected from the store.
-                if (!_registry.TryResolve(row.LoopId, out var loop)) continue;
-                _joiner.Seed(loop, row.SourceFcs,
-                    row.Members.ToDictionary(kv => kv.Key, kv => (kv.Value.V, kv.Value.Ts, kv.Value.Good)),
-                    row.Extras.ToDictionary(kv => kv.Key, kv => (kv.Value.V, kv.Value.Ts, kv.Value.Good)),
-                    row.ModeToken, row.ModeTsMs ?? 0, row.LastEmittedTsMs, _settings, nowMs);
-                seeded++;
-            }
-            _logger.LogInformation(
-                "[{Name}] restored last-known values for {Seeded} loop(s) from the state store " +
-                "({Stored} stored) - signals that have not changed since are available immediately",
-                Name, seeded, rows.Count);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "[{Name}] could not restore loop state - starting from the wire only", Name);
-        }
-    }
-
-    /// <summary>Persist what we have learned. Failures are logged and retried on the next
-    /// cycle; losing a save costs re-learning, losing ingestion costs data.</summary>
-    private async Task SaveStateAsync(CancellationToken ct)
-    {
-        if (_stateRepo is null) return;
-        try
-        {
-            var snapshot = _joiner.StateSnapshot();
-            if (snapshot.Count == 0) return;
-            await _stateRepo.SaveAsync(_row.ConfigId, snapshot.Select(x => new LoopStateRow(
-                x.LoopId,
-                x.Members.ToDictionary(kv => kv.Key, kv => new StoredMember(kv.Value.Value, kv.Value.TsMs, kv.Value.Good)),
-                x.Extras.ToDictionary(kv => kv.Key, kv => new StoredMember(kv.Value.Value, kv.Value.TsMs, kv.Value.Good)),
-                x.ModeToken, x.ModeTsMs == 0 ? null : x.ModeTsMs, x.LastEmittedTsMs, x.SourceFcs)), ct);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "[{Name}] loop-state save failed - will retry", Name);
         }
     }
 
@@ -354,6 +316,7 @@ public sealed class OtLoopSubscriber : IAsyncDisposable
             _status.ActiveLoops = _joiner.ActiveLoops;
             IngestionMetrics.JoinerActiveLoops(Name, _joiner.ActiveLoops);
             PublishLoopHealth(nowMs);
+            _gaps?.Sweep(nowMs);   // CHG-236: decides in memory; FlushLoopAsync writes
             // A loop gaining a role it never had is exactly what the store exists to
             // keep: on a source that publishes a setpoint twice a week, that value is
             // the hardest to re-acquire. Save it now rather than risk the 60 s window.
@@ -424,7 +387,10 @@ public sealed class OtLoopSubscriber : IAsyncDisposable
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
         while (await timer.WaitForNextTickAsync(ct))
+        {
             await _inventory.FlushAsync(_unknownRepo, _logger, ct);
+            if (_gaps is not null) await _gaps.FlushAsync(ct);   // CHG-236: the data-gap register (keeps changes on failure)
+        }
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────
@@ -470,6 +436,7 @@ public sealed class OtLoopSubscriber : IAsyncDisposable
         // and the periodic save may be up to a minute stale.
         try { await SaveStateAsync(CancellationToken.None); }
         catch { /* final save is best-effort */ }
+        if (_gaps is not null) await _gaps.DisposeAsync();   // CHG-236: writes what is queued (never throws)
         _cts.Dispose();
     }
 }

@@ -27,10 +27,17 @@ public static class DlqReasons
     public const string UnknownParameter = "UNKNOWN_PARAMETER";
     /// <summary>v2.5 R04: NaN / ±Infinity / overflow are not measurements.</summary>
     public const string NonFinite = "NON_FINITE";
+    /// <summary>CHG-228 Task 1.7: a late message older than Backfill:MaxAgeDays.</summary>
+    public const string TooOld = "TOO_OLD";
+    /// <summary>CHG-228 Task 1.7: a late sample pushed out of its loop's full buffer (the oldest go first).</summary>
+    public const string LateBufferFull = "LATE_BUFFER_FULL";
 }
 
 public static class OtPayloadParser
 {
+    /// <summary>The live rule for NaN / +/-Infinity (v2.5 R04); shared with the CHG-228 backfill joiner.</summary>
+    public static bool IsNonFinite(double? numeric) => numeric is { } v && !double.IsFinite(v);
+
     /// <summary>Returns null with a DlqReasons code when the message must be dead-lettered.
     /// A non-numeric value is NOT rejected here — the role mapper decides whether the
     /// role requires a number (MODE legitimately arrives as a string on some gateways).</summary>
@@ -65,7 +72,7 @@ public static class OtPayloadParser
             var raw = valueEl.ValueKind == JsonValueKind.String ? valueEl.GetString() : valueEl.GetRawText();
             // v2.5 R04: double.TryParse accepts "NaN", "Infinity" and overflows to ±∞. None of
             // those is a process value; they must be dead-lettered, not fed to the joiner.
-            if (numeric is { } nv && !double.IsFinite(nv))
+            if (IsNonFinite(numeric))
             { reason = DlqReasons.NonFinite; detail = raw; return null; }
 
             if (!root.TryGetProperty("ts", out var tsEl))

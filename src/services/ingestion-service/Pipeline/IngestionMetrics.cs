@@ -31,6 +31,13 @@ public static class IngestionMetrics
     private static readonly Counter TicksSkipped_ = Metrics.CreateCounter(
         "ingestion_loop_ticks_skipped_total",
         "Grid ticks that produced no tuple because no source timestamp advanced", "source");
+    private static readonly Counter BackfillRollupFailures = Metrics.CreateCounter(
+        "ingestion_backfill_rollup_failures_total",
+        "1-minute rollup rebuilds (CHG-228) that failed after a backfill load; the run still reaches LOADED");
+    private static readonly Counter LateSamples = Metrics.CreateCounter(
+        "ingestion_late_samples_total",
+        "Messages older than their loop's newest value (CHG-228 live door), by outcome: routed to the backfill " +
+        "path, too_old (dead-lettered) or buffer_full (pushed out of a full buffer, dead-lettered)", "outcome");
     private static readonly Gauge LoopsByState = Metrics.CreateGauge(
         "ingestion_loops_by_state",
         "Registered loops by ingestion state (flowing/idle/held/silent)", "source", "state");
@@ -57,6 +64,9 @@ public static class IngestionMetrics
     public static void UnitMismatchWarning(string source) => UnitMismatch.WithLabels(source).Inc();
     public static void ModeUnrecognised(string source) => ModeUnrecognised_.WithLabels(source).Inc();
     public static void TicksSkipped(string source, double count) { if (count > 0) TicksSkipped_.WithLabels(source).Inc(count); }
+    public static void BackfillRollupFailed() => BackfillRollupFailures.Inc();
+    public static void LateSample(string outcome, double count = 1) => LateSamples.WithLabels(outcome).Inc(count);
+    internal static double LateSampleCount(string outcome) => LateSamples.WithLabels(outcome).Value;   // tests
     public static void JoinerActiveLoops(string source, int count) => ActiveLoops.WithLabels(source).Set(count);
 
     /// <summary>Publish the fleet roll-up. Alert on `held` climbing: it means the OT

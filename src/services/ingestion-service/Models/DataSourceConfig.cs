@@ -31,8 +31,53 @@ public sealed class MqttConfig
     [JsonPropertyName("tls")] public MqttTlsConfig? Tls { get; set; }
 }
 
+/// <summary>
+/// IOTDB_LOOP_HISTORY settings (CHG-228): where the OT historian answers REST v2 and how a loop's
+/// series is laid out. The password rides in the row's password_encrypted column, never here.
+/// </summary>
+public sealed class IotDbHistoryConfig
+{
+    [JsonPropertyName("rest_url")] public string? RestUrl { get; set; }
+    /// <summary>Placeholders {site} {area} {unit} {loop} {param}, filled from the CPM registry row. Without {param} the
+    /// pattern names the loop's device and each parameter (PV, SP, OP, MODE, VP) is a measurement of it; one <c>**</c>
+    /// directly before a final {loop} finds the device by loop id at any depth (CHG-228 Task 1.2b). The plant:
+    /// <c>root.traverse.ua.cpa.**.{loop}</c>, value_measurement and quality_measurement empty, timestamp_precision ms.</summary>
+    [JsonPropertyName("path_template")] public string? PathTemplate { get; set; }
+    /// <summary>With a {param} pattern; stored empty for a pattern without {param}.</summary>
+    [JsonPropertyName("value_measurement")] public string? ValueMeasurement { get; set; } = "value";
+    /// <summary>Blank = the OT IoTDB carries no quality column (always blank for a pattern without {param}).</summary>
+    [JsonPropertyName("quality_measurement")] public string? QualityMeasurement { get; set; } = "quality";
+    /// <summary>ms | us | ns - the server's timestamp unit.</summary>
+    [JsonPropertyName("timestamp_precision")] public string? TimestampPrecision { get; set; } = "ms";
+    [JsonPropertyName("page_rows")] public int? PageRows { get; set; } = 10000;
+    /// <summary>CHG-228 final review C1 (ruling a): the quality a source WITHOUT a quality series gives every sample it
+    /// backfills, <see cref="AbsentQuality.Good"/> (the default, the plant) or <see cref="AbsentQuality.Unknown"/>. Stored
+    /// only when quality_measurement is empty.</summary>
+    [JsonPropertyName("quality_when_absent")] public string? QualityWhenAbsent { get; set; }
+
+    /// <summary>An update that leaves the setting out keeps the stored one (the edit screen may not send it).</summary>
+    public void KeepQualityWhenAbsent(IotDbHistoryConfig? stored)
+    {
+        if (string.IsNullOrWhiteSpace(QualityWhenAbsent)) QualityWhenAbsent = stored?.QualityWhenAbsent;
+    }
+}
+
+/// <summary>CHG-228 final review C1: the values of iotdb_history.quality_when_absent.</summary>
+public static class AbsentQuality
+{
+    public const string Good = "GOOD";
+    public const string Unknown = "UNKNOWN";
+
+    /// <summary>Blank gives the default GOOD; null when the text is neither GOOD nor UNKNOWN.</summary>
+    public static string? Normalize(string? text) => string.IsNullOrWhiteSpace(text)
+        ? Good
+        : text.Trim().ToUpperInvariant() switch { Good => Good, Unknown => Unknown, _ => null };
+}
+
 public sealed class ProfileConfig
 {
+    /// <summary>IOTDB_LOOP_HISTORY settings (CHG-228); null for other profiles.</summary>
+    [JsonPropertyName("iotdb_history")] public IotDbHistoryConfig? IotdbHistory { get; set; }
     [JsonPropertyName("mqtt")] public MqttConfig? Mqtt { get; set; }
     /// <summary>MQTT_LOOP_SAMPLES pipeline settings (phase 2); null for other profiles.</summary>
     [JsonPropertyName("loop_ingest")] public LoopIngestConfig? LoopIngest { get; set; }

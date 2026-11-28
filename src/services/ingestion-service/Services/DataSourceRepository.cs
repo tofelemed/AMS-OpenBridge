@@ -43,7 +43,7 @@ public sealed class DataSourceRepository
     public async Task<DataSourceRow> InsertAsync(
         string? profileType, string name, string? description, string connectionUrl,
         string username, string passwordEncrypted, int timeoutSeconds, bool insecureSkipVerify,
-        string profileConfigJson, string createdBy)
+        string profileConfigJson, string createdBy, string sourceType = "MQTT")
     {
         await using var conn = await _dataSource.OpenConnectionAsync();
         return await conn.QuerySingleAsync<DataSourceRow>(
@@ -51,14 +51,14 @@ public sealed class DataSourceRepository
             INSERT INTO ingestion.data_source_configs
                 (source_type, profile_type, name, description, connection_url, username,
                  password_encrypted, timeout_seconds, insecure_skip_verify, profile_config, created_by)
-            VALUES ('MQTT', @profileType, @name, @description, @connectionUrl, @username,
+            VALUES (@sourceType, @profileType, @name, @description, @connectionUrl, @username,
                     @passwordEncrypted, @timeoutSeconds, @insecureSkipVerify, @profileConfigJson::jsonb, @createdBy)
             RETURNING {AllColumns}
             """,
             new
             {
                 profileType, name, description, connectionUrl, username,
-                passwordEncrypted, timeoutSeconds, insecureSkipVerify, profileConfigJson, createdBy,
+                passwordEncrypted, timeoutSeconds, insecureSkipVerify, profileConfigJson, createdBy, sourceType,
             });
     }
 

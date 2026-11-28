@@ -10,6 +10,7 @@ using Dapper;
 using Npgsql;
 using Prometheus;
 using Traverse.Auth;
+using Traverse.IngestionService.Backfill;
 using Traverse.IngestionService.Models;
 using Traverse.IngestionService.Pipeline;
 using Traverse.IngestionService.Services;
@@ -49,6 +50,11 @@ builder.Services.AddSingleton<LoopStateRepository>();
 builder.Services.AddSingleton<UnknownSourceInventory>();
 builder.Services.AddSingleton<SubscriberStatusRegistry>();
 builder.Services.AddSingleton<ILoopSampleSink, LoopSamplePipelineProducer>();
+builder.Services.AddBackfillPublisher(); // CHG-228
+builder.Services.AddBackfillRuns(); // CHG-228 Task 1.5: preview, run register, runner
+builder.Services.AddBackfillRollupAndRunEvents(); // CHG-228 Task 1.5b: real 1m rollup rebuild + cplm-api run events
+builder.Services.AddLateSampleRouting(); // CHG-228 Task 1.7: late live messages take the backfill path
+Traverse.IngestionService.Backfill.Gaps.AutoBackfillWiring.AddDataGapAutomation(builder.Services); // CHG-236 5.1-5.2: gaps + auto backfill
 // v2.5 (1H.2): the Instrumental NE107 health plane has its own producer and DLQ.
 builder.Services.AddSingleton<Traverse.IngestionService.Health.IInstrumentalHealthSink, Traverse.IngestionService.Health.InstrumentalHealthProducer>();
 builder.Services.AddHttpClient(); // IHttpClientFactory for the registry client
@@ -79,6 +85,10 @@ static string UserName(ClaimsPrincipal user) =>
     ?? user.FindFirst(ClaimTypes.Name)?.Value
     ?? user.FindFirst("sub")?.Value
     ?? "unknown";
+
+// CHG-228: an IOTDB source may omit connectionUrl - the REST URL is the endpoint.
+static string ConnectionUrlOf(CreateDataSourceRequest r) =>
+    (string.IsNullOrWhiteSpace(r.ConnectionUrl) ? r.ProfileConfig?.IotdbHistory?.RestUrl : r.ConnectionUrl)!.Trim();
 
 static string HostOf(string url)
 {
@@ -132,6 +142,7 @@ app.MapGet("/health", async (NpgsqlDataSource dataSource, SubscriberStatusRegist
 app.UseHttpMetrics();
 app.MapMetrics();          // Prometheus scrape — anonymous, in-network only
 app.MapPipelineEndpoints();
+app.MapBackfillEndpoints(); // CHG-228 Task 1.5
 
 // ── GET /profiles ───────────────────────────────────────────────────────────
 app.MapGet("/profiles", () => Results.Ok(ProfileRegistry.All))
@@ -170,7 +181,7 @@ app.MapPost("/data-sources", async (
     var candidate = new DataSourceRow
     {
         ConfigId = Guid.NewGuid(), ProfileType = request.ProfileType, IsActive = true,
-        ConnectionUrl = request.ConnectionUrl!.Trim(),
+        ConnectionUrl = ConnectionUrlOf(request),
         ProfileConfig = (request.ProfileConfig ?? new ProfileConfig()).ToJson(),
     };
     if (LoopSourceConflicts.FindConflict(candidate, await repo.ListAsync(activeOnly: true)) is { } clash)
@@ -178,11 +189,12 @@ app.MapPost("/data-sources", async (
 
     var row = await repo.InsertAsync(
         request.ProfileType, request.Name!.Trim(), request.Description,
-        request.ConnectionUrl!.Trim(), request.Username!.Trim(),
+        ConnectionUrlOf(request), request.Username!.Trim(),
         cipher.Encrypt(request.Password!),
         request.TimeoutSeconds ?? 30, request.InsecureSkipVerify ?? false,
         (request.ProfileConfig ?? new ProfileConfig()).ToJson(),
-        UserName(user));
+        UserName(user),
+        request.ProfileType == DataSourceValidation.IotDbProfile ? "IOTDB" : "MQTT");
 
     audit.Emit("ingestion.datasource.created", UserName(user), row.ConfigId.ToString(),
         new { row.Name, host = HostOf(row.ConnectionUrl) });
@@ -196,9 +208,9 @@ app.MapPut("/data-sources/{id:guid}", async (
 {
     var existing = await repo.GetAsync(id);
     if (existing is null) return Results.NotFound();
+    request.ProfileConfig?.IotdbHistory?.KeepQualityWhenAbsent(ProfileConfig.FromJson(existing.ProfileConfig).IotdbHistory); // C1
 
-    // Cross-field rules (TLS coherence) must hold on the MERGED state, not the
-    // sparse request.
+    // Cross-field rules (TLS coherence) must hold on the MERGED state, not the sparse request.
     var merged = DataSourceValidation.ValidateMerged(
         name: request.Name ?? existing.Name,
         username: request.Username ?? existing.Username,
@@ -222,6 +234,11 @@ app.MapPut("/data-sources/{id:guid}", async (
     if (existing.IsActive && LoopSourceConflicts.FeedChanged(existing, mergedRow)
         && LoopSourceConflicts.FindConflict(mergedRow, await repo.ListAsync(activeOnly: true)) is { } clash)
         return Results.Conflict(new { error = LoopSourceConflicts.ConflictMessage(clash), field = "topics" });
+
+    // CHG-228: an IOTDB source's endpoint is its REST URL - keep connection_url in step (audit/HostOf read it).
+    if (string.IsNullOrWhiteSpace(request.ConnectionUrl) && request.ProfileConfig?.IotdbHistory?.RestUrl is { } restUrl
+        && (request.ProfileType ?? existing.ProfileType) == DataSourceValidation.IotDbProfile)
+        request.ConnectionUrl = restUrl.Trim();
 
     // INVARIANT (spec §5 rule 1): absent or "" password keeps the stored credential.
     var passwordEncrypted = string.IsNullOrEmpty(request.Password) ? null : cipher.Encrypt(request.Password);
@@ -252,7 +269,7 @@ app.MapDelete("/data-sources/{id:guid}", async (
 app.MapPost("/data-sources/{id:guid}/test", async (
     Guid id, ClaimsPrincipal user, DataSourceRepository repo,
     CredentialCipher cipher, MqttConnectionTester tester, IAuditEmitter audit,
-    CancellationToken cancellationToken) =>
+    IHttpClientFactory httpFactory, CancellationToken cancellationToken) =>
 {
     var row = await repo.GetAsync(id);
     if (row is null) return Results.NotFound();
@@ -269,7 +286,9 @@ app.MapPost("/data-sources/{id:guid}/test", async (
         return Results.Ok(new { ok = false, error, latencyMs = 0L, status = "FAILED" });
     }
 
-    var result = await tester.TestAsync(row, password, cancellationToken);
+    var result = row.SourceType == "IOTDB"
+        ? await Traverse.IngestionService.Backfill.IotDbConnectionTester.TestAsync(row, password, httpFactory, cancellationToken)
+        : await tester.TestAsync(row, password, cancellationToken);
     await repo.StoreTestResultAsync(id, result.Ok, result.Error);
     audit.Emit("ingestion.datasource.tested", UserName(user), id.ToString(),
         new { row.Name, host = HostOf(row.ConnectionUrl), status = result.Ok ? "SUCCESS" : "FAILED" });
@@ -313,7 +332,7 @@ internal static class SelfHeal
         """
         CREATE TABLE IF NOT EXISTS ingestion.data_source_configs (
             config_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-            source_type            VARCHAR(50)  NOT NULL DEFAULT 'MQTT' CHECK (source_type IN ('MQTT')),
+            source_type            VARCHAR(50)  NOT NULL DEFAULT 'MQTT' CHECK (source_type IN ('MQTT','IOTDB')),
             profile_type           VARCHAR(50),
             name                   VARCHAR(255) NOT NULL,
             description            TEXT,
@@ -396,7 +415,7 @@ internal static class SelfHeal
                 await EnsureDatabaseExistsAsync(connectionString);
                 await using var conn = new NpgsqlConnection(connectionString);
                 await conn.OpenAsync();
-                foreach (var statement in SchemaDdl)
+                foreach (var statement in SchemaDdl.Concat(BackfillSchema.Ddl).Concat(Traverse.IngestionService.Backfill.Gaps.GapSchema.Ddl))
                     await conn.ExecuteAsync(statement);
                 logger.LogInformation("ingestion schema self-heal complete");
                 return;

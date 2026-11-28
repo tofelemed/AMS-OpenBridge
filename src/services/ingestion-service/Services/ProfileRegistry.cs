@@ -59,6 +59,15 @@ public static class ProfileRegistry
             DefaultTopics: new[] { "traverse/instrumental/v1/{tenant}/{site}/devices/+/state",
                                    "traverse/instrumental/v1/{tenant}/{site}/devices/+/events",
                                    "traverse/instrumental/v1/{tenant}/{site}/sources/+/availability" }),
+        new(
+            ProfileType: "IOTDB_LOOP_HISTORY",
+            DisplayName: "OT Historian (loop history backfill)",
+            Module: "Loop Performance (CPM)",
+            Transport: "IoTDB REST",
+            Description: "The plant's own IoTDB historian, read over REST to back-fill loop samples " +
+                         "missed while the live feed was down. Read-only; never subscribed to.",
+            Destination: "traverse.cpa.loop.samples.backfill.v1",
+            DefaultTopics: Array.Empty<string>()),
         new ProfileInfo(
             ProfileType: "MQTT_PRM",
             DisplayName: "PRM (MQTT Gateway)",

@@ -24,6 +24,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- CHG-228 Task 1.7: the live-door tests drive the subscriber's message path directly. -->
+    <InternalsVisibleTo Include="ingestion-service.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- copies of contracts/ (scripts/sync-contracts.ps1); the Docker context is this directory only -->
     <EmbeddedResource Include="Contracts\**\*.json" />
   </ItemGroup>

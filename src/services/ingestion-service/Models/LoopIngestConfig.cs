@@ -14,6 +14,9 @@ public sealed class LoopIngestConfig
     [JsonPropertyName("topic_template")] public string? TopicTemplate { get; set; }
     [JsonPropertyName("grid_seconds")] public int? GridSeconds { get; set; }
     [JsonPropertyName("future_skew_max_seconds")] public int? FutureSkewMaxSeconds { get; set; }
+    /// <summary>CHG-228 (owner decision 11): a message older than its loop's newest member by more than this is late
+    /// and goes to the backfill path, never into the live joiner. Default 300; 0 turns the check off.</summary>
+    [JsonPropertyName("past_skew_max_seconds")] public int? PastSkewMaxSeconds { get; set; }
     /// <summary>
     /// Source parameter → canonical role (pv/sp/op/vp/mode = tuple members; anything
     /// else = numeric extension field). OVERLAYS <see cref="DefaultParamRoles"/>: an
@@ -78,7 +81,8 @@ public sealed class LoopIngestConfig
         RegistryRefreshSeconds: RegistryRefreshSeconds is > 0 ? RegistryRefreshSeconds.Value : 60,
         QualityProtocol: Pipeline.QualityDecoder.TryParseProtocol(QualityProtocol, out var qp) ? qp : Pipeline.QualityProtocol.STRING_ENUM,
         BindingRevision: LoopIngestSettings.ComputeBindingRevision(EffectiveParamRoles(ParamRoles), ModeValueMap,
-            Pipeline.QualityDecoder.TryParseProtocol(QualityProtocol, out var qp2) ? qp2 : Pipeline.QualityProtocol.STRING_ENUM));
+            Pipeline.QualityDecoder.TryParseProtocol(QualityProtocol, out var qp2) ? qp2 : Pipeline.QualityProtocol.STRING_ENUM),
+        PastSkewMaxSeconds: PastSkewMaxSeconds is >= 0 ? PastSkewMaxSeconds.Value : 300);
 }
 
 /// <summary>Resolved, defaulted settings — what the pipeline stages actually consume.</summary>
@@ -95,7 +99,9 @@ public sealed record LoopIngestSettings(
     /// version bumps on last_data_received updates and would be meaningless here).</summary>
     long BindingRevision = 0,
     /// <summary>v2.5 (R04): the declared quality encoding of this source.</summary>
-    Pipeline.QualityProtocol QualityProtocol = Pipeline.QualityProtocol.STRING_ENUM)
+    Pipeline.QualityProtocol QualityProtocol = Pipeline.QualityProtocol.STRING_ENUM,
+    /// <summary>CHG-228: the live door's age limit (seconds behind the loop's newest member); 0 = off.</summary>
+    int PastSkewMaxSeconds = 300)
 {
     public static long ComputeBindingRevision(
         IReadOnlyDictionary<string, string> paramRoles, IReadOnlyDictionary<string, string>? modeValueMap,

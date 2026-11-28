@@ -20,8 +20,10 @@ public static partial class DataSourceValidation
 
     public static (string Error, string Field)? ValidateCreate(CreateDataSourceRequest r)
     {
-        if (!string.IsNullOrEmpty(r.SourceType) && r.SourceType != "MQTT")
-            return ("Only source_type 'MQTT' is supported", "sourceType");
+        if (!string.IsNullOrEmpty(r.SourceType) && r.SourceType is not ("MQTT" or "IOTDB"))
+            return ("source_type must be 'MQTT' or 'IOTDB'", "sourceType");
+        if (r.SourceType == "IOTDB" && r.ProfileType != IotDbProfile)
+            return ($"source_type 'IOTDB' needs profile {IotDbProfile}", "profileType");
         if (string.IsNullOrWhiteSpace(r.Name))
             return ("Name is required", "name");
         if (r.Name.Length > 255)
@@ -33,7 +35,7 @@ public static partial class DataSourceValidation
         if (string.IsNullOrEmpty(r.Password))
             return ("Password is required", "password");
 
-        return ValidateShared(r.ConnectionUrl, r.TimeoutSeconds, r.InsecureSkipVerify ?? false, r.ProfileConfig);
+        return ValidateShared(r.ConnectionUrl, r.TimeoutSeconds, r.InsecureSkipVerify ?? false, r.ProfileConfig, r.ProfileType);
     }
 
     /// <summary>
@@ -54,12 +56,56 @@ public static partial class DataSourceValidation
         if (string.IsNullOrWhiteSpace(username))
             return ("Username is required", "username");
 
-        return ValidateShared(connectionUrl, timeoutSeconds, insecureSkipVerify, profileConfig);
+        return ValidateShared(connectionUrl, timeoutSeconds, insecureSkipVerify, profileConfig, profileType);
+    }
+
+    public const string IotDbProfile = "IOTDB_LOOP_HISTORY";
+
+    /// <summary>CHG-228: an OT IoTDB source has no broker URL, topics or TLS - only a REST URL and a path layout.</summary>
+    private static (string Error, string Field)? ValidateIotDb(int? timeoutSeconds, ProfileConfig? profileConfig)
+    {
+        if (timeoutSeconds is <= 0)
+            return ("Timeout must be greater than 0", "timeoutSeconds");
+        var h = profileConfig?.IotdbHistory;
+        if (h is null)
+            return ("profileConfig.iotdb_history is required", "profileConfig");
+        if (string.IsNullOrWhiteSpace(h.RestUrl)
+            || !Uri.TryCreate(h.RestUrl.Trim(), UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https"))
+            return ("rest_url is required and must look like http://host:18080", "iotdb_history.rest_url");
+        if (string.IsNullOrWhiteSpace(h.PathTemplate))
+            return ("path_template is required", "iotdb_history.path_template");
+        // CHG-228: store what was validated - an untrimmed template would fail later at read time.
+        h.RestUrl = h.RestUrl.Trim();
+        h.PathTemplate = h.PathTemplate.Trim();
+        h.ValueMeasurement = h.ValueMeasurement?.Trim();
+        h.QualityMeasurement = h.QualityMeasurement?.Trim();
+        if (Backfill.OtIotDbLayout.ValidateTemplate(h.PathTemplate) is { } templateError)
+            return (templateError, "iotdb_history.path_template");
+        // CHG-228 Task 1.2b: a pattern without {param} (the plant's root.traverse.ua.cpa.**.{loop}) names the loop's
+        // device and each parameter is a measurement of it, with no quality series. The value and quality names are then
+        // unused: store them empty, whatever the screen sent (it always sends "value" / "quality").
+        if (Backfill.OtIotDbLayout.ParameterIsMeasurementIn(h.PathTemplate))
+            (h.ValueMeasurement, h.QualityMeasurement) = ("", "");
+        if (!string.IsNullOrWhiteSpace(h.ValueMeasurement) && !Backfill.OtIotDbLayout.IsIdentifier(h.ValueMeasurement.Trim()))
+            return ("value_measurement must be letters, digits and '_' only", "iotdb_history.value_measurement");
+        if (!string.IsNullOrWhiteSpace(h.QualityMeasurement) && !Backfill.OtIotDbLayout.IsIdentifier(h.QualityMeasurement.Trim()))
+            return ("quality_measurement must be letters, digits and '_' only", "iotdb_history.quality_measurement");
+        // CHG-228 final review C1 (ruling a): without a quality series every backfilled sample gets this quality.
+        if (AbsentQuality.Normalize(h.QualityWhenAbsent) is not { } assumed)
+            return ("quality_when_absent must be GOOD or UNKNOWN", "iotdb_history.quality_when_absent");
+        h.QualityWhenAbsent = string.IsNullOrWhiteSpace(h.QualityMeasurement) ? assumed : null;
+        if (!Backfill.OtIotDbLayout.IsValidPrecision(h.TimestampPrecision))
+            return ("timestamp_precision must be ms, us or ns", "iotdb_history.timestamp_precision");
+        if (h.PageRows is <= 0)
+            return ("page_rows must be greater than 0", "iotdb_history.page_rows");
+        return null;
     }
 
     private static (string Error, string Field)? ValidateShared(
-        string? connectionUrl, int? timeoutSeconds, bool insecureSkipVerify, ProfileConfig? profileConfig)
+        string? connectionUrl, int? timeoutSeconds, bool insecureSkipVerify, ProfileConfig? profileConfig,
+        string? profileType = null)
     {
+        if (profileType == IotDbProfile) return ValidateIotDb(timeoutSeconds, profileConfig);
         if (string.IsNullOrWhiteSpace(connectionUrl))
             return ("Broker URL is required", "connectionUrl");
         if (!ConnectionUrlRegex().IsMatch(connectionUrl.Trim()))
@@ -148,6 +194,8 @@ public static partial class DataSourceValidation
             return ("grid_seconds must be greater than 0", "loop_ingest.grid_seconds");
         if (li.FutureSkewMaxSeconds is <= 0)
             return ("future_skew_max_seconds must be greater than 0", "loop_ingest.future_skew_max_seconds");
+        if (li.PastSkewMaxSeconds is < 0)   // CHG-228: 0 turns the live-door age check off
+            return ("past_skew_max_seconds must be 0 (off) or more", "loop_ingest.past_skew_max_seconds");
         if (li.QualityProtocol is not null && !Pipeline.QualityDecoder.TryParseProtocol(li.QualityProtocol, out _))
             return ("quality_protocol must be one of STRING_ENUM, OPC_DA, OPC_UA, SPARKPLUG, NONE", "loop_ingest.quality_protocol");
         if (li.RegistryRefreshSeconds is <= 0)
