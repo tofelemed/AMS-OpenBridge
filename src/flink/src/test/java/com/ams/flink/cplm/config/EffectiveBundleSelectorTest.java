@@ -96,6 +96,10 @@ public class EffectiveBundleSelectorTest {
         EffectiveBundleSelector.Selected after = select("FIC-101", 60_000L);
         assertEquals(second.get("hash").asText(), after.bundle.hash);
         assertEquals(Long.MAX_VALUE, after.validUntilMs);
+        // CHG-231 (final review C-I1): and from the last effective time before it - an older (backfilled) decision re-selects
+        assertEquals(Long.MIN_VALUE, select("FIC-101", 500L).validFromMs);
+        assertEquals(1_000L, before.validFromMs);
+        assertEquals(60_000L, after.validFromMs);
 
         CplmLoopDynamicsProfile p = CplmLoopDynamicsProfile.forClass(CplmLoopDynamicsProfile.LoopClass.FIC);
         EffectiveBundleSelector.apply(p, after);

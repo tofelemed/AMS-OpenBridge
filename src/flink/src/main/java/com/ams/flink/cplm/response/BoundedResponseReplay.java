@@ -1,0 +1,95 @@
+package com.ams.flink.cplm.response;
+
+import com.ams.flink.cplm.CplmNormalizedSample;
+import com.ams.flink.cplm.response.controller.CentumTuning;
+import com.ams.flink.cplm.response.controller.ControllerSnapshot;
+import com.ams.flink.cplm.response.event.ResponseEvent;
+import com.ams.flink.cplm.response.metrics.EventDataset;
+import com.ams.flink.cplm.response.model.ModelFamily;
+import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * CHG-235 (data-gap backfill, Task 4.2 Part A): the live Response job's per-loop step outside a keyed operator, for the
+ * bounded recalculation's replay of one loop's samples in time order. It is {@code ResponseProcessFunction.processElement}
+ * with the keyed state held as fields, and it calls the live function's own code for every decision:
+ * <ul>
+ *   <li>the capture: {@code captureFor} (a bundle or range change takes over between events, never inside one) and
+ *       {@link ResponseCapture#onSample} with the live VP usability rule ({@code s.vpEligible(cfg.vpMaxAgeS)});</li>
+ *   <li>a closed capture: the evaluator per settings ({@code evaluatorFor}), the family ({@code familyFor}), the tuning
+ *       at the step, the loop's holdout (the previous usable event), {@code withTuning} - as live;</li>
+ *   <li>a poisoned capture state (IllegalArgument / IllegalState from the capture) drops this loop's capture, as live.</li>
+ * </ul>
+ * One difference, by design: a result's emitted_at_ms is the closing sample's event time - the instant the live operator
+ * would have evaluated it had the sample arrived on time (live: its processing time) - so a re-run gives the same result.
+ * The evidence artifacts the live job also emits are not kept here.
+ */
+public final class BoundedResponseReplay {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(BoundedResponseReplay.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /** One closed capture and its result, evaluated as live evaluates it. */
+    public static final class Event {
+        public final ResponseEvent event;
+        public final G12Result result;
+
+        Event(ResponseEvent event, G12Result result) {
+            this.event = event;
+            this.result = result;
+        }
+    }
+
+    private final CplmResponseAnalysisJob.ResponseProcessFunction live;
+    private final String purpose;
+    private final String analysisRunId;
+    private ResponseCapture capture;
+    private EventDataset holdout;
+    private Double holdoutU0;
+    /** Samples the capture ignored (a duplicate or late time) and captures reset after a poisoned state - live counts these too. */
+    public long droppedSamples, captureResets;
+
+    /** {@code cfg}: the live Response job's settings (its --g12-* arguments); purpose and run id go on every result. */
+    public BoundedResponseReplay(ResponseJobConfig cfg, String purpose, String analysisRunId) {
+        this.live = new CplmResponseAnalysisJob.ResponseProcessFunction(cfg, purpose, analysisRunId);
+        this.purpose = purpose;
+        this.analysisRunId = analysisRunId;
+    }
+
+    /** One sample, its {@code resolvedProfile} set as the live profile join sets it; the events it closed (usually none). */
+    public List<Event> onSample(CplmNormalizedSample s) {
+        ResponseCapture c = live.captureFor(s, capture);
+        ResponseJobConfig cfg = c.config();
+        boolean vpUsable = s.vpEligible(cfg.vpMaxAgeS);
+        long dropped0 = c.droppedDuplicate + c.droppedLate;
+        List<ResponseCapture.Closed> closedNow;
+        try {
+            closedNow = c.onSample(s, vpUsable);
+        } catch (IllegalArgumentException | IllegalStateException poisoned) {
+            LOG.warn("bounded response capture reset for {} after {}: {}", s.loopId, poisoned.getClass().getSimpleName(), poisoned.getMessage());
+            captureResets++;
+            capture = null;
+            return Collections.emptyList();
+        }
+        droppedSamples += c.droppedDuplicate + c.droppedLate - dropped0;
+        List<Event> out = closedNow.isEmpty() ? Collections.<Event>emptyList() : new ArrayList<>(closedNow.size());
+        ResponseEvaluator evaluator = closedNow.isEmpty() ? null : live.evaluatorFor(cfg);
+        for (ResponseCapture.Closed closed : closedNow) {
+            ModelFamily family = CplmResponseAnalysisJob.ResponseProcessFunction.familyFor(s);
+            CentumTuning tuning = CentumTuning.of(closed.tuningAtT0, cfg);
+            ControllerSnapshot controller = tuning == null ? ControllerSnapshot.unknown() : tuning.snapshot;
+            ResponseEvaluator.Outcome o = evaluator.evaluate(closed, family, holdout, holdoutU0 == null ? 0 : holdoutU0,
+                    controller, s.eventTsMs, purpose, analysisRunId, 0);
+            CplmResponseAnalysisJob.withTuning(o.result, tuning, MAPPER);
+            out.add(new Event(closed.event, o.result));
+            if (o.holdoutCandidate != null) {
+                holdout = o.holdoutCandidate;
+                holdoutU0 = o.holdoutU0;
+            }
+        }
+        capture = c;
+        return out;
+    }
+}

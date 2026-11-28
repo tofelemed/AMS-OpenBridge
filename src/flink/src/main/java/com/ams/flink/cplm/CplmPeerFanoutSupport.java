@@ -32,7 +32,19 @@ public final class CplmPeerFanoutSupport {
     private CplmPeerFanoutSupport() {}
 
     public static DataStream<CplmNormalizedSample> connectPeerFanout(DataStream<CplmNormalizedSample> samples, StreamExecutionEnvironment env, CplmJobConfig cfg) {
-        BroadcastStream<String> updates = CplmParameterSetBroadcastSupport.buildParameterUpdateStream(env, cfg).broadcast(CplmParameterSetBroadcastSupport.PROFILE_STATE);
+        return connectPeerFanout(samples, peerUpdates(env, cfg));
+    }
+
+    /**
+     * The fan-out's control broadcast (the registry's peer lists). CHG-231: built on its own so the Long job creates it
+     * before its backfill source - these control sources carry no uid, so their operator ids follow the order in which
+     * sources are created, and a savepoint of the previous job must find them where they were.
+     */
+    public static BroadcastStream<String> peerUpdates(StreamExecutionEnvironment env, CplmJobConfig cfg) {
+        return CplmParameterSetBroadcastSupport.buildParameterUpdateStream(env, cfg).broadcast(CplmParameterSetBroadcastSupport.PROFILE_STATE);
+    }
+
+    public static DataStream<CplmNormalizedSample> connectPeerFanout(DataStream<CplmNormalizedSample> samples, BroadcastStream<String> updates) {
         // the control stream marks itself idle (CplmParameterSetBroadcastSupport.controlWatermarks), so the
         // fan-out passes the samples' per-partition watermark through; the max-based re-assignment that used
         // to sit here was the 2026-09-27 late-drop defect in another place (see IngestPipelineWatermarkTest)
@@ -66,6 +78,17 @@ public final class CplmPeerFanoutSupport {
             out.put(loop, peers);
         }
         return out;
+    }
+
+    /**
+     * CHG-232: the configured peers of one loop from a registry lookup - the bounded recalculation job reads the registry
+     * once - parsed exactly as the live fan-out parses its broadcast state (empty when the loop has no evidence entry).
+     */
+    public static List<String> peersOf(String loopId, CplmDynamicsParameterSetSupport.Lookup lookup) {
+        String json = loopId == null || lookup == null ? null : lookup.get(loopId + EVIDENCE_SUFFIX);
+        if (json == null) return Collections.emptyList();
+        Map<String, List<String>> parsed = peersByLoop(Collections.singletonMap(loopId + EVIDENCE_SUFFIX, json).entrySet());
+        return parsed.getOrDefault(loopId, Collections.emptyList());
     }
 
     /** peer -> loops that list it. */

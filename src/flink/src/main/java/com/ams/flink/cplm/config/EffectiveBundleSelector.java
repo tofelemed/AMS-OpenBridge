@@ -32,13 +32,20 @@ public final class EffectiveBundleSelector {
         public final String changeClass;
         /** The next effective-from among the candidate scopes after the decision time (Long.MAX_VALUE when none): the selection holds until then. */
         public final long validUntilMs;
+        /**
+         * CHG-231 (final review C-I1): the latest effective-from among the candidate scopes at or before the decision time
+         * (Long.MIN_VALUE when none): the selection holds from then. A backfilled sample decides at an older time than the
+         * live ones, so a selection cached for a later time is not valid for it.
+         */
+        public final long validFromMs;
 
-        Selected(GateConfigBundle bundle, int epoch, long effectiveFromMs, String changeClass, long validUntilMs) {
+        Selected(GateConfigBundle bundle, int epoch, long effectiveFromMs, String changeClass, long validUntilMs, long validFromMs) {
             this.bundle = bundle;
             this.epoch = epoch;
             this.effectiveFromMs = effectiveFromMs;
             this.changeClass = changeClass;
             this.validUntilMs = validUntilMs;
+            this.validFromMs = validFromMs;
         }
     }
 
@@ -51,6 +58,7 @@ public final class EffectiveBundleSelector {
                 GateConfigBundle.scopeKey("SITE", site, null),
         };
         long validUntil = Long.MAX_VALUE;
+        long validFrom = Long.MIN_VALUE;
         Selected chosen = null;
         for (String scope : scopes) {
             String json = state.get(BundleBroadcastHandler.KEY_ACTIVE + scope);
@@ -59,6 +67,7 @@ public final class EffectiveBundleSelector {
             for (JsonNode e : MAPPER.readTree(json)) {
                 long eff = e.path("effective_from_ms").asLong(0L);
                 if (eff > decisionTimeMs) { validUntil = Math.min(validUntil, eff); continue; }
+                validFrom = Math.max(validFrom, eff);
                 if (best == null || eff >= best.path("effective_from_ms").asLong(0L)) best = e;
             }
             if (best != null && chosen == null) {
@@ -71,10 +80,11 @@ public final class EffectiveBundleSelector {
                     parsed.put(hash, b);
                 }
                 if (b.inherits) continue;                                          // CHG-223: the scope above governs
-                chosen = new Selected(b, best.path("epoch").asInt(0), best.path("effective_from_ms").asLong(0L), best.path("change_class").asText("POLICY"), Long.MAX_VALUE);
+                chosen = new Selected(b, best.path("epoch").asInt(0), best.path("effective_from_ms").asLong(0L), best.path("change_class").asText("POLICY"), Long.MAX_VALUE, Long.MIN_VALUE);
             }
         }
-        return chosen == null ? new Selected(null, 0, 0L, null, validUntil) : new Selected(chosen.bundle, chosen.epoch, chosen.effectiveFromMs, chosen.changeClass, validUntil);
+        return chosen == null ? new Selected(null, 0, 0L, null, validUntil, validFrom)
+                : new Selected(chosen.bundle, chosen.epoch, chosen.effectiveFromMs, chosen.changeClass, validUntil, validFrom);
     }
 
     /**

@@ -12,13 +12,18 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
- * One loop's historian samples ({@code <device>.{pv,sp,op,vp,mode}}) between {@code fromMs} and {@code toMs}, paged by
- * 6 h of time so memory stays bounded. Shared by the bounded replay source ({@link IotDbBoundedSource}) and the
- * always-running on-demand evaluation job (CHG-102 5c), so both read exactly the same rows the same way.
+ * One loop's historian samples ({@code <device>.{pv,sp,op,vp,mode,quality}}) between {@code fromMs} and {@code toMs},
+ * paged by 6 h of time so memory stays bounded. Shared by the bounded replay source ({@link IotDbBoundedSource}), the
+ * always-running on-demand evaluation job (CHG-102 5c) and the backfill recalculation job (CHG-232), so all read
+ * exactly the same rows the same way.
  *
- * <p>The historian stores VALUES, not quality: every sample is stamped {@code quality = GOOD} under the explicit,
- * visible assumption {@link IotDbBoundedSource#QUALITY_PROTOCOL} (see that class). A row missing pv, sp or op is not a
- * tuple and is skipped; a missing mode reads as AUT.
+ * <p>CHG-232: the historian stores the tuple's quality (Task 1.6, {@code quality} TEXT: GOOD | UNCERTAIN | BAD |
+ * UNKNOWN) and a device that has the measurement is read with it, exactly as the live parser reads a tuple's
+ * {@code quality}: BAD / UNCERTAIN / UNKNOWN are not GOOD (G0 counts them) and the tuple stays valid - the live
+ * parser never invalidates a tuple for its quality, and a dropped row would read as a hole, not as bad data. A device
+ * without the measurement, or a row written before it existed, keeps the explicit, visible assumption
+ * {@code quality = GOOD} under {@link IotDbBoundedSource#QUALITY_PROTOCOL} (see that class). A row missing pv, sp or op
+ * is not a tuple and is skipped; a missing mode reads as AUT.
  */
 public final class IotDbLoopReader implements Serializable {
     private static final long serialVersionUID = 1L;
@@ -69,7 +74,8 @@ public final class IotDbLoopReader implements Serializable {
 
     /** The SELECT of one page (time-ordered, [pageStart, pageEnd)). */
     static String pageSql(String device, long pageStart, long pageEnd) {
-        return "SELECT pv, sp, op, vp, mode FROM " + device
+        // a measurement the device does not have returns no column (as vp / mode always could), so quality is safe to ask
+        return "SELECT pv, sp, op, vp, mode, quality FROM " + device
                 + " WHERE time >= " + pageStart + " AND time < " + pageEnd + " ORDER BY time ASC";
     }
 
@@ -86,11 +92,11 @@ public final class IotDbLoopReader implements Serializable {
             try {
                 List<String> columns = ds.columns();
                 int iPv = indexOf(columns, ".pv"), iSp = indexOf(columns, ".sp"), iOp = indexOf(columns, ".op");
-                int iVp = indexOf(columns, ".vp"), iMode = indexOf(columns, ".mode");
+                int iVp = indexOf(columns, ".vp"), iMode = indexOf(columns, ".mode"), iQuality = indexOf(columns, ".quality");
                 while (running.getAsBoolean() && ds.hasNext()) {
                     RowRecord row = ds.next();
                     if (++rows > maxRows) throw new TooManyRowsException(maxRows, device);
-                    CplmNormalizedSample s = sample(row, iPv, iSp, iOp, iVp, iMode);
+                    CplmNormalizedSample s = sample(row, iPv, iSp, iOp, iVp, iMode, iQuality);
                     if (s == null) continue;   // an incomplete row is not a tuple
                     out.accept(s);
                     emitted++;
@@ -102,7 +108,7 @@ public final class IotDbLoopReader implements Serializable {
         return emitted;
     }
 
-    private CplmNormalizedSample sample(RowRecord row, int iPv, int iSp, int iOp, int iVp, int iMode) {
+    private CplmNormalizedSample sample(RowRecord row, int iPv, int iSp, int iOp, int iVp, int iMode, int iQuality) {
         List<Field> f = row.getFields();
         Double pv = dbl(f, iPv), sp = dbl(f, iSp), op = dbl(f, iOp);
         if (pv == null || sp == null || op == null) return null;
@@ -116,9 +122,13 @@ public final class IotDbLoopReader implements Serializable {
         s.vp = dbl(f, iVp);
         String mode = str(f, iMode);
         s.mode = mode == null || mode.isEmpty() ? "AUT" : mode;
-        s.quality = "GOOD";                       // explicit assumption, see class doc
+        // CHG-232: the stored verdict when there is one, read as the live parser reads a tuple's quality (raw text,
+        // normalised by the engine); none stored = the explicit assumption, see class doc. Quality never invalidates.
+        String stored = str(f, iQuality);
+        boolean assumed = stored == null || stored.trim().isEmpty();
+        s.quality = assumed ? "GOOD" : stored.trim();
         s.isValid = true;
-        stampRoles(s);
+        stampRoles(s, assumed ? IotDbBoundedSource.QUALITY_PROTOCOL : s.quality);
         return s;
     }
 
@@ -135,7 +145,8 @@ public final class IotDbLoopReader implements Serializable {
         };
     }
 
-    private static void stampRoles(CplmNormalizedSample s) {
+    /** The tuple's one stored verdict on every role (the historian keeps no per-role quality); {@code qualityNative} = the stored word, or the assumption. */
+    private static void stampRoles(CplmNormalizedSample s, String qualityNative) {
         for (String role : new String[]{"pv", "sp", "op", "vp", "mode"}) {
             if ("vp".equals(role) && s.vp == null) continue;
             com.ams.flink.cplm.contract.RoleObservation r = new com.ams.flink.cplm.contract.RoleObservation();
@@ -149,8 +160,8 @@ public final class IotDbLoopReader implements Serializable {
             }
             r.sampleTsMs = s.eventTsMs;
             r.verifiedTsMs = s.eventTsMs;
-            r.quality = "GOOD";
-            r.qualityNative = IotDbBoundedSource.QUALITY_PROTOCOL;   // the assumption is written where the native word would be
+            r.quality = s.normalizedQuality();
+            r.qualityNative = qualityNative;          // an assumption is written where the native word would be
             r.provenance = "HISTORIAN";
             r.held = false;
             r.ageMs = 0;

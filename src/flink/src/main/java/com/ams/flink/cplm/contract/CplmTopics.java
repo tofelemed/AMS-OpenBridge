@@ -30,6 +30,17 @@ public final class CplmTopics {
     public static final String GATE_CONFIG = "traverse.cpa.context.gate-config.v1";
     public static final String GATE_CONFIG_ACKS = "traverse.cpa.context.gate-config.acks.v1";
 
+    // ── CHG-231 (data-gap backfill): the backfilled samples (ingestion -> the Long job and ams-api) and the run events
+    //    (ingestion <-> cplm-api) ──
+    public static final String LOOP_SAMPLES_BACKFILL = "traverse.cpa.loop.samples.backfill.v1";
+    public static final String BACKFILL_RUNS = "traverse.cpa.backfill.runs.v1";
+
+    // ── CHG-235 (data-gap backfill, ruling 28 Nov): the bounded recalculation's events - read ONLY by cplm-api ──
+    /** Recalculated condition events (purpose BACKFILL), keyed by loop_id. Never on CONDITION_EVENTS: live Fusion reads that. */
+    public static final String CONDITION_BACKFILL = "traverse.cpa.clpm.condition.backfill.v1";
+    /** Recalculated System Response events (purpose BACKFILL), keyed by loop_id. Never on RESPONSE_RESULTS. */
+    public static final String RESPONSE_RESULTS_BACKFILL = "traverse.cpa.clpm.response.results.backfill.v1";
+
     // ── CHG-102 5c: on-demand evaluation (cplm-api POST analysis-runs purpose=EVALUATE -> the always-running job) ──
     /** Requests, keyed by loop_id (schema cplm.evaluation.request.v1). */
     public static final String EVALUATION_REQUESTS = "traverse.cpa.clpm.evaluation.requests.v1";

@@ -5,6 +5,7 @@ import java.util.Map;
 
 /** Shared CLI configuration for CPLM Flink jobs. */
 public final class CplmJobConfig {
+    public static final String DEFAULT_BACKFILL_TOPIC = com.ams.flink.cplm.contract.CplmTopics.LOOP_SAMPLES_BACKFILL;
     public final String brokers;
     public final String jobName;
     public final String consumerGroupId;
@@ -19,13 +20,17 @@ public final class CplmJobConfig {
     public final String gateConfigAcksTopic;
     public final String gateConfigKey;
     public final String site;
+    /** CHG-231: the backfill samples topic, and whether the Long job reads it (--long-backfill-input, default true). */
+    public final String backfillTopic;
+    public final boolean longBackfillInput;
 
     public CplmJobConfig(String brokers, String jobName, String consumerGroupId,
                          String inputTopic, String outputTopic,
                          String shortFeatureTopic, String longFeatureTopic,
                          int windowHours, int outOfOrdernessMinutes) {
         this(brokers, jobName, consumerGroupId, inputTopic, outputTopic, shortFeatureTopic, longFeatureTopic, windowHours, outOfOrdernessMinutes,
-                com.ams.flink.cplm.contract.CplmTopics.GATE_CONFIG, com.ams.flink.cplm.contract.CplmTopics.GATE_CONFIG_ACKS, envKey(), envSite());
+                com.ams.flink.cplm.contract.CplmTopics.GATE_CONFIG, com.ams.flink.cplm.contract.CplmTopics.GATE_CONFIG_ACKS, envKey(), envSite(),
+                DEFAULT_BACKFILL_TOPIC, true);
     }
 
     public CplmJobConfig(String brokers, String jobName, String consumerGroupId,
@@ -33,6 +38,18 @@ public final class CplmJobConfig {
                          String shortFeatureTopic, String longFeatureTopic,
                          int windowHours, int outOfOrdernessMinutes,
                          String gateConfigTopic, String gateConfigAcksTopic, String gateConfigKey, String site) {
+        this(brokers, jobName, consumerGroupId, inputTopic, outputTopic, shortFeatureTopic, longFeatureTopic, windowHours, outOfOrdernessMinutes,
+                gateConfigTopic, gateConfigAcksTopic, gateConfigKey, site, DEFAULT_BACKFILL_TOPIC, true);
+    }
+
+    public CplmJobConfig(String brokers, String jobName, String consumerGroupId,
+                         String inputTopic, String outputTopic,
+                         String shortFeatureTopic, String longFeatureTopic,
+                         int windowHours, int outOfOrdernessMinutes,
+                         String gateConfigTopic, String gateConfigAcksTopic, String gateConfigKey, String site,
+                         String backfillTopic, boolean longBackfillInput) {
+        this.backfillTopic = backfillTopic == null || backfillTopic.isBlank() ? DEFAULT_BACKFILL_TOPIC : backfillTopic;
+        this.longBackfillInput = longBackfillInput;
         this.brokers = brokers;
         this.jobName = jobName;
         this.consumerGroupId = consumerGroupId;
@@ -51,7 +68,8 @@ public final class CplmJobConfig {
     /** The same configuration under a job name / consumer-group suffix / output topic; the control-plane settings are kept (3C.1). */
     public CplmJobConfig forJob(String name, String groupSuffix, String output) {
         return new CplmJobConfig(brokers, name, consumerGroupId + groupSuffix, inputTopic, output == null ? outputTopic : output,
-                shortFeatureTopic, longFeatureTopic, windowHours, outOfOrdernessMinutes, gateConfigTopic, gateConfigAcksTopic, gateConfigKey, site);
+                shortFeatureTopic, longFeatureTopic, windowHours, outOfOrdernessMinutes, gateConfigTopic, gateConfigAcksTopic, gateConfigKey, site,
+                backfillTopic, longBackfillInput);
     }
 
     public static CplmJobConfig fromArgs(String[] args) {
@@ -77,7 +95,9 @@ public final class CplmJobConfig {
                 m.getOrDefault("gate-config-topic", com.ams.flink.cplm.contract.CplmTopics.GATE_CONFIG),
                 m.getOrDefault("gate-config-acks-topic", com.ams.flink.cplm.contract.CplmTopics.GATE_CONFIG_ACKS),
                 m.getOrDefault("gate-config-key", envKey()),
-                m.getOrDefault("site", envSite())
+                m.getOrDefault("site", envSite()),
+                m.getOrDefault("backfill-topic", DEFAULT_BACKFILL_TOPIC),
+                flag("long-backfill-input", m.getOrDefault("long-backfill-input", "true"))
         );
     }
 
@@ -92,6 +112,17 @@ public final class CplmJobConfig {
         String s = System.getenv("CPLM_SITE");
         if (s == null || s.isBlank()) s = System.getenv("TRAVERSE_SITE");
         return s == null ? "" : s.trim();
+    }
+
+    /**
+     * CHG-231 (final review C, M4): a true / false switch, read strictly - a mistyped value fails the submit instead of
+     * silently meaning true (--long-backfill-input used to treat anything but "false" as on).
+     */
+    static boolean flag(String name, String raw) {
+        String v = raw == null ? "" : raw.trim();
+        if ("true".equalsIgnoreCase(v)) return true;
+        if ("false".equalsIgnoreCase(v)) return false;
+        throw new IllegalArgumentException("--" + name + " '" + raw + "' must be true or false");
     }
 
     private static int parseInt(String raw, int def) {

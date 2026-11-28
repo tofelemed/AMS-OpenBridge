@@ -80,7 +80,8 @@ public class ShortFeatureBufferFn extends KeyedProcessFunction<String, CplmNorma
     private transient ValueState<Integer> bufferCount;         // CHG-061b: running sample count (append/evict)
     private transient Counter capped;
     private transient Counter duplicates;                      // CHG-061: exact duplicates dropped at ingest
-    private transient Map<String, Long> lastCapWarnMs;         // log rate limit only (wall clock), never the cap;
+    private transient Counter lateDropped;                     // CHG-231: late for every window, dropped
+    private transient Map<String, Long> lastCapWarnMs;        // log rate limit only (wall clock), never the cap;
                                                                // bounded by the subtask's loop cardinality
     private transient Map<String, Long> lastDupWarnMs;         // the same, for SHORT_DUPLICATE_DROPPED
 
@@ -125,6 +126,7 @@ public class ShortFeatureBufferFn extends KeyedProcessFunction<String, CplmNorma
         bufferCount = getRuntimeContext().getState(new ValueStateDescriptor<>("cplm-short-count-v2", Types.INT));
         capped = getRuntimeContext().getMetricGroup().counter("shortBufferCapped");
         duplicates = getRuntimeContext().getMetricGroup().counter("shortDuplicatesDropped");
+        lateDropped = getRuntimeContext().getMetricGroup().counter("lateSamplesDropped");
         lastCapWarnMs = new HashMap<>();
         lastDupWarnMs = new HashMap<>();
     }
@@ -154,7 +156,10 @@ public class ShortFeatureBufferFn extends KeyedProcessFunction<String, CplmNorma
                 else firstOnTimeEnd = Math.min(firstOnTimeEnd, end);
             }
         }
-        if (!alive) return;                                         // late for every window: dropped
+        if (!alive) {                                               // late for every window: dropped
+            lateDropped.inc();                                      // CHG-231: made visible, behaviour unchanged
+            return;
+        }
         long m = minuteOf(ts);
         long[] idx = minuteIndex.get(m);
         if (idx != null && holds(idx, ts)) {                        // CHG-062: exact duplicate, the first stays
@@ -327,6 +332,11 @@ public class ShortFeatureBufferFn extends KeyedProcessFunction<String, CplmNorma
     /** CHG-061b (tests): this subtask's {@code shortBufferCapped} counter. */
     long cappedCount() {
         return capped.getCount();
+    }
+
+    /** CHG-231 (tests): this subtask's {@code lateSamplesDropped} counter. */
+    long lateDroppedCount() {
+        return lateDropped.getCount();
     }
 
     /** CHG-061 (tests): this subtask's {@code shortDuplicatesDropped} counter. */

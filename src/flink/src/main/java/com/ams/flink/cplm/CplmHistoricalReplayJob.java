@@ -195,8 +195,9 @@ public final class CplmHistoricalReplayJob {
                 .process(new HistoricalWindowFunction(replayId, hasStepTest, hasPeerLinks, parameterUpdates, bundle))
                 .name("cplm-historical-native-formula")
                 .uid("cplm-historical-native-formula")
+                // CHG-232: the quality flag is the window function's (only over assumed rows), not every historian run's
                 .map(result -> withReplayLineage(result, replayId, historianAssumed ? "iotdb:" + site : inputTopic,
-                        purpose, analysisRunId, historianAssumed))
+                        purpose, analysisRunId, false))
                 .name("cplm-historical-lineage")
                 .uid("cplm-historical-lineage");
 
@@ -398,15 +399,28 @@ public final class CplmHistoricalReplayJob {
                 }
             }
             if (!samples.isEmpty()) {
-                out.collect(computeWindow(
+                CplmGateResult result = computeWindow(
                         samples, context.window().getStart(), context.window().getEnd(),
-                        hasStepTest, hasPeerLinks, lookup, bundle));
+                        hasStepTest, hasPeerLinks, lookup, bundle);
+                stampQualityAssumption(result, samples);                 // CHG-232: only over rows without a stored quality
+                out.collect(result);
             }
         }
 
         @Override
         public String toString() {
             return "HistoricalWindowFunction{" + replayId + '}';
+        }
+    }
+
+    /**
+     * CHG-232: the historian stores quality now, so a window carries HISTORIAN_QUALITY_ASSUMED only when one of its rows
+     * had none (a device without the measurement, or a row older than it) - see IotDbBoundedSource.
+     */
+    static void stampQualityAssumption(CplmGateResult result, List<CplmNormalizedSample> samples) {
+        String flag = com.ams.flink.cplm.replay.IotDbBoundedSource.OBSERVABILITY_FLAG;
+        if (com.ams.flink.cplm.replay.IotDbBoundedSource.qualityAssumed(samples) && !result.observabilityFlags.contains(flag)) {
+            result.observabilityFlags.add(flag);
         }
     }
 }

@@ -8,20 +8,31 @@ import org.apache.iotdb.session.Session;
 
 /**
  * v2.5 Task 1G.4 (spec v6 R19; NR-056): a BOUNDED source that reads one loop's samples from the
- * historian ({@code root.<site>.cpm.<loop>.{pv,sp,op,vp,mode}}, written by ams-api's
+ * historian ({@code root.<site>.cpm.<loop>.{pv,sp,op,vp,mode,quality}}, written by ams-api's
  * RawLoopIotDbConsumer) between {@code fromMs} and {@code toMs}, paged by time so memory is
  * bounded. Parallelism 1 (the replay job is parallelism 1 already).
  *
- * <p>The historian stores VALUES, not quality. A sample read from it is therefore stamped
- * {@code quality = GOOD} under an EXPLICIT, VISIBLE assumption - every role carries
- * {@code quality_protocol = HISTORIAN_ASSUMED} and the replay result carries the observability
- * flag HISTORIAN_QUALITY_ASSUMED - never as a silent default (R04). Held/hold_kind is unknown
- * for historian rows ({@code hold_kind = HISTORIAN}).
+ * <p>CHG-232: the historian stores the tuple's quality (data-gap backfill Task 1.6) and {@link IotDbLoopReader}
+ * reads it. A device without that measurement, or a row written before it existed, has no quality: such a sample is
+ * stamped {@code quality = GOOD} under an EXPLICIT, VISIBLE assumption - its roles carry
+ * {@code quality_native = HISTORIAN_ASSUMED} ({@link #QUALITY_PROTOCOL}) and a replay result over such rows carries
+ * the observability flag HISTORIAN_QUALITY_ASSUMED ({@link #qualityAssumed}) - never as a silent default (R04).
+ * Held/hold_kind is unknown for historian rows ({@code hold_kind = HISTORIAN}).
  */
 public final class IotDbBoundedSource extends RichSourceFunction<CplmNormalizedSample> {
     private static final long serialVersionUID = 1L;
     public static final String QUALITY_PROTOCOL = "HISTORIAN_ASSUMED";
     public static final String OBSERVABILITY_FLAG = "HISTORIAN_QUALITY_ASSUMED";
+
+    /** CHG-232: whether any of the samples is a historian row whose quality was assumed (no stored quality). */
+    public static boolean qualityAssumed(java.util.List<CplmNormalizedSample> samples) {
+        if (samples == null) return false;
+        for (CplmNormalizedSample s : samples) {
+            com.ams.flink.cplm.contract.RoleObservation pv = s == null ? null : s.role("pv");
+            if (pv != null && QUALITY_PROTOCOL.equals(pv.qualityNative)) return true;
+        }
+        return false;
+    }
 
     private final String host;
     private final int port;
@@ -68,8 +79,8 @@ public final class IotDbBoundedSource extends RichSourceFunction<CplmNormalizedS
         return prefix + "." + safeNode(loopId);
     }
 
-    /** Mirrors cplm-api's IotDbWriteClient.SafeNode: non-alphanumerics to '_', a leading digit prefixed with '_'. */
-    static String safeNode(String id) {
+    /** Mirrors cplm-api's IotDbWriteClient.SafeNode: non-alphanumerics to '_', a leading digit prefixed with '_'. CHG-232: public for the backfill job's peer devices. */
+    public static String safeNode(String id) {
         if (id == null || id.trim().isEmpty()) return "unknown";
         StringBuilder sb = new StringBuilder(id.length());
         for (char ch : id.toCharArray()) sb.append(Character.isLetterOrDigit(ch) ? ch : '_');

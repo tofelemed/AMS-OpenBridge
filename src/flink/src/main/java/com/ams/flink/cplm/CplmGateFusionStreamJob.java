@@ -23,7 +23,6 @@ import com.ams.flink.cplm.fusion.FusionSideInput;
 import com.ams.flink.cplm.fusion.HealthLanes;
 import com.ams.flink.cplm.health.LoopHealthContextRecord;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -224,56 +223,19 @@ public class CplmGateFusionStreamJob {
             if (longD.windowKind == null || !fuseKinds.contains(longD.windowKind)) {
                 return;
             }
-            CplmShortFeatureResult shortF = longD.alignedShort;
-            if (shortF == null) {
-                // No current producer emits a long record without alignedShort;
-                // if one ever does, fuse it as insufficient rather than dropping.
-                shortF = new CplmShortFeatureResult();
-                shortF.loopId = longD.loopId;
-                shortF.assetUuid = longD.assetUuid;
-                shortF.loopType = longD.loopType;
-                shortF.windowKind = longD.windowKind;
-                shortF.windowStartMs = longD.windowStartMs;
-                shortF.windowEndMs = longD.windowEndMs;
-                shortF.sufficientData = false;
-            }
-
-            String loopType = firstNonEmpty(longD.loopType, shortF.loopType);
-            String assetUuid = firstNonEmpty(longD.assetUuid, shortF.assetUuid);
-            CplmLoopDynamicsProfile profile = longD.resolvedProfile != null
-                    ? longD.resolvedProfile
-                    : CplmDynamicsParameterSetSupport.resolveDefault(
-                            longD.loopId, loopType, assetUuid);
-
-            boolean hasStep = longD.observabilityFlags != null
-                    && !longD.observabilityFlags.contains("NO_STEP_TEST")
-                    && longD.observabilityFlags.contains("HAS_STEP_TEST");
-            boolean hasPeer = longD.observabilityFlags != null
-                    && longD.observabilityFlags.contains("HAS_PEER_LINKS");
-
             Map<String, ConditionEvent> open = new HashMap<>();
             for (Map.Entry<String, ConditionEvent> e : openConditions.entries()) open.put(e.getKey(), e.getValue());
             Map<String, LoopHealthContextRecord> health = new HashMap<>();
             for (Map.Entry<String, LoopHealthContextRecord> e : healthByRole.entries()) health.put(e.getKey(), e.getValue());
-            CplmGateResult fused = CplmGateFusionEngine.fuse(shortF, longD, hasStep, hasPeer, profile,
-                    OpenConditions.of(open), HealthLanes.of(health));
-            String elevatedFamily = elevatedFamilyForHistory(fused);
 
-            List<String> prior = familyHistoryByKind.get(longD.windowKind);
-            if (prior == null) prior = new ArrayList<>();
-            CplmGateFusionEngine.applyPersistence(fused, prior, profile);
+            // CHG-232: fuse, persistence and the next family history (the family before the cap, the newest
+            // max(3, persistenceWindows) kept) are FusionStep's - the same code the bounded recalculation job runs.
+            FusionStep.Outcome step = FusionStep.apply(longD, familyHistoryByKind.get(longD.windowKind),
+                    OpenConditions.of(open), HealthLanes.of(health), FusionStep.profileFor(longD));
+            familyHistoryByKind.put(longD.windowKind, step.nextFamilies());
 
-            List<String> next = new ArrayList<>(prior);
-            // Store the pre-persistence classification. applyPersistence may cap
-            // confidence to 0.54; using the capped value here would prevent a new
-            // family from ever accumulating its second agreeing window.
-            next.add(elevatedFamily);
-            int keep = Math.max(3, profile.persistenceWindows);
-            while (next.size() > keep) next.remove(0);
-            familyHistoryByKind.put(longD.windowKind, next);
-
-            emitEvidence(ctx, fused);
-            out.collect(fused);
+            emitEvidence(ctx, step.result());
+            out.collect(step.result());
         }
 
         /** CHG-049 (Task 10): same decision helper as the Long job; clock is the fused window end (event time), never wall-clock. */
@@ -290,34 +252,20 @@ public class CplmGateFusionStreamJob {
                 return;
             }
             if (action == com.ams.flink.cplm.evidence.EvidenceThrottle.Action.SKIP) return;
-            List<com.ams.flink.cplm.evidence.EvidenceArtifact> artifacts = com.ams.flink.cplm.evidence.FusionArtifacts.artifacts(fused);
-            com.ams.flink.cplm.evidence.EmissionStamp.stamp(artifacts, boundary, fused.loopId, kind, nowMs, policy.plantClock);
-            int records = 0;
-            for (com.ams.flink.cplm.evidence.EvidenceArtifact a : artifacts) {
-                for (String record : com.ams.flink.cplm.evidence.EvidenceKafkaRecords.records(a, EVIDENCE_MAPPER, nowMs)) { ctx.output(EVIDENCE, record); records++; }
-            }
+            // CHG-232 (3.2b): artifacts, stamp (at the window end) and records are EvidenceEmission's - the bounded
+            // recalculation job runs the same code for its boundary sets
+            int records = com.ams.flink.cplm.evidence.EvidenceEmission.emit(
+                    com.ams.flink.cplm.evidence.EvidenceEmission.fusionArtifacts(fused, boundary, policy), EVIDENCE_MAPPER, nowMs,
+                    record -> ctx.output(EVIDENCE, record));
             if (com.ams.flink.cplm.evidence.EvidenceThrottle.recordsState(records)) {
                 lastEvidenceSig.put(kind, sig);
                 lastEvidenceMs.put(kind, nowMs);
             }
         }
 
+        /** The family the history records for a verdict; CHG-232: the rule lives in {@link FusionStep}. */
         static String elevatedFamilyForHistory(CplmGateResult result) {
-            if (result == null
-                    || result.selectedFamily == null
-                    || "NONE".equalsIgnoreCase(result.selectedFamily)) {
-                return "NONE";
-            }
-            // any banded call counts (CHG-094: G15 now names DETECTED / CLASSIFIED too, where it said SUSPECTED before)
-            return com.ams.flink.cplm.fusion.Recommendations.bandOf(result.gate15Status) != null
-                    ? result.selectedFamily
-                    : "NONE";
-        }
-
-        private static String firstNonEmpty(String a, String b) {
-            if (a != null && !a.trim().isEmpty()) return a;
-            if (b != null && !b.trim().isEmpty()) return b;
-            return null;
+            return FusionStep.elevatedFamilyForHistory(result);
         }
     }
 

@@ -1,0 +1,237 @@
+package com.ams.flink.cplm.backfill;
+
+import com.ams.flink.cplm.CplmGateResult;
+import com.ams.flink.cplm.CplmLongDiagnosticsResult;
+import com.ams.flink.cplm.CplmLoopDynamicsProfile;
+import com.ams.flink.cplm.CplmNormalizedSample;
+import com.ams.flink.cplm.CplmParameterSetBroadcastSupport;
+import com.ams.flink.cplm.FusionStep;
+import com.ams.flink.cplm.LongMarkCalculator;
+import com.ams.flink.cplm.condition.ConditionDetector;
+import com.ams.flink.cplm.condition.ConditionEvent;
+import com.ams.flink.cplm.condition.OpenConditions;
+import com.ams.flink.cplm.fusion.HealthLanes;
+import com.ams.flink.cplm.replay.IotDbBoundedSource;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
+
+/**
+ * CHG-232 (Task 3.2): one loop's recalculation, mark by mark, with the live jobs' own code - what the live path would
+ * have produced had the samples been there in time:
+ * <ul>
+ *   <li>the memory is the live Long job's: valid samples only (the ingest filter), in time order, each timestamp once
+ *       (first kept, CHG-062a), evicted at mark - 24 h 10 min; the peers' copies the same per (peer, timestamp). Samples
+ *       are used as read: nothing is held across a hole (no materialisation);</li>
+ *   <li>each mark from read-from + 24 h to the last mark: {@link LongMarkCalculator#compute} (the live timer's code);
+ *       every result of a fused kind crosses the long topic as JSON, takes the fusion job's profile and the registry's
+ *       evidence flags (LongProfileBroadcastFn), and goes through {@link FusionStep#apply} with the conditions open before
+ *       the mark ({@link ConditionDetector} replayed in order, kept kind -> latest event as the fusion job keeps them) and
+ *       no health lanes; the family history carries forward per window kind;</li>
+ *   <li>the listener sees every fused verdict with the long result it came from, and whether it is to be emitted
+ *       (from the first mark, a target); CHG-235: and every event of the condition replay, as the live Condition job
+ *       would have sent it.</li>
+ * </ul>
+ * Each sample also gets what the live tuples and the live path stamp on it: the loop's site and asset id, the grid
+ * ingestion declares (the historian stores neither), and the registry's configured peers.
+ */
+public final class RecalcWalk {
+    /** The Long job's memory horizon behind a mark (CplmLongDiagnosticsStreamJob.BUFFER_RETENTION_MS). */
+    static final long RETENTION_MS = (24L * 60L + 10L) * 60_000L;
+
+    private RecalcWalk() {
+    }
+
+    /**
+     * Every fused verdict in mark order; {@code priorFamilies} is the history it was fused against (never null).
+     * CHG-232 (3.2b): {@code longResult} is the window's long result as {@link LongMarkCalculator#compute} returned it -
+     * with its transient intermediates, which the Long tier's evidence is built from (the verdict was fused from its
+     * long-topic copy, as live). Final review C-I3: {@code historianQualityAssumed} - the window holds a sample (own or
+     * a peer's copy) whose quality the historian did not store, taken as GOOD by assumption ({@link #qualityAssumed}).
+     */
+    public interface Listener {
+        void step(long markMs, String windowKind, List<String> priorFamilies, CplmLongDiagnosticsResult longResult,
+                  CplmGateResult result, boolean emitted, boolean historianQualityAssumed) throws Exception;
+
+        /**
+         * CHG-235 (Task 4.3 Part A): every event of the condition replay (OPEN, UPDATE, CLOSED) as the live detector gives
+         * it, in sample order; {@code firstSampleMs}: the loop's first replayed sample (a condition starting there began
+         * before the read).
+         */
+        default void condition(ConditionEvent event, long firstSampleMs) throws Exception {
+        }
+    }
+
+    /** One loop's samples and context, as read. */
+    public static final class Inputs {
+        final String loopId;
+        final List<CplmNormalizedSample> own;
+        final Map<String, List<CplmNormalizedSample>> peers;
+        final List<String> configuredPeers;
+        final long relationshipRevision;
+        final String site;
+        final String assetUuid;
+        final int gridSeconds;
+        final Supplier<CplmLoopDynamicsProfile> profile;
+        final String loopEvidenceJson;
+
+        /**
+         * @param peers           configured peer -> its samples (absent or empty = the peer has no data: no copies, as live)
+         * @param assetUuid       the registry's asset id the live tuples carry (asset_uuid); null = none
+         * @param gridSeconds     the declared grid; 0 = estimated from the samples ({@link #estimateGridSeconds})
+         * @param profile         a fresh resolution per call (each live job resolves its own)
+         * @param loopEvidenceJson the registry's {@code <loop>:cplm.loop.evidence} value; null = none
+         */
+        public Inputs(String loopId, List<CplmNormalizedSample> own, Map<String, List<CplmNormalizedSample>> peers,
+                      List<String> configuredPeers, long relationshipRevision, String site, String assetUuid, int gridSeconds,
+                      Supplier<CplmLoopDynamicsProfile> profile, String loopEvidenceJson) {
+            this.loopId = loopId;
+            this.own = own == null ? Collections.emptyList() : own;
+            this.peers = peers == null ? Collections.emptyMap() : peers;
+            this.configuredPeers = configuredPeers == null ? Collections.emptyList() : configuredPeers;
+            this.relationshipRevision = relationshipRevision;
+            this.site = site;
+            this.assetUuid = assetUuid;
+            this.gridSeconds = gridSeconds;
+            this.profile = profile;
+            this.loopEvidenceJson = loopEvidenceJson;
+        }
+    }
+
+    /**
+     * Walks the marks; returns the loop's samples as replayed (valid, time order, each timestamp once, stamped) - the
+     * series the System Response replay runs over afterwards (CHG-235).
+     */
+    public static List<CplmNormalizedSample> run(RecalcPlan plan, Inputs in, Listener listener) throws Exception {
+        List<CplmNormalizedSample> own = memory(in.own, in.gridSeconds);
+        long firstSampleMs = own.isEmpty() ? Long.MIN_VALUE : own.get(0).eventTsMs;
+        for (CplmNormalizedSample s : own) {
+            if (s.site == null || s.site.trim().isEmpty()) s.site = in.site;
+            if (s.assetUuid == null || s.assetUuid.trim().isEmpty()) s.assetUuid = in.assetUuid;   // the tuple's asset_uuid
+            s.peerOfLoopId = null;
+            s.configuredPeers = in.configuredPeers;                     // the peer fan-out stamps the registry's list
+            s.relationshipRevision = in.relationshipRevision;
+        }
+        List<List<CplmNormalizedSample>> peers = new ArrayList<>();
+        for (String peer : in.configuredPeers) {
+            List<CplmNormalizedSample> copies = new ArrayList<>();
+            for (CplmNormalizedSample s : memory(in.peers.get(peer), 0)) copies.add(s.peerCopy(in.loopId));
+            if (!copies.isEmpty()) peers.add(copies);
+        }
+        // each live job resolves its own profile: the Long job's samples, the Condition job's, the fusion job's at the window end
+        CplmLoopDynamicsProfile longProfile = in.profile.get();
+        CplmLoopDynamicsProfile conditionProfile = in.profile.get();
+        CplmLoopDynamicsProfile fusionProfile = in.profile.get();
+
+        ConditionDetector detector = new ConditionDetector();
+        Map<String, ConditionEvent> open = new HashMap<>();
+        Map<String, List<String>> history = new HashMap<>();
+        int conditionAt = 0, lo = 0, hi = 0;
+        int[] peerLo = new int[peers.size()], peerHi = new int[peers.size()];
+        // final review C-I3: assumed-quality counts, so each window asks in O(log n)
+        int[] ownAssumed = assumedPrefix(own);
+        List<int[]> peerAssumed = new ArrayList<>();
+        for (List<CplmNormalizedSample> p : peers) peerAssumed.add(assumedPrefix(p));
+        for (long mark = plan.walkStartMs(); mark <= plan.lastMarkMs; mark += RecalcPlan.MARK_MS) {
+            while (conditionAt < own.size() && own.get(conditionAt).eventTsMs < mark) {
+                for (ConditionEvent e : detector.onSample(own.get(conditionAt), conditionProfile)) {
+                    if ("CLOSED".equals(e.state)) open.remove(e.kind); else open.put(e.kind, e);
+                    listener.condition(e, firstSampleMs);
+                }
+                conditionAt++;
+            }
+            long horizon = mark - RETENTION_MS;
+            while (lo < own.size() && own.get(lo).eventTsMs < horizon) lo++;
+            while (hi < own.size() && own.get(hi).eventTsMs < mark) hi++;
+            List<CplmNormalizedSample> peerMemory = new ArrayList<>();
+            for (int i = 0; i < peers.size(); i++) {
+                List<CplmNormalizedSample> p = peers.get(i);
+                while (peerLo[i] < p.size() && p.get(peerLo[i]).eventTsMs < horizon) peerLo[i]++;
+                while (peerHi[i] < p.size() && p.get(peerHi[i]).eventTsMs < mark) peerHi[i]++;
+                peerMemory.addAll(p.subList(peerLo[i], Math.max(peerLo[i], peerHi[i])));
+            }
+            List<CplmNormalizedSample> ownMemory = own.subList(lo, Math.max(lo, hi));
+            for (CplmLongDiagnosticsResult r : LongMarkCalculator.compute(in.loopId, ownMemory, peerMemory, mark, longProfile, plan.readFromMs)) {
+                if (!plan.fuseKinds.contains(r.windowKind)) continue;  // the fusion job fuses its configured kinds only
+                CplmLongDiagnosticsResult longD = CplmLongDiagnosticsResult.fromJson(r.toJson());   // the long topic
+                if (longD == null || longD.loopId == null || longD.loopId.isEmpty()) continue;
+                longD.resolvedProfile = fusionProfile;
+                CplmParameterSetBroadcastSupport.applyLoopEvidenceJson(longD, in.loopEvidenceJson);
+                List<String> prior = history.get(longD.windowKind);
+                FusionStep.Outcome step = FusionStep.apply(longD, prior, OpenConditions.of(new HashMap<>(open)),
+                        HealthLanes.of(new HashMap<>()), FusionStep.profileFor(longD));
+                history.put(longD.windowKind, step.nextFamilies());
+                boolean assumed = assumedIn(own, ownAssumed, r.windowStartMs, hi);
+                for (int i = 0; i < peers.size() && !assumed; i++) assumed = assumedIn(peers.get(i), peerAssumed.get(i), r.windowStartMs, peerHi[i]);
+                listener.step(mark, longD.windowKind, prior == null ? Collections.emptyList() : prior, r, step.result(),
+                        plan.emits(in.loopId, longD.windowKind, mark), assumed);
+            }
+        }
+        return own;
+    }
+
+    /**
+     * Final review C-I3: whether a sample's quality is an assumption - a historian row without a stored quality (written
+     * before the quality measurement existed), read as GOOD. The replay job's own test for its HISTORIAN_QUALITY_ASSUMED
+     * flag ({@link IotDbBoundedSource#qualityAssumed}).
+     */
+    static boolean qualityAssumed(CplmNormalizedSample s) {
+        return IotDbBoundedSource.qualityAssumed(Collections.singletonList(s));
+    }
+
+    /** {@code out[i]}: how many of {@code sorted}'s first i samples have an assumed quality. */
+    static int[] assumedPrefix(List<CplmNormalizedSample> sorted) {
+        int[] out = new int[sorted.size() + 1];
+        for (int i = 0; i < sorted.size(); i++) out[i + 1] = out[i] + (qualityAssumed(sorted.get(i)) ? 1 : 0);
+        return out;
+    }
+
+    /** Whether a sample of {@code sorted} in [fromMs, the sample at index {@code endExclusive}) has an assumed quality. */
+    static boolean assumedIn(List<CplmNormalizedSample> sorted, int[] prefix, long fromMs, int endExclusive) {
+        int a = 0, b = endExclusive;                                    // the first index at or after fromMs
+        while (a < b) {
+            int m = (a + b) >>> 1;
+            if (sorted.get(m).eventTsMs < fromMs) a = m + 1; else b = m;
+        }
+        return endExclusive > a && prefix[endExclusive] - prefix[a] > 0;
+    }
+
+    /** Valid samples in time order, each timestamp once (the first read), with the declared grid stamped where missing. */
+    static List<CplmNormalizedSample> memory(List<CplmNormalizedSample> read, int declaredGridSeconds) {
+        List<CplmNormalizedSample> sorted = new ArrayList<>();
+        if (read == null) return sorted;
+        for (CplmNormalizedSample s : read) if (s != null && s.isValid) sorted.add(s);
+        sorted.sort(Comparator.comparingLong(s -> s.eventTsMs));                  // stable: the first read stays first
+        List<CplmNormalizedSample> out = new ArrayList<>(sorted.size());
+        Set<Long> seen = new HashSet<>();
+        for (CplmNormalizedSample s : sorted) if (seen.add(s.eventTsMs)) out.add(s);
+        int grid = declaredGridSeconds > 0 ? declaredGridSeconds : estimateGridSeconds(out);
+        if (grid > 0) for (CplmNormalizedSample s : out) if (s.gridSeconds <= 0) s.gridSeconds = grid;
+        return out;
+    }
+
+    /**
+     * The grid the live tuples declare ({@code grid_seconds}, which G0's expected count uses), estimated from the
+     * stored timestamps (fix round 1, ruling: a median, rounded to whole seconds, at least 1 s). The median is taken over
+     * two-interval spans, half of {@code t[i+2] - t[i]}: on a clean grid and with scattered drops that is the median
+     * interval (a drop lengthens a minority of spans, so the median does not move - the old guarded mean did), and it
+     * also holds on the plant's whole-second stamps around its grid (4 s / 6 s on 5 s, Marun 2026-09-27), where a
+     * single-interval median says 4 s or 6 s, never 5 s. {@code sorted}: time order, each timestamp once. 0 = fewer than
+     * three samples (no estimate; the engine infers the period per window).
+     */
+    static int estimateGridSeconds(List<CplmNormalizedSample> sorted) {
+        if (sorted.size() < 3) return 0;
+        List<Long> spans = new ArrayList<>(sorted.size() - 2);
+        for (int i = 2; i < sorted.size(); i++) spans.add(sorted.get(i).eventTsMs - sorted.get(i - 2).eventTsMs);
+        Collections.sort(spans);
+        long medianSpan = spans.get(spans.size() / 2);
+        return (int) Math.max(1, Math.round(medianSpan / 2000.0));
+    }
+}

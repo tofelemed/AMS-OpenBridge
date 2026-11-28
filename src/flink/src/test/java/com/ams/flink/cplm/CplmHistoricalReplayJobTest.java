@@ -87,4 +87,38 @@ public class CplmHistoricalReplayJobTest {
         IllegalStateException e = assertThrows(IllegalStateException.class, env::getStreamGraph);
         assertTrue(e.getMessage(), e.getMessage().contains("UNBOUNDED"));
     }
+
+    /** One historian sample whose roles carry {@code qualityNative} as the reader labels them. */
+    private static CplmNormalizedSample historianRow(long ts, String qualityNative) {
+        CplmNormalizedSample s = new CplmNormalizedSample();
+        s.loopId = "FIC10302";
+        s.eventTsMs = ts;
+        s.quality = "GOOD";
+        com.ams.flink.cplm.contract.RoleObservation pv = new com.ams.flink.cplm.contract.RoleObservation();
+        pv.role = "pv";
+        pv.quality = "GOOD";
+        pv.qualityNative = qualityNative;
+        s.roles.put("pv", pv);
+        return s;
+    }
+
+    /**
+     * CHG-232: the historian stores quality now (Task 1.6), so a replay window says HISTORIAN_QUALITY_ASSUMED only when
+     * one of its rows had none (a device without the measurement, or a row older than it) - not for every historian run.
+     */
+    @Test
+    public void historianQualityFlagOnlyWhenARowWasAssumed() {
+        java.util.List<CplmNormalizedSample> stored = java.util.Arrays.asList(historianRow(1L, "GOOD"), historianRow(2L, "BAD"));
+        java.util.List<CplmNormalizedSample> mixed = java.util.Arrays.asList(historianRow(1L, "GOOD"),
+                historianRow(2L, IotDbBoundedSource.QUALITY_PROTOCOL));
+        CplmGateResult a = new CplmGateResult();
+        CplmHistoricalReplayJob.stampQualityAssumption(a, stored);
+        assertTrue("every row stored its quality: no flag", !a.observabilityFlags.contains(IotDbBoundedSource.OBSERVABILITY_FLAG));
+        CplmGateResult b = new CplmGateResult();
+        CplmHistoricalReplayJob.stampQualityAssumption(b, mixed);
+        CplmHistoricalReplayJob.stampQualityAssumption(b, mixed);
+        assertEquals("one assumed row: flagged, once", 1,
+                b.observabilityFlags.stream().filter(IotDbBoundedSource.OBSERVABILITY_FLAG::equals).count());
+        assertTrue(IotDbBoundedSource.qualityAssumed(mixed));
+    }
 }

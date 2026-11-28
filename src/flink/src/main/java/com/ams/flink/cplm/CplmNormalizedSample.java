@@ -29,6 +29,8 @@ public final class CplmNormalizedSample implements Serializable {
     /** Normalised verdict of the 1.0 field: GOOD | UNCERTAIN | BAD | UNKNOWN. Absent = UNKNOWN (v2.5 R04). */
     public String quality = "UNKNOWN";
     public boolean isValid = true;
+    /** CHG-231: true on a backfill sample (the {@code historical} field of the backfill topic); false on live samples. */
+    public boolean historical;
     /** Why isValid is false (v2.5): NON_FINITE, MISSING_ID, MISSING_TS, MISSING_REQUIRED_ROLE, PARSE_ERROR. */
     public String invalidReason;
     /** Optional registry loop type (FLOW/PRESSURE/LEVEL/TEMPERATURE or class id). */
@@ -109,6 +111,7 @@ public final class CplmNormalizedSample implements Serializable {
         c.mode = mode;
         c.quality = quality;
         c.isValid = isValid;
+        c.historical = historical;
         c.invalidReason = invalidReason;
         c.loopType = loopType;
         c.assetUuid = assetUuid;
@@ -184,6 +187,7 @@ public final class CplmNormalizedSample implements Serializable {
             if (root.has("isValid") && !root.get("isValid").asBoolean(true)) {
                 s.isValid = false;
             }
+            s.historical = root.has("historical") && root.get("historical").asBoolean(false);
             if (root.has("loop_type")) s.loopType = root.get("loop_type").asText(null);
             else if (root.has("loopType")) s.loopType = root.get("loopType").asText(null);
             if (root.has("site") && !root.get("site").isNull()) s.site = root.get("site").asText(null);

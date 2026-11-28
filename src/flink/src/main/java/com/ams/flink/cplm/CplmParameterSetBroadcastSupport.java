@@ -82,7 +82,23 @@ public final class CplmParameterSetBroadcastSupport {
             DataStream<CplmNormalizedSample> samples,
             StreamExecutionEnvironment env,
             CplmJobConfig cfg) {
-        BroadcastStream<String> control = buildParameterUpdateStream(env, cfg).broadcast(PROFILE_STATE);
+        return connectSampleProfiles(samples, sampleProfileControl(env, cfg), cfg);
+    }
+
+    /**
+     * CHG-231 (final review C-I1): the profile join's control broadcast on its own. Its sources carry no uid, so their
+     * operator ids follow the order in which sources are created: the Long job creates them where it always did (after
+     * its live source) and connects them later, behind the union with its backfill source.
+     */
+    public static BroadcastStream<String> sampleProfileControl(StreamExecutionEnvironment env, CplmJobConfig cfg) {
+        return buildParameterUpdateStream(env, cfg).broadcast(PROFILE_STATE);
+    }
+
+    /** The profile join over a control broadcast built with {@link #sampleProfileControl}; the ACKs are sunk as above. */
+    public static SingleOutputStreamOperator<CplmNormalizedSample> connectSampleProfiles(
+            DataStream<CplmNormalizedSample> samples,
+            BroadcastStream<String> control,
+            CplmJobConfig cfg) {
         SingleOutputStreamOperator<CplmNormalizedSample> stamped = samples.connect(control)
                 .process(new SampleProfileBroadcastFn(cfg))
                 .name("cplm-sample-profile-broadcast")
@@ -152,14 +168,24 @@ public final class CplmParameterSetBroadcastSupport {
                 .build();
     }
 
-    /** A resolved profile and how long the selection holds (the next bundle effective time). */
+    /**
+     * A resolved profile and the decision times the selection holds for: from the latest bundle effective time at or
+     * before it, until the next one. CHG-231 (final review C-I1): both bounds, since backfilled samples decide at older
+     * times than the live samples of the same loop.
+     */
     private static final class Cached {
         final CplmLoopDynamicsProfile profile;
+        final long validFromMs;
         final long validUntilMs;
 
-        Cached(CplmLoopDynamicsProfile profile, long validUntilMs) {
+        Cached(CplmLoopDynamicsProfile profile, long validFromMs, long validUntilMs) {
             this.profile = profile;
+            this.validFromMs = validFromMs;
             this.validUntilMs = validUntilMs;
+        }
+
+        boolean holdsAt(long decisionTimeMs) {
+            return decisionTimeMs >= validFromMs && decisionTimeMs < validUntilMs;
         }
     }
 
@@ -257,7 +283,7 @@ public final class CplmParameterSetBroadcastSupport {
         CplmLoopDynamicsProfile resolve(String loopId, String loopType, String assetUuid, String sampleSite, long decisionTimeMs, ReadOnlyContext ctx) throws Exception {
             String key = String.valueOf(loopId) + "|" + String.valueOf(loopType) + "|" + String.valueOf(assetUuid) + "|" + String.valueOf(sampleSite);
             Cached cached = cache().get(key);
-            if (cached != null && decisionTimeMs < cached.validUntilMs) return cached.profile;
+            if (cached != null && cached.holdsAt(decisionTimeMs)) return cached.profile;
             ReadOnlyBroadcastState<String, String> state = ctx.getBroadcastState(PROFILE_STATE);
             CplmDynamicsParameterSetSupport.Lookup lookup = CplmDynamicsParameterSetSupport.of(state);
             CplmLoopDynamicsProfile profile;
@@ -271,7 +297,7 @@ public final class CplmParameterSetBroadcastSupport {
             String effectiveSite = sampleSite != null && !sampleSite.isEmpty() ? sampleSite : site;
             EffectiveBundleSelector.Selected sel = EffectiveBundleSelector.select(state, effectiveSite, loopId, profile.gateProfileId, decisionTimeMs, bundles());
             if (sel.bundle != null) EffectiveBundleSelector.apply(profile, sel);
-            cache().put(key, new Cached(profile, sel.validUntilMs));
+            cache().put(key, new Cached(profile, sel.validFromMs, sel.validUntilMs));
             return profile;
         }
 
@@ -324,8 +350,15 @@ public final class CplmParameterSetBroadcastSupport {
     static void applyLoopEvidence(CplmLongDiagnosticsResult diagnostic,
                                   ReadOnlyBroadcastState<String, String> state) throws Exception {
         if (diagnostic == null || diagnostic.loopId == null || state == null) return;
-        String json = state.get(diagnostic.loopId + ":" + ATTR_LOOP_EVIDENCE);
-        if (json == null || json.isBlank()) return;
+        applyLoopEvidenceJson(diagnostic, state.get(diagnostic.loopId + ":" + ATTR_LOOP_EVIDENCE));
+    }
+
+    /**
+     * CHG-232: the same stamping from the attribute's value ({@code <loopId>:cplm.loop.evidence}) - the bounded
+     * recalculation job reads it from its registry lookup instead of broadcast state. Null or blank = nothing stamped.
+     */
+    public static void applyLoopEvidenceJson(CplmLongDiagnosticsResult diagnostic, String json) {
+        if (diagnostic == null || json == null || json.isBlank()) return;
 
         JsonNode evidence;
         try {

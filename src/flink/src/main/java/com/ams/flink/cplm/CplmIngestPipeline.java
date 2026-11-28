@@ -18,6 +18,20 @@ public final class CplmIngestPipeline {
             StreamExecutionEnvironment env,
             CplmJobConfig cfg,
             String sourceOperatorName) {
+        // The profile / gate-config control streams mark themselves idle (see
+        // CplmParameterSetBroadcastSupport.controlWatermarks), so the join passes the per-partition
+        // sample watermark straight through and nothing re-derives it downstream.
+        return CplmParameterSetBroadcastSupport.connectSampleProfiles(parsed(env, cfg, sourceOperatorName), env, cfg);
+    }
+
+    /**
+     * The live samples parsed and filtered, before the profile join: {@link #build} without its last step. CHG-231 (final
+     * review C-I1): the Long job joins its backfill samples here, so both inputs go through the profile join.
+     */
+    public static DataStream<CplmNormalizedSample> parsed(
+            StreamExecutionEnvironment env,
+            CplmJobConfig cfg,
+            String sourceOperatorName) {
 
         KafkaSource<String> source = KafkaSource.<String>builder()
                 .setBootstrapServers(cfg.brokers)
@@ -45,7 +59,7 @@ public final class CplmIngestPipeline {
         // STR-11: uid() mirrors name() so savepoints survive topology changes.
         // sourceOperatorName is per-job, which keeps these unique across the CPLM jobs
         // that share this pipeline builder.
-        DataStream<CplmNormalizedSample> parsed = env
+        return env
                 .fromSource(source, sourceWm, sourceOperatorName)
                 .uid(sourceOperatorName + "-source")
                 .map(CplmNormalizedSample::fromJson)
@@ -54,11 +68,45 @@ public final class CplmIngestPipeline {
                 .filter(s -> s != null && s.isValid)
                 .name(sourceOperatorName + "-quality-filter")
                 .uid(sourceOperatorName + "-quality-filter");
+    }
 
-        // The profile / gate-config control streams mark themselves idle (see
-        // CplmParameterSetBroadcastSupport.controlWatermarks), so the join passes the per-partition
-        // sample watermark straight through and nothing re-derives it downstream.
-        return CplmParameterSetBroadcastSupport.connectSampleProfiles(parsed, env, cfg);
+    /**
+     * CHG-231: the backfill samples source. Group {@code <base>-backfill} (the Long job's is
+     * traverse-cpa-flink-cplm-long-backfill), committed offsets, earliest for a new group. The strategy is
+     * always idle, so a backfill burst never holds the Long job's clock; the records keep their event time.
+     * Returns the parsed, valid samples (historical = true), before the profile join; not wired into any job here.
+     */
+    public static DataStream<CplmNormalizedSample> buildBackfill(
+            StreamExecutionEnvironment env,
+            CplmJobConfig cfg,
+            String sourceOperatorName) {
+        KafkaSource<String> source = KafkaSource.<String>builder()
+                .setBootstrapServers(cfg.brokers)
+                .setTopics(cfg.backfillTopic)
+                .setGroupId(cfg.consumerGroupId + "-backfill")
+                .setStartingOffsets(OffsetsInitializer.committedOffsets(
+                        org.apache.kafka.clients.consumer.OffsetResetStrategy.EARLIEST))
+                .setValueOnlyDeserializer(new SimpleStringSchema())
+                .setProperty("request.timeout.ms", "120000")
+                .setProperty("default.api.timeout.ms", "120000")
+                .build();
+        String n = sourceOperatorName + "-backfill";
+        return env
+                .fromSource(source, AlwaysIdleWatermarks.strategy(), n)
+                .uid(n + "-source")
+                .map(CplmIngestPipeline::parseBackfill)
+                .name(n + "-parse")
+                .uid(n + "-parse")
+                .filter(s -> s != null && s.isValid)
+                .name(n + "-quality-filter")
+                .uid(n + "-quality-filter");
+    }
+
+    /** CHG-231: a backfill-topic record is historical by provenance, whatever the payload says. */
+    public static CplmNormalizedSample parseBackfill(String raw) {
+        CplmNormalizedSample s = CplmNormalizedSample.fromJson(raw);
+        s.historical = true;
+        return s;
     }
 
     /**
