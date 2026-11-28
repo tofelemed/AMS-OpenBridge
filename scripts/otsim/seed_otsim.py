@@ -92,7 +92,7 @@ def iso(ms: int) -> str:
     return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
-def rest_transport(rest_url: str, user: str, password: str, retries: int = 3):
+def rest_transport(rest_url: str, user: str, password: str, retries: int = 3, timeout: float = 300):
     auth = base64.b64encode(f"{user}:{password}".encode()).decode()
 
     def post(endpoint: str, sql) -> dict:
@@ -103,7 +103,7 @@ def rest_transport(rest_url: str, user: str, password: str, retries: int = 3):
             req = urllib.request.Request(f"{rest_url.rstrip('/')}/rest/v2/{endpoint}", data=body, method="POST",
                                          headers={"Content-Type": "application/json", "Authorization": f"Basic {auth}"})
             try:
-                with urllib.request.urlopen(req, timeout=300) as r:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
                     data = json.loads(r.read())
             except (OSError, ValueError) as e:
                 if attempt == retries:
@@ -262,7 +262,7 @@ def read_password() -> str:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--rest-url", default="http://127.0.0.1:18181")
+    p.add_argument("--rest-url", default="http://127.0.0.1:8181", help="lab IoTDB REST (ams-iotdb publishes 8181)")
     p.add_argument("--user", default="otsim_writer")
     p.add_argument("--source-prefix", help="loop root, lab root.hdpev2.cpm / plant root.hdpe.cpm")
     p.add_argument("--from", dest="from_", help="ISO UTC start (inclusive)")

@@ -1,0 +1,368 @@
+"""CHG-237 (task 6.1c) - the drill checks as pure functions on data already read (LAB ONLY). Unit-tested on canned data.
+
+Rule above all: never a false PASS. Every check needs a non-empty positive control (something was read, compared or
+found); an empty input FAILS. A case that could not run is SKIPPED, which makes the drill INCOMPLETE, never PASS.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+INCOMPLETE = "INSUFFICIENT_DATA"             # cplm-api BackfillGateRule.Incomplete ("Not enough data")
+COMPLETE_SHARE = 0.95                        # a window is complete at 95 % coverage (plan, drill doc)
+HOUR_MS = 3_600_000
+FUSED_KINDS = ("12h", "24h")                 # Cplm:Backfill:WindowKinds (BackfillRecalcPlanner)
+WATCHED_JOBS = ("AMS - CPLM Short Feature Engine", "AMS - CPLM Response Engine")   # infra/docker/flink-submit-cplm.sh
+
+
+@dataclass
+class Check:
+    name: str
+    ok: bool
+    evidence: str = ""
+    detail: str = ""
+    skipped: bool = False
+
+
+def skipped(name: str, why: str) -> Check:
+    return Check(name, True, f"SKIPPED: {why}", why, skipped=True)
+
+
+def window_ms(kind: str) -> int:
+    k = (kind or "").strip().lower()
+    if k.endswith("h"):
+        return int(float(k[:-1]) * HOUR_MS)
+    if k.endswith("m"):
+        return int(float(k[:-1]) * 60_000)
+    raise ValueError(f"unknown window kind {kind!r}")
+
+
+def hour_counts(ours: dict, ot: dict, hours: list, grid_s: int = 5, tol: float = 0.03, expect_ot_empty=(),
+                name: str = "historian per hour") -> Check:
+    """ours / ot: {hour_ms: PV count} for the bucket starts `hours`. Our historian holds one sample per grid step
+    (720/h at 5 s), the OT side about 2400/h. Expected ours = grid steps covered by OT = 720 x ot / (a full OT hour).
+    FAILS when: no hour was checked; the OT side is empty for an hour that is not an intended OT hole (no positive
+    control: the twin's OT writes or the OT path are broken); an hour is short; an hour holds more than the grid
+    (duplicates, e.g. misaligned backfill timestamps); an intended OT-hole hour holds points (something invented)."""
+    per_hour = 3600 // grid_s
+    full = max([c for c in ot.values() if c] or [0])
+    problems = []
+    if not hours:
+        problems.append("no hour checked")
+    elif not full:
+        problems.append("the OT side has no data at all in the range")
+    for h in hours:
+        o, got = ot.get(h, 0), ours.get(h, 0)
+        if h in expect_ot_empty:
+            if got:
+                problems.append(f"{h}: {got} points inside the OT hole")
+            continue
+        if not o:
+            problems.append(f"{h}: the OT side is empty")
+            continue
+        want = min(per_hour, round(per_hour * o / full))
+        if got < want * (1 - tol):
+            problems.append(f"{h}: {got}/{want}")
+        if got > per_hour:
+            problems.append(f"{h}: {got} > {per_hour} (duplicates)")
+    ev = f"{len(hours)} hours, ours {sum(ours.get(h, 0) for h in hours)} pts, OT {sum(ot.get(h, 0) for h in hours)} pts"
+    return Check(name, not problems, ev, "; ".join(problems[:6]))
+
+
+def probe_ok(probe: dict | None, name: str) -> Check | None:
+    """A failing Kafka probe as a FAIL check, else None (C1: never an empty pass)."""
+    if not probe or probe.get("error"):
+        return Check(name, False, "", f"Kafka probe failed: {(probe or {}).get('error', 'no probe')}")
+    if not probe.get("covered"):
+        return Check(name, False, f"{len(probe.get('records') or [])} records", f"probe incomplete: {probe.get('detail')}")
+    return None
+
+
+def no_historical(probe: dict, name: str = "live topic carries no historical sample") -> Check:
+    """probe: lab.kafka_read() of the live samples topic. A backfill sample carries "historical": true."""
+    bad = probe_ok(probe, name)
+    if bad:
+        return bad
+    read = hist = 0
+    for _, v in probe["records"]:
+        read += 1
+        try:
+            hist += json.loads(v).get("historical") is True
+        except (ValueError, AttributeError):
+            continue
+    return Check(name, read > 0 and hist == 0, f"{read} live records read, {hist} historical",
+                 "" if read else "no live record read (is the live feed running?)")
+
+
+def no_flushed_live(probe: dict, loops, cut_from: int, cut_to: int, skew_ms: int) -> tuple[Check, str]:
+    """D3: after the restore, no live tuple of a drill loop may carry an event time inside the cut older than
+    restore - past_skew_max_seconds (those old messages must take the backfill path). Positive control: live tuples
+    of the drill loops after the restore were read. Returns the check and an observation (tuples inside the skew)."""
+    name = "no flushed sample on the live topic"
+    bad = probe_ok(probe, name)
+    if bad:
+        return bad, ""
+    leaked = inside = fresh = 0
+    for _, v in probe["records"]:
+        try:
+            r = json.loads(v)
+        except ValueError:
+            continue
+        if r.get("loop_id") not in loops:
+            continue
+        t = int(r.get("event_ts_ms") or 0)
+        if cut_from + 10_000 <= t < cut_to - skew_ms:
+            leaked += 1
+        elif cut_to - skew_ms <= t < cut_to:
+            inside += 1
+        elif t >= cut_to:
+            fresh += 1
+    ok = fresh > 0 and leaked == 0
+    return (Check(name, ok, f"{leaked} old tuples live, {fresh} fresh tuples after the restore",
+                  "" if fresh else "no live tuple of the drill loops after the restore"),
+            f"{inside} tuples inside the {skew_ms // 1000} s skew went live (by design)")
+
+
+def no_second_live_row(dupes: list, name: str = "no second live row for any window") -> Check:
+    return Check(name, not dupes, f"{len(dupes)} windows with two or more LIVE rows",
+                 "; ".join(f"{d[0]} {d[1]} {d[2]} x{d[3]}" for d in dupes[:5]))
+
+
+def _get(d, *path, default=None):
+    for p in path:
+        if not isinstance(d, dict) or p not in d:
+            return default
+        d = d[p]
+    return d
+
+
+def grown(after, before):
+    """How much a process-lifetime counter grew. A value below the baseline means the service restarted (D6): the
+    counter started again from 0, so everything it holds now is new (fix round 2, R2)."""
+    return after - before if after >= before else after
+
+
+def health_counters(cplm_before, cplm_after, ing_before, ing_after) -> Check:
+    """cplm-api /health: status Healthy (Degraded also covers a split CPLM consumer group); consumers.results.backfill
+    failed / droppedNoRun / historyFailed and backfill.counters.topicGuardDrops unchanged. ingestion /health: Healthy;
+    lateRouting.outcomes too_old / buffer_full and backfill.otReaderRetries.exhausted unchanged; no part error."""
+    problems, ev = [], []
+    if _get(cplm_after, "status") != "Healthy":
+        problems.append(f"cplm-api {_get(cplm_after, 'status')}")
+    for label, path in (("failed", ("consumers", "results", "backfill", "failed")),
+                        ("droppedNoRun", ("consumers", "results", "backfill", "droppedNoRun")),
+                        ("historyFailed", ("consumers", "results", "backfill", "historyFailed")),
+                        ("topicGuardDrops", ("backfill", "counters", "topicGuardDrops"))):
+        a, b = _get(cplm_after, *path), _get(cplm_before, *path, default=0) or 0
+        if a is None:
+            problems.append(f"cplm-api /health has no {'.'.join(path)}")
+        else:
+            d = grown(a, b)
+            ev.append(f"{label} +{d}")
+            if d:
+                problems.append(f"cplm-api {label} +{d}")
+    if _get(ing_after, "status") != "Healthy":
+        problems.append(f"ingestion {_get(ing_after, 'status')}")
+    for label, path in (("too_old", ("lateRouting", "outcomes", "too_old")),
+                        ("buffer_full", ("lateRouting", "outcomes", "buffer_full")),
+                        ("otReadsExhausted", ("backfill", "otReaderRetries", "exhausted"))):
+        a, b = _get(ing_after, *path), _get(ing_before, *path, default=0) or 0
+        if a is None:
+            problems.append(f"ingestion /health has no {'.'.join(path)}")
+        else:
+            d = grown(a, b)
+            ev.append(f"{label} +{d:g}")
+            if d:
+                problems.append(f"ingestion {label} +{d:g}")
+    for part in ("backfill", "lateRouting", "gaps"):
+        if _get(ing_after, part, "error"):
+            problems.append(f"ingestion {part}.error {_get(ing_after, part, 'error')}")
+    return Check("backfill counters on /health", not problems, ", ".join(ev), "; ".join(problems))
+
+
+def disk_free(free_gb: dict, min_gb: float = 10.0) -> Check:
+    low = {d: round(g, 1) for d, g in free_gb.items() if g < min_gb}
+    return Check("free disk space", bool(free_gb) and not low, ", ".join(f"{d} {g:.1f} GB" for d, g in free_gb.items()),
+                 f"below {min_gb} GB: {low}" if low else ("" if free_gb else "no drive read"))
+
+
+def flink_unaffected(before: dict, after: dict, since_ms: int, allow_restart: bool = False) -> Check:
+    """before/after: {job name: {jid, state, numRestarts, restarting_ts, exceptions: [ts]}} (lab.flink_job_states).
+    A failover keeps the job id and start time, so a restart is: a new job id, numRestarts up, RESTARTING entered
+    after the drill start, or an exception in the job's history after the drill start."""
+    problems, ev = [], []
+    for n in WATCHED_JOBS:
+        a, b = after.get(n), before.get(n)
+        if not a or a.get("state") != "RUNNING":
+            problems.append(f"{n} not RUNNING")
+            continue
+        if a.get("numRestarts") is None:
+            problems.append(f"{n}: restart count not readable")
+            continue
+        why = []
+        if not b or a.get("jid") != b.get("jid"):
+            why.append("new job id")
+        elif a["numRestarts"] > (b.get("numRestarts") or 0):
+            why.append(f"{a['numRestarts'] - (b.get('numRestarts') or 0)} restart(s)")
+        if (a.get("restarting_ts") or 0) >= since_ms:
+            why.append("RESTARTING during the drill")
+        errs = [t for t in a.get("exceptions") or [] if t >= since_ms]
+        if errs:
+            why.append(f"{len(errs)} exception(s)")
+        ev.append(f"{n.split(' - ')[-1]}: RUNNING{' (' + ', '.join(why) + ')' if why else ''}")
+        if why and not allow_restart:
+            problems.append(f"{n}: {', '.join(why)}")
+    return Check("Short and Response jobs unaffected", not problems, "; ".join(ev), "; ".join(problems))
+
+
+def run_state(run: dict | None, want: str = "DONE", note: str | None = None, name: str = "backfill run",
+              min_published: int = 0) -> Check:
+    if not run:
+        return Check(name, False, "", "no run found")
+    published = run.get("publishedCount") or 0
+    ok = run.get("state") == want and (note is None or (run.get("error") or "") == note) and published >= min_published
+    ev = (f"{run.get('backfillId')} {run.get('trigger')} {run.get('mode')} {run.get('state')} read {run.get('readCount')} "
+          f"published {published} skipped {run.get('skippedCount')} results {run.get('resultsUpdated')} days "
+          f"{run.get('daysUpdated')}")
+    return Check(name, ok, ev, "" if ok else f"want {want}{' / ' + note if note else ''}"
+                 f"{f' / published >= {min_published}' if min_published else ''}; error: {run.get('error')}")
+
+
+def recalculated(subs: list, stamped: int, revised: int, name: str = "recalculated") -> Check:
+    """subs: (id, state, manifest) of the backfill's submissions, queue markers excluded. At least one FINISHED, none
+    left unfinished, and result rows written (stamped with its ids) or revisions kept."""
+    finished = [s for s in subs if s[1] == "FINISHED"]
+    ok = bool(finished) and all(s[1] == "FINISHED" for s in subs) and stamped + revised > 0
+    return Check(name, ok, f"{len(subs)} submission(s) {sorted({s[1] for s in subs})}, {stamped} rows stamped, "
+                 f"{revised} revisions", "" if ok else "no finished recalculation with written results")
+
+
+def canonical_gates(gates) -> str:
+    """Mirror of cplm-api BackfillGateRule.CanonicalGates."""
+    if isinstance(gates, str):
+        try:
+            gates = json.loads(gates)
+        except ValueError:
+            return ""
+    if not isinstance(gates, dict):
+        return ""
+    return ";".join(f"{k}={v if isinstance(v, str) else json.dumps(v, separators=(',', ':'))}"
+                    for k, v in sorted(gates.items()))
+
+
+def gate_equality(recalc: list, live: dict, revised: dict, expected: set) -> Check:
+    """D8. recalc: BACKFILL records from the topic; live: {(loop, kind, end): (diagnosis, gates)} stored LIVE rows;
+    revised: the revision's OLD values for windows this run replaced; expected: the live windows the run had to
+    recalculate (all of them must be in recalc - else the probe or the run missed some)."""
+    got = {(r.get("loop_id"), r.get("window_kind"), int(r.get("windowEndMs") or 0)): r for r in recalc}
+    missing = expected - set(got)
+    diffs = []
+    for key in sorted(expected & set(got)):
+        ref = revised.get(key) or live.get(key)
+        r = got[key]
+        a, b = (r.get("diagnosis"), canonical_gates(r.get("gates"))), (ref[0], canonical_gates(ref[1]))
+        if a != b:
+            diffs.append(f"{key[0]} {key[1]} {key[2]}: live {b[0]} / recalculated {a[0]}" + ("" if a[1] == b[1] else " (gates)"))
+    ok = bool(expected) and not missing and not diffs
+    return Check("recalculated windows equal the live ones", ok,
+                 f"{len(expected)} live windows, {len(expected & set(got))} recalculated read, {len(diffs)} differ",
+                 "; ".join(diffs[:8]) + (f" missing {len(missing)}: {sorted(missing)[:3]}" if missing else "")
+                 + ("" if expected else "no live window to compare"))
+
+
+def coverage(window_end_ms: int, kind: str, holes: list) -> float:
+    span = window_ms(kind)
+    start = window_end_ms - span
+    return 1.0 - sum(max(0, min(b, window_end_ms) - max(a, start)) for a, b in holes) / span
+
+
+def stays_incomplete(rows: list, holes: list, loops, kinds=FUSED_KINDS) -> Check:
+    """D4 first run. rows: newest (loop, kind, end, diagnosis) overlapping the OT hole. Below 95 % coverage a window
+    must stay INSUFFICIENT_DATA, at or above it must have a result. Positive control: every loop has a window below
+    95 % of every fused kind (else the hole was too short to test anything)."""
+    wrong, low = [], set()
+    for loop, kind, end, diag in rows:
+        below = coverage(end, kind, holes) < COMPLETE_SHARE
+        if below:
+            low.add((loop, kind))
+        if below != (diag == INCOMPLETE):
+            wrong.append(f"{loop} {kind} {end} cov {coverage(end, kind, holes):.3f} -> {diag}")
+    absent = [(lp, k) for lp in loops for k in kinds if (lp, k) not in low]
+    n_low = sum(1 for r in rows if coverage(r[2], r[1], holes) < COMPLETE_SHARE)
+    return Check("windows under 95 % stay Not enough data", not wrong and not absent,
+                 f"{len(rows)} windows over the hole, {n_low} below 95 %",
+                 "; ".join(wrong[:5]) + (f" no window below 95 % for {absent[:4]}" if absent else ""))
+
+
+def all_recalculated(rows: list, ids, loops, holes: list, name: str, kinds=FUSED_KINDS) -> Check:
+    """D2 / D4 second run: rows = newest (loop, kind, end, diagnosis, analysis_run_id) of EVERY window covering the
+    holes up to the run's last mark. A window below 95 % coverage (it showed "Not enough data") must now have a result
+    AND carry one of the run's ids; a window at or above 95 % must have a result. Positive control: every loop has a
+    window below 95 % of every fused kind."""
+    ids, bad, low = set(ids), [], set()
+    for loop, kind, end, diag, rid in rows:
+        below = coverage(end, kind, holes) < COMPLETE_SHARE
+        if below:
+            low.add((loop, kind))
+        if diag == INCOMPLETE or (below and rid not in ids):
+            bad.append(f"{loop} {kind} {end} {diag} run {rid}")
+    absent = [(lp, k) for lp in loops for k in kinds if (lp, k) not in low]
+    return Check(name, bool(ids) and not bad and not absent,
+                 f"{len(rows)} windows, {sum(1 for r in rows if coverage(r[2], r[1], holes) < COMPLETE_SHARE)} below 95 %, "
+                 f"{len(bad)} not recalculated to a result",
+                 "; ".join(bad[:5]) + (f" no window below 95 % for {absent[:4]}" if absent else "")
+                 + ("" if ids else " no run id"))
+
+
+def only_loop(subs: list, stamped_loops: set, revision_loops: set, loop: str, all_loops) -> Check:
+    """D5: the recalculation ran (a FINISHED submission), touched the cut loop, and no other drill loop."""
+    named = set()
+    for s in subs:
+        named |= set(s[2].get("backfill_loop_ids") or []) | set(s[2].get("loop_ids") or [])
+    touched = stamped_loops | revision_loops
+    others = (named | touched) & (set(all_loops) - {loop})
+    ok = any(s[1] == "FINISHED" for s in subs) and loop in touched and not others
+    return Check("only that loop loaded and recalculated", ok,
+                 f"submissions name {sorted(named)}, results written for {sorted(touched)}",
+                 "" if ok else (f"other loops recalculated: {sorted(others)}" if others else "the cut loop was not recalculated"))
+
+
+def no_live_marks(live_results: list, stamped: int) -> Check:
+    """D7: the recalculation wrote windows for the cut (positive control), and no LIVE row without a run id written
+    during the cut carries a result."""
+    bad = [r for r in live_results if r[3] != INCOMPLETE]
+    return Check("no live marks fire from backfill data", stamped > 0 and not bad,
+                 f"{stamped} recalculated rows, {len(live_results)} live rows written during the cut",
+                 "; ".join(f"{r[0]} {r[1]} {r[2]} {r[3]}" for r in bad[:5]) or ("" if stamped else "nothing recalculated"))
+
+
+def kpi_restored(before: dict, after: dict, run_start_ms: int, days_updated, pending: set, want_days: int = 2) -> Check:
+    """D1: before/after = {day: computed_at_ms} of KPI days that already existed when the run started (a first-time store
+    of a just-ended day is not counted). The run's days_updated >= want_days, at least that many of those days stored
+    again after the run start, and no invalidation left for them."""
+    restored = sorted(d for d in before if after.get(d, 0) >= run_start_ms)
+    left = sorted(set(restored) & pending)
+    ok = (days_updated or 0) >= want_days and len(restored) >= (days_updated or 0) and not left
+    return Check("2 plant days of KPIs stored again", ok, f"run days_updated {days_updated}, re-stored {restored}",
+                 "" if ok else (f"still invalid {left}" if left else "fewer days re-stored than the run updated"))
+
+
+def at_most_one_revision(counts: list) -> Check:
+    bad = [c for c in counts if c[3] > 1]
+    return Check("repeated recalculation gives the same result", bool(counts) and not bad,
+                 f"{len(counts)} windows revised, {len(bad)} more than once",
+                 "; ".join(str(b) for b in bad[:5]) or ("" if counts else "no revision to compare"))
+
+
+def verdict(checks: list, error: str | None = None, info: bool = False) -> tuple[str, str]:
+    """('PASS' | 'FAIL' | 'INCOMPLETE' | 'INFO', detail). INFO is an observation-only drill (D3b)."""
+    if info:
+        return ("INCOMPLETE", error) if error else ("INFO", "")
+    failed = [c for c in checks if not c.ok]
+    if error or failed or not checks:
+        parts = ([error] if error else []) + [f"{c.name}: {c.detail or c.evidence}" for c in failed]
+        return "FAIL", " | ".join(parts) or "no check ran"
+    skips = [c for c in checks if c.skipped]
+    if skips:
+        return "INCOMPLETE", " | ".join(f"{c.name}: {c.detail}" for c in skips)
+    return "PASS", ""

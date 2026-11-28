@@ -48,9 +48,10 @@ def stable_int(*parts) -> int:
 
 
 def check_prefix(prefix: str) -> bool:
-    """True only for a plain path equal to or below root.traverse.ua / root.otsim (no wildcards)."""
-    p = prefix.strip()
-    if not p or "*" in p or ".." in p or p.endswith("."):
+    """True only for a plain path equal to or below root.traverse.ua / root.otsim (no wildcards, no whitespace: the
+    path is used as given, so " root.otsim.cpa" would make a bad device path - review 6.1b minor 4)."""
+    p = prefix or ""
+    if not p or any(c.isspace() for c in p) or "*" in p or ".." in p or p.endswith("."):
         return False
     return any(p == r or p.startswith(r + ".") for r in SAFE_ROOTS)
 

@@ -116,9 +116,10 @@ def test_behaviours_show_in_the_data():
     def run(b, typ="flow"):
         return pm.simulate_day(pl.LoopSpec("FIC1", "U", typ, b), DAY0, 3)
     assert statistics.pstdev(run("frozen")["PV"][1]) == 0.0
-    healthy_op = run("healthy")["OP"][1]
-    osc_op = run("oscillating")["OP"][1]
-    assert max(osc_op) == 100.0 and min(osc_op) == 0.0 and max(healthy_op) < 100.0 and min(healthy_op) > 0.0
+    healthy_pv = run("healthy")["PV"][1]
+    osc_pv = run("oscillating")["PV"][1]
+    # 6.1c: healthy loops saturate at times and oscillating loops cycle (test_process_models.py has the detail)
+    assert statistics.pstdev(osc_pv) > statistics.pstdev(healthy_pv)
     assert len(run("sluggish")["OP"][1]) < len(run("healthy")["OP"][1])
     assert len(run("stiction")["OP"][1]) > len(run("healthy")["OP"][1])
     for typ in ("flow", "pressure", "temperature", "level", "generic"):
