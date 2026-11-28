@@ -8,9 +8,12 @@ using System.Text.Json;
 
 namespace AMS.Api.BackgroundServices;
 
+/// <summary>CHG-229 - the Kafka topic and consumer group one historian writer uses.</summary>
+public sealed record RawLoopConsumerSettings(string Topic, string GroupId);
+
 /// <summary>
 /// CPLM Phase 3 (3.5) — loop historian writer: consumes traverse.cpa.loop.samples.v1 and
-/// persists samples into IoTDB at root.&lt;site&gt;.cpm.&lt;loop&gt;.{pv,sp,op,vp,mode}.
+/// persists samples into IoTDB at root.&lt;site&gt;.cpm.&lt;loop&gt;.{pv,sp,op,vp,mode,quality}.
 /// Modelling the loop as ONE IoTDB device with pv/sp/op/vp/mode as measurements
 /// makes multi-signal trend reads align for free (intake decision, 6.4).
 ///
@@ -21,12 +24,14 @@ namespace AMS.Api.BackgroundServices;
 ///   * offsets stored only after a successful flush (at-least-once); IoTDB
 ///     writes are idempotent by (device, timestamp), so redelivery is safe
 /// </summary>
-public sealed class RawLoopIotDbConsumer : BackgroundService
+public class RawLoopIotDbConsumer : BackgroundService
 {
-    private static readonly string[] Measurements = { "pv", "sp", "op", "vp", "mode" };
-    private static readonly Dictionary<string, string> MeasurementTypes = new()
+    /// <summary>CHG-229 - quality is the sixth measurement (TEXT: GOOD/UNCERTAIN/BAD/UNKNOWN).</summary>
+    public static readonly string[] Measurements = { "pv", "sp", "op", "vp", "mode", "quality" };
+    public static readonly IReadOnlyDictionary<string, string> MeasurementTypes = new Dictionary<string, string>
     {
-        ["pv"] = "DOUBLE", ["sp"] = "DOUBLE", ["op"] = "DOUBLE", ["vp"] = "DOUBLE", ["mode"] = "TEXT"
+        ["pv"] = "DOUBLE", ["sp"] = "DOUBLE", ["op"] = "DOUBLE", ["vp"] = "DOUBLE", ["mode"] = "TEXT",
+        ["quality"] = "TEXT"
     };
     private const int FlushRows = 500;
     private static readonly TimeSpan FlushInterval = TimeSpan.FromSeconds(5);
@@ -40,22 +45,40 @@ public sealed class RawLoopIotDbConsumer : BackgroundService
     /// </summary>
     private const int MinRejectedForServerVerdict = 5;
 
-    private readonly ILogger<RawLoopIotDbConsumer> _logger;
+    private readonly ILogger _logger;
+    private readonly RawLoopConsumerSettings? _settings;
     private readonly IotDbWriteClient _iotdb;
     private readonly CplmOptions _cplm;
     private readonly string _bootstrap;
 
+    /// <summary>The live consumer: topic from Cplm:SamplesTopic, group <see cref="LiveGroupId"/>.</summary>
     public RawLoopIotDbConsumer(
         ILogger<RawLoopIotDbConsumer> logger,
         IotDbWriteClient iotdb,
         IOptions<CplmOptions> cplmOptions,
         IOptions<KafkaOptions> kafka)
+        : this((ILogger)logger, iotdb, cplmOptions, kafka, null) { }
+
+    /// <summary>CHG-229 - used by the backfill subclass (own topic and group).</summary>
+    protected RawLoopIotDbConsumer(
+        ILogger logger,
+        IotDbWriteClient iotdb,
+        IOptions<CplmOptions> cplmOptions,
+        IOptions<KafkaOptions> kafka,
+        RawLoopConsumerSettings? settings)
     {
-        _logger = logger;
+        _settings = settings;
+        _logger = new GroupTaggedLogger(logger, (settings?.GroupId ?? LiveGroupId));
         _iotdb = iotdb;
         _cplm = cplmOptions.Value;
         _bootstrap = kafka.Value.BootstrapServers;
     }
+
+    /// <summary>The live group; unchanged so existing offsets survive.</summary>
+    public const string LiveGroupId = "traverse-cpa-iotdb-raw-loop";
+
+    /// <summary>Topic and group this instance consumes (CHG-229).</summary>
+    public RawLoopConsumerSettings Settings => _settings ?? new RawLoopConsumerSettings(_cplm.SamplesTopic, LiveGroupId);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -66,10 +89,11 @@ public sealed class RawLoopIotDbConsumer : BackgroundService
         }
 
         await Task.Yield();
+        var settings = Settings;
         var config = new ConsumerConfig
         {
             BootstrapServers = _bootstrap,
-            GroupId = "traverse-cpa-iotdb-raw-loop",
+            GroupId = settings.GroupId,
             // Earliest: on first deploy, backfill the historian from what the
             // topic retains (7 d) so evidence trends have history immediately.
             AutoOffsetReset = AutoOffsetReset.Earliest,
@@ -78,8 +102,8 @@ public sealed class RawLoopIotDbConsumer : BackgroundService
         };
 
         using var consumer = new ConsumerBuilder<string, string>(config).Build();
-        consumer.Subscribe(_cplm.SamplesTopic);
-        _logger.LogInformation("RawLoopIotDbConsumer started: {Topic} → IoTDB {Root}.<loop>", _cplm.SamplesTopic, _iotdb.LoopRootPrefix);
+        consumer.Subscribe(settings.Topic);
+        _logger.LogInformation("RawLoopIotDbConsumer started: {Topic} (group {Group}) → IoTDB {Root}.<loop>", settings.Topic, settings.GroupId, _iotdb.LoopRootPrefix);
 
         // device → pending rows; offsets stored only when the whole buffer flushes.
         var pending = new Dictionary<string, List<(long Ts, IReadOnlyList<object?> Values)>>();
@@ -210,20 +234,35 @@ public sealed class RawLoopIotDbConsumer : BackgroundService
 
     private bool TryParse(ConsumeResult<string, string> cr, out string device, out (long, IReadOnlyList<object?>) row)
     {
+        var ok = TryParseSample(cr.Message.Key, cr.Message.Value, _iotdb.LoopRootPrefix, out device, out row, out var why);
+        if (!ok && why != null)
+        {
+            if (why == "json") _logger.LogWarning("Unparseable loop sample skipped");
+            else LogParseDrop(why, cr);
+        }
+        return ok;
+    }
+
+    /// <summary>
+    /// Pure parse of one sample (CHG-229). Row order matches <see cref="Measurements"/>;
+    /// a missing quality (older messages) stays null, so nothing is written for that cell.
+    /// <paramref name="why"/> is "json" for malformed JSON, else the drop reason.
+    /// </summary>
+    public static bool TryParseSample(string? key, string value, string loopRootPrefix, out string device,
+        out (long, IReadOnlyList<object?>) row, out string? why)
+    {
         device = "";
         row = default;
+        why = null;
         try
         {
-            using var doc = JsonDocument.Parse(cr.Message.Value);
+            using var doc = JsonDocument.Parse(value);
             var r = doc.RootElement;
-            var loopId = GetString(r, "loop_id") ?? GetString(r, "tagId") ?? cr.Message.Key;
+            var loopId = GetString(r, "loop_id") ?? GetString(r, "tagId") ?? key;
             if (string.IsNullOrWhiteSpace(loopId))
             {
-                // P2-18 - these two rejects were silent returns while offsets
-                // advanced, so a producer field rename would stop the historian
-                // gaining data with ZERO diagnostics. Rate-limited so a bad
-                // producer cannot flood the log.
-                LogParseDrop("missing loop_id/tagId/key", cr);
+                // P2-18 - a producer field rename must not silently stop the historian.
+                why = "missing loop_id/tagId/key";
                 return false;
             }
 
@@ -232,21 +271,21 @@ public sealed class RawLoopIotDbConsumer : BackgroundService
             else if (r.TryGetProperty("timestamp", out var t2) && t2.TryGetInt64(out var v2)) ts = v2;
             else
             {
-                LogParseDrop("missing/non-integer event_ts_ms/timestamp", cr);
+                why = "missing/non-integer event_ts_ms/timestamp";
                 return false;
             }
 
-            device = $"{_iotdb.LoopRootPrefix}.{IotDbWriteClient.SafeNode(loopId)}";
+            device = $"{loopRootPrefix}.{IotDbWriteClient.SafeNode(loopId)}";
             row = (ts, new object?[]
             {
                 GetDouble(r, "pv"), GetDouble(r, "sp"), GetDouble(r, "op"),
-                GetDouble(r, "vp"), GetString(r, "mode")
+                GetDouble(r, "vp"), GetString(r, "mode"), GetString(r, "quality")
             });
             return true;
         }
-        catch (JsonException ex)
+        catch (JsonException)
         {
-            _logger.LogWarning(ex, "Unparseable loop sample skipped");
+            why = "json";
             return false;
         }
     }
@@ -346,4 +385,28 @@ public sealed class RawLoopIotDbConsumer : BackgroundService
         if (p.ValueKind == JsonValueKind.String && double.TryParse(p.GetString(), out var ds)) return ds;
         return null;
     }
+}
+
+/// <summary>
+/// CHG-229 - prefixes every log line with the consumer group id so the live and backfill
+/// instances can be told apart in the plant logs. No other behaviour changes.
+/// </summary>
+internal sealed class GroupTaggedLogger : ILogger
+{
+    private readonly ILogger _inner;
+    private readonly string _tag;
+
+    public GroupTaggedLogger(ILogger inner, string group)
+    {
+        _inner = inner;
+        _tag = $"[{group}] ";
+    }
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => _inner.BeginScope(state);
+
+    public bool IsEnabled(LogLevel logLevel) => _inner.IsEnabled(logLevel);
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+        Func<TState, Exception?, string> formatter) =>
+        _inner.Log(logLevel, eventId, state, exception, (s, e) => _tag + formatter(s, e));
 }

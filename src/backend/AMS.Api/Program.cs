@@ -186,6 +186,10 @@ services.Configure<AMS.Api.Services.IotDbWriteOptions>(
 services.AddHttpClient("IotDbWrite");
 services.AddSingleton<AMS.Api.Services.IotDbWriteClient>();
 services.AddHostedService<AMS.Api.BackgroundServices.RawLoopIotDbConsumer>();
+// CHG-229 - backfill samples reach the same historian through their own topic and group,
+// so a long catch-up never queues behind (or shares offsets with) live samples. A
+// subclass because AddHostedService<T> registers a type only once.
+services.AddHostedService<AMS.Api.BackgroundServices.BackfillRawLoopIotDbConsumer>();
 // DriftAlertConsumerService removed (audit-jobs.md Phase G): StateDriftDetectionJob retired.
 // DOM-02: ShelveExpiryService was implemented but never registered, so the
 // ISA-18.2 shelving timeout never ran — a shelved alarm stayed shelved forever.
