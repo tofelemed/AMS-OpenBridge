@@ -65,9 +65,10 @@ public sealed class BackfillPreviewer
                 .GroupBy(h => h.HourStartMs).ToDictionary(g => g.Key, g => g.First().Count);
             var span = await source.History.FirstLastAsync(loop, fromMs, toMs, ct);
             var inOurs = await _ours.CountPerHourAsync(loop.LoopId, fromMs, toMs, ct);
+            var gridSeconds = source.SettingsOf(loop.LoopId).GridSeconds;   // Task 1.2e: the loop's own live grid
             var hours = BackfillTime.Hours(fromMs, toMs).Select(h =>
             {
-                var expected = BackfillTime.Expected(h.From, h.To, source.Settings.GridSeconds);
+                var expected = BackfillTime.Expected(h.From, h.To, gridSeconds);
                 var ot = onOt.GetValueOrDefault(h.From);
                 var ours = inOurs.GetValueOrDefault(h.From);
                 var toLoad = ours >= expected ? 0 : Math.Max(0, Math.Min(expected, ot) - ours);

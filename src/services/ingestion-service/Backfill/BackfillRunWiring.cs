@@ -16,6 +16,8 @@ public static class BackfillRunWiring
             sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(HistorianPresence)))));
         services.AddSingleton<IBackfillRegistry, CplmBackfillRegistry>();
         services.AddSingleton(_ => new OtDeviceDirectory());   // Task 1.2b: OT device lookups, cached for an hour
+        // Task 1.2e: which live source feeds each loop (ingestion.loop_state), for its grid.
+        services.TryAddSingleton<Gaps.ILoopFeedState, Gaps.LoopStateSourceLoops>();
         services.AddSingleton<IBackfillSourceFactory, BackfillSourceFactory>();
         services.AddSingleton<IBackfillRunClock, SystemBackfillRunClock>();
         services.TryAddSingleton<IRollupRebuilder, NoOpRollupRebuilder>();   // Task 1.5b registers the real one

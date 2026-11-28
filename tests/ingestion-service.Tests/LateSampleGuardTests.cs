@@ -125,7 +125,9 @@ public class LateSampleGuardTests
         await Send(door.Subscriber, "PV", 12.5, newest - 300_000);   // exactly the limit: not "more than"
 
         door.Router.Offers.Should().BeEmpty();
-        Pv(door.Subscriber).Should().Be((12.5, newest - 300_000));
+        // Task 1.2e (P2): live, but older than the PV the joiner holds, so the joiner ignores it and counts it.
+        Pv(door.Subscriber).Should().Be((40, newest));
+        door.Subscriber.Joiner.OlderIgnored.Should().Be(1);
     }
 
     [Fact]
@@ -149,7 +151,8 @@ public class LateSampleGuardTests
         await Send(door.Subscriber, "PV", 12.5, newest - 3_600_000);
 
         door.Router.Offers.Should().BeEmpty();
-        Pv(door.Subscriber).Should().Be((12.5, newest - 3_600_000));
+        Pv(door.Subscriber).Should().Be((40, newest), "Task 1.2e (P2): the joiner never takes an older value");
+        door.Subscriber.Joiner.OlderIgnored.Should().Be(1);
     }
 
     [Fact]
@@ -222,7 +225,9 @@ public class LateSampleGuardTests
 
         await Send(door.Subscriber, "PV", 12.5, newest - 3_600_000);
 
-        Pv(door.Subscriber).Value.Should().Be(12.5);
+        // The door lets it through as before; the joiner ignores it as older than its PV (Task 1.2e, P2).
+        Pv(door.Subscriber).Should().Be((40, newest));
+        door.Subscriber.Joiner.OlderIgnored.Should().Be(1);
     }
 
     [Fact]
@@ -242,7 +247,9 @@ public class LateSampleGuardTests
         await Send(door.Subscriber, "SP", 41, newest - 3 * 3_600_000, retained: true);
         await router.PumpAsync(default);
 
-        Member(door.Subscriber, "sp").Should().Be((41, newest - 3 * 3_600_000), "retained values go live exactly as before");
+        // Retained values go live exactly as before; the joiner keeps its newer SP (Task 1.2e, P2).
+        Member(door.Subscriber, "sp").Should().Be((42, newest));
+        door.Subscriber.Joiner.OlderIgnored.Should().Be(1);
         router.Pending("FIC10302").Should().Be(0);
         store.Rows.Should().BeEmpty("no late-run is opened");
     }

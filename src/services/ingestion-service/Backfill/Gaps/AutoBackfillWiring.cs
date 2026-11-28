@@ -30,7 +30,15 @@ public interface ISourceLoopCatalog
     Task<IReadOnlySet<string>> LoopIdsAsync(Guid liveSourceId, CancellationToken ct);
 }
 
-public sealed class LoopStateSourceLoops : ISourceLoopCatalog
+/// <summary>CHG-228 Task 1.2e fix round 1 (M1): loop id -> last_emitted_ts_ms of each ingestion.loop_state row of a live
+/// source (case-insensitive ids). A row a source no longer feeds stays, but its time stops advancing, so the largest
+/// time names the source that feeds the loop now (updated_at cannot: every snapshot re-saves every row).</summary>
+public interface ILoopFeedState
+{
+    Task<IReadOnlyDictionary<string, long>> LastEmittedAsync(Guid liveSourceId, CancellationToken ct);
+}
+
+public sealed class LoopStateSourceLoops : ISourceLoopCatalog, ILoopFeedState
 {
     private readonly NpgsqlDataSource _db;
 
@@ -43,6 +51,18 @@ public sealed class LoopStateSourceLoops : ISourceLoopCatalog
             "SELECT loop_id FROM ingestion.loop_state WHERE config_id = @liveSourceId", new { liveSourceId },
             cancellationToken: ct));
         return new HashSet<string>(ids, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public async Task<IReadOnlyDictionary<string, long>> LastEmittedAsync(Guid liveSourceId, CancellationToken ct)
+    {
+        await using var conn = await _db.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<(string LoopId, long LastEmittedTsMs)>(new CommandDefinition(
+            "SELECT loop_id, last_emitted_ts_ms FROM ingestion.loop_state WHERE config_id = @liveSourceId",
+            new { liveSourceId }, cancellationToken: ct));
+        var last = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (loopId, ts) in rows)   // ids differing only in case: keep the newer
+            last[loopId] = Math.Max(ts, last.GetValueOrDefault(loopId, long.MinValue));
+        return last;
     }
 }
 

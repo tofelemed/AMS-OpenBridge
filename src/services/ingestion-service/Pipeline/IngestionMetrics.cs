@@ -38,6 +38,10 @@ public static class IngestionMetrics
         "ingestion_late_samples_total",
         "Messages older than their loop's newest value (CHG-228 live door), by outcome: routed to the backfill " +
         "path, too_old (dead-lettered) or buffer_full (pushed out of a full buffer, dead-lettered)", "outcome");
+    private static readonly Counter JoinerOlderIgnored_ = Metrics.CreateCounter(
+        "ingestion_joiner_older_ignored_total",
+        "Updates the live joiner ignored because they were older than the value the loop already held for that " +
+        "signal (CHG-228 Task 1.2e: a replayed or out-of-order message), by role", "role");
     private static readonly Gauge LoopsByState = Metrics.CreateGauge(
         "ingestion_loops_by_state",
         "Registered loops by ingestion state (flowing/idle/held/silent)", "source", "state");
@@ -71,6 +75,8 @@ public static class IngestionMetrics
     public static IReadOnlyDictionary<string, double> LateSampleCounts() =>
         LateOutcomes.All.ToDictionary(o => o, o => LateSamples.WithLabels(o).Value);
     public static void JoinerActiveLoops(string source, int count) => ActiveLoops.WithLabels(source).Set(count);
+    public static void JoinerOlderIgnored(string role) => JoinerOlderIgnored_.WithLabels(role).Inc();
+    internal static double JoinerOlderIgnoredCount(string role) => JoinerOlderIgnored_.WithLabels(role).Value;   // tests
 
     /// <summary>Publish the fleet roll-up. Alert on `held` climbing: it means the OT
     /// side stopped publishing a required signal and those loops are silently lost.</summary>

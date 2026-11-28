@@ -156,6 +156,9 @@ public sealed class LoopJoiner
     /// old behaviour was to keep republishing the same forward-filled values.</summary>
     public long SkippedNoAdvance { get; private set; }
 
+    /// <summary>CHG-228 Task 1.2e: updates ignored because they were older than the value already held.</summary>
+    public long OlderIgnored { get; private set; }
+
     /// <summary>Restore last-known values saved before a restart.
     ///
     /// The gateway publishes only on change, so a signal that has not moved is not
@@ -294,6 +297,10 @@ public sealed class LoopJoiner
         }
     }
 
+    /// <summary>CHG-228 Task 1.2e: an update OLDER than the value the loop already holds for that signal (a member, an
+    /// extra or MODE) is ignored and counted: a replayed message (inside the late door's skew, or an in-order gateway
+    /// flush) must never replace a newer value, or the next tuple would carry the old value under a fresh tuple time.
+    /// An equal timestamp still overwrites, as before; a role's first value is always taken.</summary>
     public void Accept(RegistryLoop loop, string sourceFcs, MappedParameter mapped,
         OtLoopPayload payload, LoopIngestSettings cfg, long nowMs)
     {
@@ -301,6 +308,12 @@ public sealed class LoopJoiner
         {
             if (!_loops.TryGetValue(loop.LoopId, out var state))
                 _loops[loop.LoopId] = state = new LoopState { NextTickMs = NextGridBoundary(nowMs, cfg.GridSeconds) };
+            else if (IsOlderThanHeld(state, mapped, payload.TsMs))
+            {
+                OlderIgnored++;
+                IngestionMetrics.JoinerOlderIgnored(mapped.Role);
+                return;
+            }
             state.Loop = loop;
             state.SourceFcs = sourceFcs;
 
@@ -334,6 +347,13 @@ public sealed class LoopJoiner
             member.QualityProtocol = cfg.QualityProtocol.ToString();
             member.Unit = payload.Unit;
         }
+    }
+
+    private static bool IsOlderThanHeld(LoopState state, MappedParameter mapped, long tsMs)
+    {
+        if (mapped.Role == "mode") return state.Mode is not null && tsMs < state.ModeTsMs;
+        var bucket = mapped.IsTupleMember ? state.Members : state.Extras;
+        return bucket.TryGetValue(mapped.Role, out var member) && tsMs < member.TsMs;
     }
 
     /// <summary>Emit one tuple per loop whose grid boundary has passed. After a pause

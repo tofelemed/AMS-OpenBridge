@@ -301,7 +301,7 @@ public sealed class AutoBackfillScheduler : BackgroundService
             foreach (var loop in sample)
             {
                 count += (await source.History.CountPerHourAsync(loop, from, to, ct)).Sum(h => (long)h.Count);
-                expected += BackfillTime.Expected(from, to, source.Settings.GridSeconds);
+                expected += BackfillTime.Expected(from, to, source.SettingsOf(loop.LoopId).GridSeconds);   // Task 1.2e
             }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)

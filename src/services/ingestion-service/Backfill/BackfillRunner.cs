@@ -137,6 +137,7 @@ public sealed class BackfillRunner : BackgroundService
             var selection = await ReadAsync(async () => await BackfillPreviewer.ClassifyAsync(run.Row.LoopIds,
                 await _registry.LoopsAsync(ct), source, ct), "reading the loop list", ct);
             if (selection.Loadable.Count == 0) throw new InvalidOperationException("None of these loops can be loaded");
+            BackfillLoopSettings.Log(_log, run.Id, source, selection.Loadable);   // Task 1.2e: each loop's grid and why
             if (run.State == BackfillStates.Queued)
             {
                 if (!await _store.TryTransitionAsync(run.Id, BackfillStates.Queued, BackfillStates.Loading, null, ct)) return;
@@ -176,15 +177,17 @@ public sealed class BackfillRunner : BackgroundService
     private Task<T> ReadAsync<T>(Func<Task<T>> read, string what, CancellationToken ct) =>
         TransientReads.RetryAsync(read, _clock, _log, what, ct);
 
-    /// <summary>False when the run left LOADING meanwhile (cancelled).</summary>
+    /// <summary>False when the run left LOADING meanwhile (cancelled). Task 1.2e: each loop is joined, skipped and counted
+    /// on its own settings (<see cref="BackfillSource.SettingsOf"/>): the grid of the live source that feeds it.</summary>
     private async Task<bool> LoadAsync(RunState run, BackfillSource source, IReadOnlyList<RegistryLoop> loops,
         IBackfillPublisher publisher, CancellationToken ct)
     {
-        var gridSeconds = source.Settings.GridSeconds;
         var backfillId = run.Id.ToString();
         foreach (var loop in loops)
         foreach (var (from, to) in BackfillTime.Hours(run.Row.FromMs, run.Row.ToMs))
         {
+            var settings = source.SettingsOf(loop.LoopId);
+            var gridSeconds = settings.GridSeconds;
             if (run.Cursor.IsDone(loop.LoopId, from)) continue;
             // Cancel takes effect here: every hour before this one is complete and acknowledged.
             if (await LeftAsync(run.Id, BackfillStates.Loading, ct)) return false;
@@ -197,7 +200,7 @@ public sealed class BackfillRunner : BackgroundService
             HourRead read;
             try
             {
-                read = await ReadAsync(() => ReadHourAsync(source, loop, from, to, ct),
+                read = await ReadAsync(() => ReadHourAsync(source, loop, gridSeconds, from, to, ct),
                     $"reading {loop.LoopId} at {BackfillTime.Iso(from)}", ct);
             }
             catch (OtDeviceUnresolvedException ex)
@@ -219,7 +222,7 @@ public sealed class BackfillRunner : BackgroundService
             else
             {
                 run.Read += read.Read;
-                foreach (var tuple in BackfillJoiner.Join(loop, "", read.Points, from, to, source.Settings, backfillId))
+                foreach (var tuple in BackfillJoiner.Join(loop, "", read.Points, from, to, settings, backfillId))
                 {
                     if (held.Contains(tuple.EventTsMs)) { run.Skipped++; continue; }   // fill gaps only
                     await publisher.PublishAsync(tuple, ct);
@@ -243,10 +246,9 @@ public sealed class BackfillRunner : BackgroundService
     /// the OT side's reason when the loop's device vanished or doubled.</summary>
     private sealed record HourRead(IReadOnlySet<long> Held, List<OtParameterPoint>? Points, int Read, string? Skip);
 
-    private async Task<HourRead> ReadHourAsync(BackfillSource source, RegistryLoop loop, long from, long to,
+    private async Task<HourRead> ReadHourAsync(BackfillSource source, RegistryLoop loop, int gridSeconds, long from, long to,
         CancellationToken ct)
     {
-        var gridSeconds = source.Settings.GridSeconds;
         var held = await _ours.TimestampsAsync(loop.LoopId, from, to, ct);
         if (held.Count >= BackfillTime.Expected(from, to, gridSeconds)) return new HourRead(held, null, 0, null);
         if (await source.History.SkipReasonAsync(loop, ct) is { } reason) return new HourRead(held, null, 0, reason);

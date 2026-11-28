@@ -129,10 +129,14 @@ internal sealed class CountingOtSource : IBackfillSourceFactory, IOtHistorySourc
     public Func<string, long, long, int> Count = (_, _, _) => 0;
     public readonly List<(string Loop, long From, long To)> Counted = new();
     public Exception? CountFails;
+    /// <summary>CHG-228 Task 1.2e: the per-loop settings the factory resolved (null = the defaults for every loop).</summary>
+    public LoopSettingsPlan? Loops;
 
-    public Task<BackfillSource?> OpenAsync(Guid dataSourceId, CancellationToken ct) =>
-        Task.FromResult<BackfillSource?>(new BackfillSource(dataSourceId, this, new OtIotDbLayout(Bf.Template),
-            new LoopIngestConfig().Resolve()));
+    public Task<BackfillSource?> OpenAsync(Guid dataSourceId, CancellationToken ct)
+    {
+        var source = new BackfillSource(dataSourceId, this, new OtIotDbLayout(Bf.Template), new LoopIngestConfig().Resolve());
+        return Task.FromResult<BackfillSource?>(Loops is null ? source : source with { Loops = Loops });
+    }
 
     public Task<IReadOnlyList<HourCount>> CountPerHourAsync(RegistryLoop loop, long fromMs, long toMs, CancellationToken ct)
     {

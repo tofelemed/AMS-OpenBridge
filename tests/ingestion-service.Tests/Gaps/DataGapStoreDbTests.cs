@@ -177,6 +177,30 @@ public sealed class DataGapStoreDbTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_last_emitted_time_of_each_loop_of_a_live_source_comes_from_its_loop_state_rows()
+    {
+        // CHG-228 Task 1.2e fix round 1 (M1): the backfill follows the source that emitted a loop last.
+        ILoopFeedState feeds = new LoopStateSourceLoops(_db);
+        await using var conn = await _db.OpenConnectionAsync();
+        try
+        {
+            await conn.ExecuteAsync("""
+                INSERT INTO ingestion.loop_state (config_id, loop_id, last_emitted_ts_ms)
+                VALUES (@Source, 'FIC101', 5000), (@Source, 'fic102', 0)
+                """, new { Source });
+
+            var last = await feeds.LastEmittedAsync(Source, default);
+            last.Should().BeEquivalentTo(new Dictionary<string, long> { ["FIC101"] = 5000, ["fic102"] = 0 });
+            last["FIC102"].Should().Be(0, "loop ids match in any case");
+            (await feeds.LastEmittedAsync(Guid.NewGuid(), default)).Should().BeEmpty();
+        }
+        finally
+        {
+            await conn.ExecuteAsync("DELETE FROM ingestion.loop_state WHERE config_id = @Source", new { Source });
+        }
+    }
+
+    [Fact]
     public async Task The_loops_of_a_live_source_come_from_its_loop_state_rows()
     {
         // CHG-236 Task 5.2 review Important 1: a whole-source gap stands for its own source's loops.

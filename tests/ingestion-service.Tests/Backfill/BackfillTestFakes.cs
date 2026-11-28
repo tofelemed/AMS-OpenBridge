@@ -36,6 +36,14 @@ internal static class Bf
     }
 
     public static BackfillOptions Options => new();
+
+    /// <summary>CHG-228 Task 1.2e: FIC101 is fed by a live source on the 5 s grid, FIC201 by one on the 10 s grid.</summary>
+    public static LoopSettingsPlan TwoGrids() => new(new LoopIngestConfig { GridSeconds = 2 }.Resolve(), BackfillLoopSettings.NoLiveSource,
+        new Dictionary<string, LoopReplaySettings>
+        {
+            ["FIC101"] = new(new LoopIngestConfig { GridSeconds = 5 }.Resolve(), "live source 'Gateway A'"),
+            ["FIC201"] = new(new LoopIngestConfig { GridSeconds = 10 }.Resolve(), "live source 'Gateway B'"),
+        });
 }
 
 internal sealed class FakeHistory : IOtHistorySource
@@ -242,10 +250,16 @@ internal sealed class FakeSources : IBackfillSourceFactory
 {
     public readonly FakeHistory History = new();
     public Exception? OpenFails;
+    /// <summary>CHG-228 Task 1.2e: the per-loop settings the factory resolved (null = the defaults for every loop).</summary>
+    public LoopSettingsPlan? Loops { get; init; }
     public Task<BackfillSource?> OpenAsync(Guid dataSourceId, CancellationToken ct) =>
-        OpenFails is not null ? throw OpenFails : Task.FromResult(dataSourceId == Bf.SourceId
-            ? new BackfillSource(Bf.SourceId, History, new OtIotDbLayout(Bf.Template), new LoopIngestConfig().Resolve())
-            : null);
+        OpenFails is not null ? throw OpenFails : Task.FromResult(dataSourceId == Bf.SourceId ? Source() : null);
+
+    private BackfillSource Source()
+    {
+        var source = new BackfillSource(Bf.SourceId, History, new OtIotDbLayout(Bf.Template), new LoopIngestConfig().Resolve());
+        return Loops is null ? source : source with { Loops = Loops };
+    }
 }
 
 internal sealed class FakeRollup : IRollupRebuilder
