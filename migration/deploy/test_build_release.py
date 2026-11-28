@@ -130,6 +130,18 @@ def test_source_archive_dry_run_writes_nothing(tmp_path):
     assert not archive.exists()
 
 
+def test_the_lab_ot_simulator_never_ships(tmp_path, monkeypatch):
+    # CHG-230: scripts/otsim/ (the lab's stand-in OT IoTDB) is excluded from the source archive and may never be an ops file
+    assert "scripts/otsim" in br.SOURCE_EXCLUDES and ":(exclude)scripts/otsim" in br.source_archive_argv()
+    assert not any(o.startswith("scripts/otsim/") for o in br.OPS_FILES)
+    # the exclusion really drops a tracked directory and nothing else (proved on one tracked today; otsim is not committed yet)
+    monkeypatch.setattr(br, "SOURCE_EXCLUDES", ("scripts/otsim", "migration/instrumental"))
+    with tarfile.open(br.make_source_archive(tmp_path, "abc1234", dry_run=False)) as tar:
+        names = set(tar.getnames())
+    assert not any(n.startswith(("scripts/otsim/", "migration/instrumental/")) for n in names)
+    assert "migration/04b-submit-flink-jobs.sh" in names and "scripts/cpm-07-v25-schema.sql" in names
+
+
 # ── v2.6 (CHG-033: bounded evidence + partitioned result tables) ──────────────
 CPLM_ROWS = [("cplm-api", "ams-cpa-cplm-api", "PROD")]
 

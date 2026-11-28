@@ -5,7 +5,7 @@ measurements and deliberate trade-offs. If this application is deployed on anoth
 below must be decided again for that server, and this file says what we chose here and why. Keep it
 current with every release (`changes_tracker.md` CHG entries are the history; this file is the state).
 
-Last updated: 2026-11-24 (**v2.10.0 built, not deployed**; v2.9.1 is live at Marun, deploy date not recorded; v2.9.0 since 2026-11-13). Older notes in this file name v2.7.0 and v2.6.6 as they went live.
+Last updated: 2026-11-28 (**v2.11.0 proposed, not built**: OT data-gap backfill; v2.10.0 built 24 Nov, not deployed; v2.9.1 is live at Marun, deploy date not recorded; v2.9.0 since 2026-11-13). Older notes in this file name v2.7.0 and v2.6.6 as they went live.
 
 ## 1. Where it runs
 
@@ -432,3 +432,184 @@ At a new plant: decide who holds SuperAdmin before the first site-wide change; t
 
 - At a new plant: the edge node (`ams-sparkplug-edge-node`) and EMQX must run, with the same `SPARKPLUG_GROUP` / `SPARKPLUG_EDGE` as the frontend build; without them every
   value reads "from historian". Frontend only: no migration, no Flink, no setting.
+
+## OT data-gap backfill (CHG-228 to CHG-237; proposed v2.11.0, NOT BUILT)
+
+Services: `traverse-ingestion-service`, `ams-api`, `cplm-api`, `ams-frontend`, Flink jar. Sources: owner answers of 28 Nov 2026 (`docs/next-release/data-gap-backfill-plan.md`, Status and section A) and the build ledger (`.superpowers/sdd/data-gap-backfill-plan/progress.md` in the worktree `AMS-open-backfill`). **Lab scenario tests (Phase 6) and DB-tagged tests NOT YET RUN: no value below is proven in the lab or at the plant.** Values are code defaults unless a `.env` / compose line is named. To change one, add its env form (`Backfill__MaxSpanDays`, `Cplm__Backfill__WindowKinds`, ...) to that service in the plant overlay.
+
+**Backfill runs (ingestion-service)**
+
+| Setting | Value | Why |
+|---|---|---|
+| `Backfill:MaxSpanDays` | 7 | at most 7 days per run (decision 3); a longer range becomes several queued runs |
+| `Backfill:MaxAgeDays` | 90 | our historian keeps loop data 90 days; an older range is refused (400) |
+| Runs at a time | one: a manual start while a run is active gets 409; AUTO runs queue; late-runs are never blocked | one historian load and one recalculation at a time |
+| Range end | at least 10 min ago | a backfill never races the live feed |
+| `Backfill:MaxSamplesPerSecond` | 5,000 | publish rate; a 3-day plant-wide run (about 7.8 M samples) takes about 26 min |
+| `Backfill:VerifyTimeoutMinutes` / `VerifyPollSeconds` / `PollSeconds` | 15 / 10 / 5 | a run is LOADED only when our historian holds what was published; a read error counts as "not confirmed" until the timeout |
+| `Backfill:RecalcMode` (env `Backfill__RecalcMode`) | RECALCULATE_ALL (not set in compose) | owner, 28 Nov: recalculate every 12 h / 24 h window in the range. Raw data still loads missing timestamps only. FILL_GAPS = only missing and "Not enough data" windows |
+| Same timestamp in our historian and the OT side | ours kept (decision 6) | stored history is never rewritten |
+| `Backfill:Rollup1m` / `Backfill:IotDbLayout` / `Backfill:KpiDb` | compose `${IOTDB_ROLLUP_1M:-true}` / `${IOTDB_LAYOUT:-v1}` (Marun: v2) / `${IOTDB_KPI_DB:-root.hdpe.kpi}` | the 1-minute rollup of a loaded range is rebuilt, on layout v2 only (the m1 tree exists only there). A failed rebuild is logged and counted; the run stays LOADED |
+| `IotDb__RestUrl` / user / password / `IotDb__LoopRootPrefix` on ingestion-service | `http://iotdb:8181` and the `.env` values (new on this service) | hour counts before and after a load, and the rollup rebuild |
+| Kafka record time | publish time, never the sample time | the topic deletes by record time: a 3-day-old sample stamped with its own time would be deleted at once |
+| Replicas | **one** ingestion-service process | the runner, the late router and the gap scheduler have no leader election; two would start the same run twice. Scaling out needs a lease first (for example `pg_try_advisory_lock`) |
+| Who may run | SuperAdmin (`ingestion.manage`) | decision 4; no new permission |
+| OT credentials | entered in the UI (Administration › Data sources), encrypted with `CredentialCipher` like MQTT | decision 15; only the key and our own IoTDB credentials stay in `.env` |
+
+**Late live messages (ingestion-service, decision 11)**
+
+| Setting | Value | Why |
+|---|---|---|
+| `loop_ingest.past_skew_max_seconds` (per data source) | 300 (0 = off) | a message older than the same signal's newest value by more than this goes to the backfill path, not into the live joiner, where it would overwrite newer values. MQTT retained messages never take this path. Older than 90 days: dead-letter topic (`TOO_OLD`) |
+| `LateRouting:FlushSeconds` | 60 | late samples are buffered per loop and flushed into a late-run every minute |
+| `LateRouting:QuietMinutes` | 10 | a late-run is LOADED, then recalculated, after 10 minutes without new late samples |
+| `LateRouting:MaxOpenMinutes` | 60 | a late-run that never goes quiet is closed after 60 minutes, with a clock warning |
+| `LateRouting:MaxBufferedPerLoop` | 20,000 | about 90 B a sample: 1.8 MB per loop, about 290 MB for 161 loops (580 MB at the peak). Overflow goes to the dead-letter topic (`LATE_BUFFER_FULL`, at most 10,000 held) |
+| `LateRouting:MaxSamplesPerSecond` | 1,000 | its own publisher and rate: gateway flushes are small and must not slow a manual run |
+| Crash | up to one flush interval of late samples lost | the daily historian check finds the hole later |
+
+**Automatic gaps (ingestion-service, decision 14)**
+
+| Setting | Value | Why |
+|---|---|---|
+| `Gaps:Enabled` | true | gaps are recorded from the release on |
+| `Gaps:AutoEnabled` | **false until the owner signs these values** | recording only; no automatic run starts before the sign-off |
+| `Gaps:OpenAfterMinutes` | 10 | a loop silent this long has a gap; shorter silences are deleted when they close |
+| `Gaps:SourceWideShare` / `Gaps:SourceWideWindowMinutes` | 0.9 / 5 | 90 % of a source's loops silent within 5 min = one source-wide gap, not one row per loop |
+| `Gaps:CheckEveryMinutes` | 15 | how often a recorded gap counts its range on the OT side |
+| `Gaps:AutoStartShare` | 0.95 | a run starts when the OT side holds 95 % of the grid steps, or its count is unchanged over two checks |
+| Readiness counts | PV only | SP, OP and MODE are stored on change at the plant (the joiner holds them), so counting them would never reach 95 %. Side effect: the preview's "on OT" column can read higher for loops whose SP / OP are stored on change |
+| `Gaps:AutoMaxAgeHours` | 72, measured from the gap **end** | an older gap leaves the automatic path (TOO_OLD, or NOT_ON_OT when the OT side has nothing), with one notification. Owner to confirm "from the end" |
+| Longest automatic gap | 7 days (`Backfill:MaxSpanDays`) | a longer gap waits for a person |
+| `Gaps:MaxAutoAttempts` | 3 | after 3 failed runs a gap waits for a person, notified once |
+| `Gaps:SourceWideSampleLoops` | 10 | a source-wide gap checks readiness on 10 loops spread over the source; its run still covers every loop |
+| `Gaps:OtSourceId` | empty | the OT IoTDB source to read when several are active; none active = WAITING "no OT IoTDB source" |
+| `Gaps:BackfillOpenGaps` | false | a gap still open (MQTT down while the OT side keeps receiving) is loaded only after it closes |
+| `Gaps:ReconcileAtUtc` / `Gaps:ReconcileDays` | 01:00 / 3 | daily check of our historian over the last 3 days. A loop with no PV at all in the window is skipped (a 3-day plant-wide outage stays silent); expected counts assume a PV at every grid step |
+| Notifications | warning log + `ingestion_gap_notifications_total` | notification-service is not deployed at the plant |
+| Retry / Dismiss (Pipeline Health) | Retry starts a MANUAL run for the gap, past the age rule; Dismiss closes it | a person decides beyond the automatic limits |
+
+**Recalculation (cplm-api and the Flink jar)**
+
+| Setting | Value | Why |
+|---|---|---|
+| `Cplm:Backfill:WindowKinds` | "12h,24h" | **must match the live Fusion job's `fuse-window-kinds`**: a gate result of another kind would be a row the live job never writes. cplm-api passes it to the job as `--fuse-window-kinds`, so job and API cannot disagree; the job accepts only 4h, 12h, 24h and fails the run on an empty list or another kind |
+| Recalculation age | 13 days (code constant) | gate results are kept 14 days at Marun; an older range loads the historian only and ends DONE "results too old to recalculate" |
+| `Cplm:Backfill:MaxMarkHoursPerJob` | 48 | one job holds each loop's whole read in memory. 7 days in one job: about 0.6 GB per subtask (5 s loop, 2 peers), up to 2.9 GB (1 s loop), on a 3.5 GB TaskManager. Chunks run one after another; a 7-day run reads about 1.4 times its range. Measure in Phase 6; consider 24 for 1 s loops |
+| `CplmRecompute:BackfillParallelism` | 2 | plan default; needs about parallelism x 0.6 GB of TaskManager heap beside the live jobs. Use 1 when 1 s loops are in a run |
+| `Cplm:Backfill:CompletionTimeoutMinutes` | 30 | DONE waits for the result consumer to store the job's rows; then it goes out with the counts so far and a note |
+| `Cplm:Backfill:EpisodeRebuildMaxWaitMinutes` | 60 | a loop and kind not in step with the live episode service after 60 min is left as it is (counted); the wait is in memory and restarts with cplm-api |
+| `Cplm:Backfill:EvidenceBoundaryKinds` (env `Cplm__Backfill__EvidenceBoundaryKinds`) | compose `${CPLM_EVIDENCE_BOUNDARY_KINDS-12h,24h}` | evidence sets at the same plant-day boundaries as the live jobs (with `Cpm:PlantTimeZone`, `Cpm:PlantDayStart`); empty = none |
+| `Cplm:Backfill:Enabled` / `PollSeconds` | true / 30 | false leaves loaded backfills unread; the monitor reads the Flink job state every 30 s |
+| Consumer groups | `traverse-cpa-cplm-backfill-runs` (cplm-api), `traverse-ingestion-backfill-runs` (ingestion), `traverse-cpa-iotdb-raw-loop-backfill` (ams-api): **one member each**; `traverse-cpa-flink-cplm-long-backfill` (Long job) | two members split the partitions silently |
+| Revisions of replaced results | kept **90 days** (`analytics.cplm_gate_result_revision`; code constant, not a `retention_policy` row) | decision 2; cplm-api deletes older ones |
+| Replace rule | fewer samples never replace a stored row (no revision); a replaced row takes the recalculation's `bundle_hash` (the old one stays in the revision) | row, payload and evidence agree; the hash is normally the same |
+| Old live message redelivered for a replaced window | adds a second LIVE row | accepted: unlikely |
+| KPI days | stored again 60 min after the recalculation (`Cpm:KpiDaily:SettleMinutes`); a window ending at the day start also touches the day before; days older than 13 days are dropped unstored | the stored day must include the recalculated windows |
+| KPI history (IoTDB) of recalculated rows | written; a 10,000-point queue, paused 10 s after 5 failures; a failed point is counted in `/health`, not retried; the queue is lost on a crash | accepted in the build (Task 3.5) |
+| Recalculated evidence | class STANDARD (3 days at Marun), no byte budget. Archive: a complete set is added where none exists or replaces an incomplete one, only once the official row carries this run's id | evidence follows the official result |
+| `Cplm:EvidenceArchive:BackfillResultWaitPasses` | 12 (about 1 h at the 5-minute pass) | a set waits this long for its official row, then is left out with a log line |
+| Episodes | rebuilt over the range; an episode with notes or shelving is only extended or split, never deleted; an episode that was OPEN and is closed by the rebuild = `NOT_SUPPORTED_BY_RECALCULATION`, an already-closed kept episode keeps its close reason; deleting an episode also drops its evidence-capture protection; the manifest records `episodes_deleted` and `episodes_kept_user_actions` (REFUSED is no longer written); older than 13 days left as they are | user actions are never lost |
+| Recalculated condition / System Response events | topics `traverse.cpa.clpm.condition.backfill.v1` and `...response.results.backfill.v1`, read only by cplm-api; a live condition overlapping a recalculated one is skipped and counted | live Flink jobs (Fusion G10 / G11) read the live topics and would be corrupted by old events (ruling 28 Nov) |
+| `--long-backfill-input` (Long job) | true (job default; 04b passes nothing) | the gap reaches the 24 h memory, so live windows complete at the next mark. Its source never holds the job's clock; that needs `pipeline.auto-watermark-interval` > 0 (Flink default 200 ms; nothing may set 0, or the Long job refuses to start) |
+| Too-old backfill samples (Long job) | dropped when older than the job's clock minus 24 h 10 min (`backfillSamplesTooOld`) | they cannot reach any live window |
+| Short job | late samples dropped and counted (`lateSamplesDropped`); short and long features are not recalculated | they are kept 6 h / 24 h, shorter than a typical backfill delay |
+| Bounded job | `backfill.CplmBackfillRecalcJob`, BATCH, one at a time, submitted by cplm-api; never by 04b, the supervisor or `ensure_flink_jobs.py`; Kafka sink at least once | cplm-api stores idempotently |
+| `--g12-*`, `--response-capture-modes` | not passed: job defaults, the same as the live Response job at Marun (04b passes none) | if a live Response argument changes, cplm-api must pass the same one |
+
+**Topics and historian**
+
+| Item | Value | Why |
+|---|---|---|
+| `traverse.cpa.loop.samples.backfill.v1` | 16 partitions, delete, **3 days**, lz4, key loop id | readers: the historian writer and the Long job only; a reader down for up to 3 days still catches up |
+| `traverse.cpa.backfill.runs.v1` | 1 partition, delete, **30 days**, lz4, key backfill id | run events between ingestion-service and cplm-api; one partition keeps them in order |
+| `traverse.cpa.clpm.condition.backfill.v1`, `traverse.cpa.clpm.response.results.backfill.v1` | 8 partitions each, delete, **3 days**, lz4, key loop id | partitions and key as their live topics. Response volume not measured: tens of MB per loop-day are possible on loops that capture often (Phase 6) |
+| Historian `quality` | TEXT GOOD / UNCERTAIN / BAD / UNKNOWN in template `cpm_raw` (`migration/iotdb-add-quality.sh` before the new ams-api) | decision 5: a recalculation must see bad data as bad. BAD and UNCERTAIN still count for G0 completeness, as live |
+| Alerts to add | `ingestion_backfill_rollup_failures_total`, `ingestion_late_samples_total{outcome="buffer_full"}` | a stale 1-minute range; late samples lost |
+
+**Known limitations (accepted)**
+- No response charts for recalculated System Response events (the page redraws from the historian).
+- The historian holds no controller tuning (P / I / D), dynamic class or held VP: recalculated System Response results drift from live once the plant publishes them.
+- On-demand evaluation still flags quality as assumed (unchanged).
+- RECALCULATE_ALL: an archived evidence pack it replaces is only logged, not recoverable.
+- The recalculation uses the gate configuration in force at each window with today's loop parameters (decision 13); no bundle epoch / effective time / change class, `context_revision` 0, registry read once per run, no state-boundary warm-up. Its evidence equals live only without instrument health contexts (none at Marun); G13 `relationship_revision` and non-zero epoch ids differ; boundary sets only.
+- A VERIFYING error that persists shows as "not confirmed" after the full timeout. A database blip or cancel right after LOADED can mark a run FAILED while its recalculation goes on. Runs stuck LOADED / RECALCULATING have no timeout (they do not block a new run).
+- To check in Phase 6 (read from the code, not tested): an archived evidence set stored with trace references whose time range covers backfilled points may read `TRACE_HISTORIAN_DIFFERS` unless the recalculation replaced it (days 13 to 30 back are not recalculated).
+
+**Rules added by the final review (28 Nov; none proven in the lab yet)**
+
+*Data source and quality*
+
+| Setting | Value | Why / what to do if wrong |
+|---|---|---|
+| `quality_when_absent` (per IoTDB data source) | `GOOD` (allowed `GOOD`, `UNKNOWN`); used only when the source has no quality series (device layout) | the plant OT IoTDB (`root.traverse.ua`) stores no quality; UNKNOWN would fail G0 on every backfilled sample. Cost if wrong: bad-quality OT periods count as good. **Pending the owner's confirmation** |
+| Assumed GOOD in the historian | stored as plain GOOD | later an assumed GOOD cannot be told from a real one |
+| Gate rows built on historian samples written before this release (no stored quality) | carry `historian_quality_assumed: true`; cplm-api lets such a row only insert a missing row, never replace one | cost: older single-loop INSUFFICIENT_DATA rows stay as they are |
+
+*Automatic gap backfill (ingestion-service)*
+
+| Rule | Value | Why / what to do if wrong |
+|---|---|---|
+| Retry of a gap still OPEN | loads up to now minus 10 min; the gap stays OPEN from the loaded end | the live feed owns the last 10 min |
+| AUTO and LATE_LIVE runs that load nothing | end DONE "nothing to load", no recalculation. MANUAL runs always recalculate | exception: if a FAILED run that published samples overlaps the loops and range, the empty run announces LOADED (published 0) and the recalculation happens. Effects: that failed run keeps triggering one extra recalculation for each later overlapping empty automatic run; a CANCELLED run that loaded some hours is not counted, so after a cancel finish the range with a MANUAL run |
+| Automatic runs merge gaps | same source, overlapping or at most 1 h apart | fewer, larger runs |
+| OT read errors | retried with backoff inside a run; a loop-registry blip during verification counts as "not confirmed" | the run waits for the verify timeout instead of failing |
+| Historian reconciler | skips a loop that is under 95 % in every hour of the range | quiet for always-sparse loops; it could hide a write fault on such a loop |
+| **Deferred, not in this release** | replaying the gateway's stored-and-forwarded samples in order | no regression against v2.10.0; Phase 6 scenario S16 covers it |
+
+*Recalculation (cplm-api)*
+
+| Rule | Value | Why / what to do if wrong |
+|---|---|---|
+| One recalculation at a time | others wait as `analytics.analysis_run` rows in state QUEUED with `recalc_queue = true`; they survive a restart; oldest first | one bounded job at a time on a shared TaskManager |
+| **Stuck queue, manual unblock** | one backfill that cannot advance holds the queue. Cancel its Flink job, then in database `traverse_cplm` run: `UPDATE analytics.analysis_run SET manifest = manifest \|\| jsonb_build_object('recalc_closed','true','recalc_closed_at',now()) WHERE purpose = 'BACKFILL' AND manifest->>'backfill_id' = '<backfill id>';` | the same statement the monitor runs when it closes a backfill; it follows only runs without `recalc_closed = 'true'` |
+| `Cplm:Backfill:JobTimeoutMinutes` | 180 | a job running longer is cancelled through Flink. Not yet measured on a real 48 h chunk: Phase 6 S4 measures it, then the value and reason are recorded here |
+| Unchanged rows | in RECALCULATE_ALL a row whose diagnosis, gate statuses, sample count and bundle hash equal the stored row is not rewritten (no revision row) and is counted | a 7-day plant-wide re-run would otherwise write about 1.7 GB of revisions |
+| BACKFILL gate rows without `analysis_run_id` | dropped and counted; counters on cplm-api `/health` | they cannot be tied to a run |
+| `Cplm:EvidenceArchive:BackfillMaxProbesPerPass` | 5000 | sets waiting for their gate row do not use the archive's pack budget, so changed sets are archived in time. Cost: a re-run that changes nothing can do about 30k small reads per pass for about an hour (bounded). Watch the load in Phase 6; cache the state only if it shows |
+| Backfill from more than 13 days back | archived evidence sets for days 13 to 30 read `TRACE_HISTORIAN_DIFFERS` afterwards | correct: the historian now differs from what was archived |
+| cpm-24 index build | `ix_condition_event_recalculated` is built without CONCURRENTLY and blocks condition writes while it builds | count `condition_event` rows first; on a large table build it CONCURRENTLY outside a transaction |
+
+*Episodes, System Response and conditions*
+
+| Rule | Value | Why / what to do if wrong |
+|---|---|---|
+| Recalculated System Response events | no response chart evidence | charts exist only for live events |
+| `--response-warmup-ms` | 4 h (the live maximum capture duration) | if a bundle allows `G12.capture_max_s` over 4 h, raise it to match |
+| Bundle deployed inside a backfill's range | response event ids in [first mark - 24 h, first mark) may differ from live | no effect at Marun today (no bundles) |
+| New `--g12-*` argument on the live Response job | cplm-api must pass the same one to the recalculation job | otherwise results differ from live |
+| Tuning, dynamic class, VP-held data | the historian has none | once the plant publishes them, recalculated results can drift from live |
+
+*Flink (recalculation job and Long job)*
+
+| Rule | Value | Why / what to do if wrong |
+|---|---|---|
+| **Profile cache fix** (all live jobs that attach profiles) | the per-loop cache checks both ends of its time range | an older sample (backfilled or out of order) never gets a bundle that only took effect later. **Release note: live behaviour changes for out-of-order samples, to the correct bundle** |
+| Long job operator ids | all 20 v2.10.0 ids unchanged | the savepoint restores without `--allowNonRestoredState` |
+| Backfill topic arguments | refuse any live topic (`LiveTopics` guard); `--long-backfill-input` accepts only true or false | a typo cannot reach live data |
+| **One loop fails its chunk** | a historian read failure for one loop (for example TooManyRows) fails that chunk and the run ends FAILED; rows already sent stay | re-run the range with that loop excluded. **Pending the owner's view** |
+| Condition over about 24.5 h crossing a 48 h chunk boundary | emitted by neither chunk | known limit |
+| Plant time zone | must be an IANA id (Marun: Asia/Tehran) | a fixed negative offset such as -05:00 stops the recalculation job from starting |
+| Plant-wide live outage | the Long job buffers backfilled samples (7 days x 161 loops is about 19.5 M samples in RocksDB and in each checkpoint) until live timers fire | Phase 6 S21 measures it |
+
+*Operations and tests*
+
+- Never run the broad cplm-api `Category!=Db` test run, nor the archiver filter (it selects the Integration-tagged `EvidenceArchiveRetentionTests`), in a checkout that has `infra/docker/.env`: its untagged DB tests fall back to 127.0.0.1:5433, which on the lab PC is another product's database. Use the lab test DB (port 5436) through `CPLM_TEST_DB`.
+- Known issue, not fixed here (pre-existing): `CplmResultConsumerService` drops LIVE gate rows while Postgres is down.
+
+**Plant OT IoTDB data source (Marun, owner inventory 28 Nov)**
+
+| Field | Value |
+|---|---|
+| Profile | "plant history" (`IOTDB_LOOP_HISTORY`), SuperAdmin |
+| Address | `http://<OT IoTDB host>:18080` (REST): **open question** |
+| Path pattern | `root.traverse.ua.cpa.**.{loop}`: the parameter is the measurement (PV, SP, OP, MODE, P, I, D, GW, all DOUBLE); unit names differ from our registry; device list cached 1 h (an empty list 1 min) |
+| Time precision | `ms` |
+| Quality | none on the OT side (`quality_measurement` empty) |
+| MODE | numeric codes: the live MQTT source's `mode_value_map` must hold them, else the raw code passes through |
+| Data | since 2026-11-25 21:48 UTC, no TTL; PV about every 1.5 s, SP / OP / MODE on change |
+
+- **Open plant access question:** the OT IoTDB runs as `piarchiver-iotdb` (IoTDB 1.3.2) in another compose project (`traverseproxyserv`), with RPC 6667 inside the container only. Whether REST is enabled, a network path from ingestion-service, and a read-only user are still to come from the plant. Until then no OT source is entered: gaps are recorded, nothing is loaded.
+- Before the first backfill the plant confirms one NTP clock for the OT IoTDB and the gateway (decision 7; the gateway measured +132 s).
+- **Dependency:** the gate-configuration restart fix (F2) ships in this release or before it.
+- At a new server: set `Backfill:MaxAgeDays` from that historian's TTL; keep `Cplm:Backfill:WindowKinds` equal to the Fusion job's kinds; run one ingestion-service; size the TaskManager for `BackfillParallelism` x `MaxMarkHoursPerJob`; sign the automatic values before `Gaps:AutoEnabled`.

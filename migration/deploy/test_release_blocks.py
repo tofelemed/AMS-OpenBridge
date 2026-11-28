@@ -254,3 +254,40 @@ def test_chg226_savepoint_block_stops_long_and_fusion_before_the_cancel_loop():
     assert ". /tmp/v0.0.0-test/flink-resume.env" in blk and "unset RESUME_LONG_FROM RESUME_FUSION_FROM" in blk
     # the option needs a lab rehearsal with this jar; without it the steps stay as they are (fresh submit)
     assert "lab rehearsal" in blk and "fresh" in blk
+
+
+# ── v2.11.0 (proposed): OT data-gap backfill, CHG-228..237 ──────────────────
+def v2110_steps(flags: set[str]) -> str:
+    services = ["flink-jobmanager", "cplm-api", "traverse-ingestion-service", "ams-api", "ams-frontend"]
+    rows = [(s, s, "PROD") for s in services]
+    return br.release_blocks.insert(br.vm_steps("v0.0.0-test", "abc1234", rows, True, services, False, False), "v0.0.0-test", flags)
+
+
+def test_chg237_backfill_scripts_topics_and_quality_run_before_the_savepoint_and_the_swap():
+    root = HERE.parent.parent
+    for n in ("23-ingestion-backfill", "24-backfill-recalc", "25-ingestion-data-gaps"):
+        for rel in (f"scripts/cpm-{n}.sql", f"scripts/cpm-{n}.rollback.sql"):
+            assert rel in br.OPS_FILES and (root / rel).is_file(), rel
+    assert "chg237-backfill" in br.release_blocks.PRE_SWAP and "chg237-backfill" not in br.release_blocks.PRE_FLINK
+    services, flags = br.read_manifest("v2.11.0")
+    assert flags == {"chg237-backfill", "chg226-savepoint"}
+    assert set(services) == {"flink-jobmanager", "cplm-api", "traverse-ingestion-service", "ams-api", "ams-frontend"}
+    assert "cpm-23-ingestion-backfill.sql" not in v2110_steps(set())
+    s = v2110_steps(flags)
+    blk = s[s.index("# 4l. CHG-228"):s.index("\n# 4. load")]
+    order = ["tar -xzf /tmp/v0.0.0-test/src-abc1234.tar.gz", "# 4l. CHG-228", "ops/cpm-23-ingestion-backfill.sql",
+             "from analytics.condition_event", "ops/cpm-24-backfill-recalc.sql", "ops/cpm-25-ingestion-data-gaps.sql",
+             "bash migration/04-create-kafka-topics.sh", "bash migration/iotdb-add-quality.sh --dry-run", "\n# 4. load",
+             "# 4k. CHG-226", "\n# 5. Flink", "docker rm -f ams-flink-taskmanager", "deploy.sh --prod"]
+    assert [s.index(o) for o in order] == sorted(s.index(o) for o in order)
+    assert "-d traverse_ingestion -v ON_ERROR_STOP=1 < /tmp/v0.0.0-test/ops/cpm-23-ingestion-backfill.sql" in blk
+    assert "-d traverse_cplm -v ON_ERROR_STOP=1 < /tmp/v0.0.0-test/ops/cpm-24-backfill-recalc.sql" in blk
+    assert "ALLOW_CREATE_PREFIXED_TOPICS=yes" in blk and "WITHOUT CONCURRENTLY" in blk
+    # online: nothing in the block stops or starts a container; the rollbacks are spelled out
+    assert not any(l.startswith(("docker stop", "docker start")) for l in blk.splitlines())
+    for n in ("23-ingestion-backfill", "24-backfill-recalc", "25-ingestion-data-gaps"):
+        assert f"cpm-{n}.rollback.sql" in blk
+    topics = (root / "migration/kafka/topics.txt").read_text(encoding="utf-8")
+    for t in ("loop.samples.backfill.v1", "backfill.runs.v1", "clpm.condition.backfill.v1", "clpm.response.results.backfill.v1"):
+        assert f"\ntraverse.cpa.{t}\t" in topics and t in blk, t
+    assert (root / "migration/iotdb-add-quality.sh").is_file()

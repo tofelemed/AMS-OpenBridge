@@ -90,6 +90,12 @@ OPS_FILES = [
     "scripts/cpm-21-response-charts.rollback.sql", # CHG-105     - rollback: 14 d, kept charts back to TRANSIENT (deleted by the next sweep)
     "scripts/cpm-22-response-redraw-retention.sql",  # CHG-199   - RESPONSE 90 d (accepted events + quantities), RESPONSE_CHARTS 30 d (online, AFTER the swap)
     "scripts/cpm-22-response-redraw-retention.rollback.sql",  # CHG-199 - rollback: RESPONSE 30 d, RESPONSE_CHARTS row dropped
+    "scripts/cpm-23-ingestion-backfill.sql",       # CHG-228     - traverse_ingestion: source type IOTDB + backfill_run / backfill_run_hour (online, BEFORE the ingestion swap)
+    "scripts/cpm-23-ingestion-backfill.rollback.sql",  # CHG-228 - rollback: run tables dropped, CHECK back to MQTT (refuses while an IOTDB source exists)
+    "scripts/cpm-24-backfill-recalc.sql",          # CHG-233     - traverse_cplm: purpose BACKFILL, gate result revisions 90 d, KPI day invalidation (online, BEFORE the cplm-api swap)
+    "scripts/cpm-24-backfill-recalc.rollback.sql", # CHG-233     - rollback: revision history lost (refuses while BACKFILL runs exist)
+    "scripts/cpm-25-ingestion-data-gaps.sql",      # CHG-236     - traverse_ingestion: the gap register data_gap (online, BEFORE the ingestion swap)
+    "scripts/cpm-25-ingestion-data-gaps.rollback.sql",  # CHG-236 - rollback: the gap register dropped
     "infra/docker/zookeeper/zk-start-guard.sh",    # CHG-068     - ZooKeeper start guard (quarantines zero-byte txn logs); lands in ops/, copied next to Instrumental's compose
     "migration/instrumental/zookeeper-start-guard.override.yml",  # CHG-068 - compose override: guard mount + command for Instrumental's zookeeper
     "scripts/set-quality-protocol.py",             # v2.5       - declare quality_protocol on every MQTT_LOOP_SAMPLES source
@@ -236,6 +242,17 @@ def copy_jar(out: Path, dry_run: bool) -> Path:
     return dest
 
 
+# Tracked paths that never go to the plant. scripts/otsim/ (CHG-230) is the lab's stand-in for the OT IoTDB: a seeder that
+# writes to IoTDB, its read-only user and test database. Neither the source archive nor ops/ may carry it.
+SOURCE_EXCLUDES = ("scripts/otsim",)
+
+
+def source_archive_argv() -> list[str]:
+    """The `git archive` call behind src-<commit>.tar.gz: HEAD minus SOURCE_EXCLUDES (git pathspec exclusion)."""
+    return ["git", "-C", str(REPO_ROOT), "-c", "core.autocrlf=false", "archive", "--format=tar", "HEAD", "--", ".",
+            *(f":(exclude){p}" for p in SOURCE_EXCLUDES)]
+
+
 def make_source_archive(out: Path, commit: str, dry_run: bool) -> Path:
     """`git archive HEAD` as src-<commit>.tar.gz beside the images (v2.5 pre-prod gap G1).
 
@@ -253,8 +270,7 @@ def make_source_archive(out: Path, commit: str, dry_run: bool) -> Path:
     # -c core.autocrlf=false: this build box checks out with autocrlf=true, and `git archive` applies the same
     # conversion to every file without an explicit eol attribute (topics.txt, the ops SQL, the log4j properties
     # all came out CRLF). The plant must get the repo's LF blobs - rule 1, the repo is the truth.
-    r = subprocess.run(["git", "-C", str(REPO_ROOT), "-c", "core.autocrlf=false", "archive", "--format=tar", "HEAD"],
-                       capture_output=True)
+    r = subprocess.run(source_archive_argv(), capture_output=True)
     if r.returncode != 0 or not r.stdout:
         sys.exit(f"git archive failed: {r.stderr.decode(errors='replace').strip()}")
     with gzip.open(dest, "wb", compresslevel=6) as fh:
@@ -266,6 +282,8 @@ def copy_ops_files(out: Path, dry_run: bool) -> list[Path]:
     """SQL and operator scripts the deployment checklist needs on the VM."""
     copied: list[Path] = []
     for rel in OPS_FILES:
+        if any(rel == p or rel.startswith(p + "/") for p in SOURCE_EXCLUDES):
+            sys.exit(f"ops file is lab-only and never ships: {rel}")
         src = REPO_ROOT / rel
         if not src.is_file():
             sys.exit(f"ops file missing from the repo: {rel}")

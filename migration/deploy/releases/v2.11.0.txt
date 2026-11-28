@@ -1,0 +1,29 @@
+# Release v2.11.0 - PROPOSED, NOT BUILT (the owner confirms the number) - OT data-gap backfill, CHG-228..237, on top of plant v2.10.0
+# (76bfe55a, jar 7a51c3d12f591284, deployed 24 Nov 2026). Branch feat/data-gap-backfill (worktree AMS-open-backfill), uncommitted.
+# Consumed by: python migration/deploy/build-release.py --release v2.11.0        (the jar IS rebuilt: no --skip-jar)
+# Do NOT build before: the owner's explicit yes; the Phase 6 lab scenario tests and the DB-tagged tests (both NOT YET RUN); the F2
+# fix (gate configuration lost at a fresh Flink start) in this release or deployed before it. Build box migration/.env keeps
+# LOOP_ROOT_PREFIX=root.hdpe.cpm (the frontend bakes it). scripts/otsim/ (lab only) never ships: build-release.py excludes it.
+#
+#   flink-jobmanager   (the TaskManager uses the same image) CHG-231 the Long job also reads the backfill samples topic (memory only,
+#                      a source that never holds the clock); the Short job counts late samples. CHG-232 new bounded job
+#                      backfill.CplmBackfillRecalcJob, submitted by cplm-api per backfill, never by 04b. CHG-235 its recalculated
+#                      conditions and System Response events go to the two backfill topics only.
+#   cplm-api           CHG-233 recalculated results replace the stored ones (old version kept 90 d), KPI days stored again, evidence
+#                      follows; CHG-235 episodes of the range rebuilt, backfill condition / response consumers; CHG-234 recalculatedAt.
+#   traverse-ingestion-service  CHG-228 backfill from the OT IoTDB (preview, runs, late live messages routed to the backfill path);
+#                      CHG-236 gap register, automatic runs (OFF by default), daily historian check, gap list endpoints.
+#   ams-api            CHG-229 the historian writes quality and reads the backfill samples topic (own consumer group).
+#   ams-frontend       CHG-234 backfill panel (Administration > Data sources), "Recalculated after backfill" note, Pipeline Health gaps.
+#
+# Schema, topics, IoTDB (all online, BEFORE the swaps; directive below, step 4l): ops/cpm-23, cpm-24 (count condition_event first:
+# its index is built without CONCURRENTLY), cpm-25; migration/04-create-kafka-topics.sh (4 topics); migration/iotdb-add-quality.sh.
+# Flink: one swap from a savepoint (CHG-226 step 4k, docs/next-release/flink-savepoint-procedure.md) after the lab rehearsal of this
+# jar; without the rehearsal, a fresh submit. Records: changes_tracker.md "Release v2.11.0", prod_decision.md "OT data-gap backfill".
+!chg237-backfill
+!chg226-savepoint
+flink-jobmanager
+cplm-api
+traverse-ingestion-service
+ams-api
+ams-frontend

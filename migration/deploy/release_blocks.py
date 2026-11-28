@@ -9,7 +9,8 @@ the Flink jobs still run and the new images and source are in place.
 from __future__ import annotations
 
 DIRECTIVES = {"chg081-superadmin", "chg088-vp-republish", "chg099-cpm15", "chg091-cpm16", "chg102-cpm17", "chg102-cpm18",
-              "chg102-cpm19", "chg102-cpm20", "chg105-cpm21", "chg199-cpm22", "chg106-daystart", "chg226-savepoint"}
+              "chg102-cpm19", "chg102-cpm20", "chg105-cpm21", "chg199-cpm22", "chg106-daystart", "chg226-savepoint",
+              "chg237-backfill"}
 
 
 def chg081_superadmin(release: str) -> str:
@@ -213,12 +214,57 @@ cat /tmp/{release}/flink-resume.env                               # export RESUM
 """
 
 
+def chg237_backfill(release: str) -> str:
+    # CHG-228..237 (OT data-gap backfill): schema, topics and the historian's quality measurement. All of it must be in place
+    # before step 5, whose deploy.sh recreates ingestion-service, cplm-api and ams-api and whose 04b starts the Long job.
+    # The Flink swap from a savepoint is the CHG-226 block (4k, PRE_FLINK), listed in the same manifest.
+    return f"""
+# 4l. CHG-228..237 OT data-gap backfill - BEFORE 4k and step 5: the new ingestion-service, cplm-api, ams-api and the Long job need
+#     all of it at their first start. Online: nothing is stopped. Every script is re-runnable (lock_timeout 10 s: if it fires, re-run).
+#     (1) cpm-23 (traverse_ingestion): source type IOTDB + ingestion.backfill_run / backfill_run_hour.
+docker exec -i instrumental-postgres psql -U postgres -d traverse_ingestion -v ON_ERROR_STOP=1 < /tmp/{release}/ops/cpm-23-ingestion-backfill.sql
+#     last line: cpm-23 OK | backfill_run rows: 0 | owner: <owner of data_source_configs> | source_type CHECK: ... 'MQTT' ... 'IOTDB' ...
+#     (2) cpm-24 (traverse_cplm): purpose BACKFILL, gate result revisions (kept 90 d), KPI day invalidation, two indexes. REQUIRED
+#     before the new cplm-api (without it every replace is dropped). ix_condition_event_recalculated is built WITHOUT CONCURRENTLY:
+#     condition writes wait until it is built (they queue in Kafka). Count the rows first; a large table = run it at a quiet moment.
+docker exec instrumental-postgres psql -U postgres -d traverse_cplm -Atc "select count(*)||' rows, '||pg_size_pretty(pg_total_relation_size('analytics.condition_event')) from analytics.condition_event"
+docker exec -i instrumental-postgres psql -U postgres -d traverse_cplm -v ON_ERROR_STOP=1 < /tmp/{release}/ops/cpm-24-backfill-recalc.sql
+#     last line: cpm-24 OK | purpose CHECK: ... 'BACKFILL' ... | revision rows: 0 | invalidation rows: 0 | owner: ams_user | index: present | condition index: present
+#     (3) cpm-25 (traverse_ingestion): the gap register ingestion.data_gap.
+docker exec -i instrumental-postgres psql -U postgres -d traverse_ingestion -v ON_ERROR_STOP=1 < /tmp/{release}/ops/cpm-25-ingestion-data-gaps.sql
+#     last line: cpm-25 OK | data_gap rows: 0 | owner: ... | indexes: data_gap_pkey, idx_data_gap_state, uq_data_gap_source_loop_start
+#     (4) four new topics from kafka/topics.txt (--if-not-exists; existing topics untouched), before the new services and the Long
+#     job, which reads the samples backfill topic from its first start:
+ALLOW_CREATE_PREFIXED_TOPICS=yes bash migration/04-create-kafka-topics.sh
+for t in loop.samples.backfill.v1 backfill.runs.v1 clpm.condition.backfill.v1 clpm.response.results.backfill.v1; do docker exec instrumental-kafka-1 kafka-topics --bootstrap-server kafka-1:9092 --describe --topic traverse.cpa.$t | head -1; done
+#     expected: 4 lines, PartitionCount 16 / 1 / 8 / 8; retention 3 d (the runs topic 30 d)
+#     (5) the historian's quality measurement (device template cpm_raw, layout v2) - BEFORE the new ams-api, which writes quality:
+bash migration/iotdb-add-quality.sh --dry-run
+bash migration/iotdb-add-quality.sh          # "verified: cpm_raw now lists quality" or "already has quality - nothing to do"
+#     FAILED (the ALTER was refused): STOP here. The new ams-api must not start: it would extend the template with a guessed type.
+#     (6) the Long job's backfill input needs a positive auto-watermark interval (Flink's default 200 ms); nothing may set it:
+grep -n 'auto-watermark-interval' migration/deploy/docker-compose.marun.yml infra/docker/docker-compose.yml   # no output
+#     Then 4k and step 5. The Long job gains a new source (uid cplm-long-backfill-source) that starts empty. A restore of THIS jar
+#     from the v2.10.0 savepoint is not yet rehearsed in the lab: until it is, skip 4k (fresh submit). 04b submits the same EIGHT
+#     jobs; "AMS - CPLM Backfill Recalculation [<run>]" is started by cplm-api per backfill and ends, never by 04b.
+#     After step 6, ONE member in each new group (cplm-api, ingestion-service, ams-api):
+#       for g in traverse-cpa-cplm-backfill-runs traverse-ingestion-backfill-runs traverse-cpa-iotdb-raw-loop-backfill; do docker exec instrumental-kafka-1 kafka-consumer-groups --bootstrap-server kafka-1:9092 --describe --members --group $g; done
+#     No OT history source is entered until the plant opens REST access; Gaps:AutoEnabled stays false until the owner signs the values.
+#     Rollback (online; roll the three services back first - ingestion-service re-creates its DDL at every start), in this order:
+#       docker exec -i instrumental-postgres psql -U postgres -d traverse_ingestion -v ON_ERROR_STOP=1 < /tmp/{release}/ops/cpm-25-ingestion-data-gaps.rollback.sql
+#       docker exec -i instrumental-postgres psql -U postgres -d traverse_cplm -v ON_ERROR_STOP=1 < /tmp/{release}/ops/cpm-24-backfill-recalc.rollback.sql        (refuses while BACKFILL runs exist)
+#       docker exec -i instrumental-postgres psql -U postgres -d traverse_ingestion -v ON_ERROR_STOP=1 < /tmp/{release}/ops/cpm-23-ingestion-backfill.rollback.sql  (refuses while an IOTDB source exists)
+#       The four topics and the quality measurement stay: the old images ignore them.
+"""
+
+
 BLOCKS = {"chg081-superadmin": chg081_superadmin, "chg088-vp-republish": chg088_vp_republish,
           "chg099-cpm15": chg099_cpm15, "chg091-cpm16": chg091_cpm16, "chg102-cpm17": chg102_cpm17,
           "chg102-cpm18": chg102_cpm18, "chg102-cpm19": chg102_cpm19, "chg102-cpm20": chg102_cpm20,
           "chg105-cpm21": chg105_cpm21, "chg199-cpm22": chg199_cpm22, "chg106-daystart": chg106_daystart,
-          "chg226-savepoint": chg226_savepoint}
-PRE_SWAP = {"chg099-cpm15", "chg102-cpm17", "chg102-cpm18", "chg102-cpm19", "chg102-cpm20", "chg105-cpm21", "chg106-daystart"}
+          "chg226-savepoint": chg226_savepoint, "chg237-backfill": chg237_backfill}
+PRE_SWAP = {"chg099-cpm15", "chg102-cpm17", "chg102-cpm18", "chg102-cpm19", "chg102-cpm20", "chg105-cpm21", "chg106-daystart",
+            "chg237-backfill"}
 # Just before step 5: the Flink jobs must still be running, and the source tree (4a) and images (4) already there.
 PRE_FLINK = {"chg226-savepoint"}
 
