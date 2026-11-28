@@ -23,12 +23,17 @@
 # Lab RF=1 is NOT for Marun.
 
 traverse.cpa.loop.samples.v1	16	delete	43200000	lz4	traverse.cpa.loop.samples.v1
+traverse.cpa.loop.samples.backfill.v1	16	delete	259200000	lz4	traverse.cpa.loop.samples.backfill.v1
+traverse.cpa.backfill.runs.v1	1	delete	2592000000	lz4	traverse.cpa.backfill.runs.v1
 traverse.cpa.clpm.feature.short.v1	8	delete	7200000	lz4	traverse.cpa.clpm.feature.short.v1
 traverse.cpa.clpm.feature.long.v1	8	delete	21600000	lz4	traverse.cpa.clpm.feature.long.v1
 traverse.cpa.clpm.gate.results.v1	8	delete	259200000	lz4	traverse.cpa.clpm.gate.results.v1
 traverse.cpa.clpm.condition.v1	8	delete	86400000	-	traverse.cpa.clpm.condition.v1
+# CHG-235 (ruling 28 Nov): recalculated conditions / System Response events after a backfill - read ONLY by cplm-api, never by Flink (3 d, lz4)
+traverse.cpa.clpm.condition.backfill.v1	8	delete	259200000	lz4	traverse.cpa.clpm.condition.backfill.v1
 traverse.cpa.clpm.gate.evidence.v1	8	delete	3600000	-	traverse.cpa.clpm.gate.evidence.v1
 traverse.cpa.clpm.response.results.v1	8	delete	259200000	-	traverse.cpa.clpm.response.results.v1
+traverse.cpa.clpm.response.results.backfill.v1	8	delete	259200000	lz4	traverse.cpa.clpm.response.results.backfill.v1
 # CHG-102 5c: on-demand evaluation - cplm-api -> request -> the always-running Flink on-demand job -> status -> cplm-api (small; 1 d / 3 d)
 traverse.cpa.clpm.evaluation.requests.v1	4	delete	86400000	-	traverse.cpa.clpm.evaluation.requests.v1
 traverse.cpa.clpm.evaluation.status.v1	2	delete	259200000	-	traverse.cpa.clpm.evaluation.status.v1

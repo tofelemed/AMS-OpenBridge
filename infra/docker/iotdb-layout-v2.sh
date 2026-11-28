@@ -36,7 +36,7 @@ cols() {  # cols "<type spec>" name1 name2 … → "name1 <spec>, name2 <spec>, 
 
 # Measurement lists — the single source of truth for the writers
 # (src/backend/AMS.Api RawLoopIotDbConsumer, src/services/cplm-api KpiHistoryWriter).
-RAW_COLS="$(cols "$F" pv sp op vp), $(cols "$T" mode)"
+RAW_COLS="$(cols "$F" pv sp op vp), $(cols "$T" mode quality)"   # CHG-229: quality is the sixth measurement
 GATE_COLS="$(cols "$F" sample_count mae rmse iae good_error_pct acf_period_s acf_regularity \
   effort_ratio triangularity horch_oddness phase_area_norm_per_cycle corner_score travel_per_day \
   reversals_per_hour harmonic_amplitude_ratio harmonic_energy_ratio confidence auto_pct \
@@ -81,6 +81,16 @@ ensure_template() {  # ensure_template <name> "<columns>"
   fi
 }
 
+# CHG-229: a template created before quality existed gets the column added (idempotent).
+# The ALTER syntax is for IoTDB 1.3 and must be confirmed on the lab IoTDB.
+ensure_template_column() {  # ensure_template_column <template> <column> "<type spec>"
+  if cli "SHOW NODES IN DEVICE TEMPLATE $1;" | grep -qw "$2"; then
+    echo "[iotdb-layout-v2] ok: template $1 has $2"
+  else
+    step "add $2 to template $1" "ALTER DEVICE TEMPLATE $1 ADD ($2 $3)"
+  fi
+}
+
 mount_template() {  # mount_template <name> <path>
   if cli "SHOW PATHS SET DEVICE TEMPLATE $1;" | grep -q "$2"; then
     echo "[iotdb-layout-v2] ok: $1 already set on $2"
@@ -92,6 +102,7 @@ mount_template() {  # mount_template <name> <path>
 echo "[iotdb-layout-v2] raw=${LOOP_DB} kpi=${KPI_DB} (${KPI_TTL_DAYS:-1095} d) kpis=${KPIS_DB} (${KPIS_TTL_DAYS:-90} d)"
 
 ensure_template cpm_raw "$RAW_COLS"
+ensure_template_column cpm_raw quality "$T"
 ensure_template cpm_kpi_gate "$GATE_COLS"
 ensure_template cpm_kpi_long "$LONG_COLS"
 ensure_template cpm_kpi_short "$SHORT_COLS"
