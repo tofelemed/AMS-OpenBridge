@@ -33,6 +33,8 @@ import sys
 import time
 import urllib.request
 
+import synth_seed
+
 PARAMS = {"pv": "PV", "sp": "SP", "op": "OP", "mode": "MODE", "vp": "VP"}   # our measurement -> OT param
 TEXT = {"mode"}
 BATCH = 1000                # timestamps per multi-row INSERT
@@ -93,8 +95,10 @@ def iso(ms: int) -> str:
 def rest_transport(rest_url: str, user: str, password: str, retries: int = 3):
     auth = base64.b64encode(f"{user}:{password}".encode()).decode()
 
-    def post(endpoint: str, sql: str) -> dict:
-        body = json.dumps({"sql": sql}).encode()
+    def post(endpoint: str, sql) -> dict:
+        """sql is a statement, or a dict sent as the JSON body as is (insertTablet)."""
+        body = json.dumps(sql if isinstance(sql, dict) else {"sql": sql}).encode()
+        what = f"{endpoint} {sql.get('device')}" if isinstance(sql, dict) else sql
         for attempt in range(retries + 1):
             req = urllib.request.Request(f"{rest_url.rstrip('/')}/rest/v2/{endpoint}", data=body, method="POST",
                                          headers={"Content-Type": "application/json", "Authorization": f"Basic {auth}"})
@@ -107,7 +111,7 @@ def rest_transport(rest_url: str, user: str, password: str, retries: int = 3):
                 time.sleep(5 * (attempt + 1))
                 continue
             if isinstance(data, dict) and data.get("code") not in (None, 200):
-                raise IoTDBError(f"IoTDB {data.get('code')}: {data.get('message')} -- SQL: {sql}")
+                raise IoTDBError(f"IoTDB {data.get('code')}: {data.get('message')} -- {what}")
             return data
         raise AssertionError("unreachable")
     return post
@@ -260,13 +264,14 @@ def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--rest-url", default="http://127.0.0.1:18181")
     p.add_argument("--user", default="otsim_writer")
-    p.add_argument("--source-prefix", required=True, help="loop root, lab root.hdpev2.cpm / plant root.hdpe.cpm")
+    p.add_argument("--source-prefix", help="loop root, lab root.hdpev2.cpm / plant root.hdpe.cpm")
     p.add_argument("--from", dest="from_", help="ISO UTC start (inclusive)")
     p.add_argument("--to", help="ISO UTC end (exclusive)")
     p.add_argument("--loops", default="all", help="comma list or 'all'")
     p.add_argument("--site", default="site1")
     p.add_argument("--path-template", default=DEFAULT_TEMPLATE)
-    p.add_argument("--layout", choices=("mqtt", "plant"), default="mqtt", help="mqtt (default) or the real plant layout")
+    p.add_argument("--layout", choices=("mqtt", "plant", "synthetic"), default="mqtt",
+                   help="mqtt (default), plant (copy of our historian) or synthetic (simulated, see synth_seed.py)")
     p.add_argument("--plant-prefix", default=PLANT_PREFIX, help="plant layout: device prefix, under root.otsim.")
     p.add_argument("--unit-map", help="plant layout: CSV loop_id,unit")
     p.add_argument("--mode-map", help="plant layout: CSV mode_text,code (default is a placeholder)")
@@ -274,6 +279,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--cut-gap", nargs=2, metavar=("FROM", "TO"))
     p.add_argument("--fill-percent", type=float, default=100.0)
     p.add_argument("--ns", action="store_true")
+    synth_seed.add_args(p)
     p.add_argument("--dry-run", action="store_true", help="default; print writes without sending")
     p.add_argument("--execute", action="store_true")
     p.add_argument("--i-am-on-the-lab", action="store_true", help="required with every --execute")
@@ -285,6 +291,12 @@ def main(argv=None, transport=None) -> int:
     execute = a.execute and not a.dry_run
     if execute and not a.i_am_on_the_lab:
         print("--execute needs --i-am-on-the-lab (lab only)", file=sys.stderr)
+        return 2
+    if a.layout != "synthetic" and not a.source_prefix:
+        print("--source-prefix is required for this layout", file=sys.stderr)
+        return 2
+    if a.layout == "synthetic" and not synth_seed.check_prefix(a.plant_prefix):
+        print("--plant-prefix must be at or below root.traverse.ua or root.otsim", file=sys.stderr)
         return 2
     if not a.cut_gap and a.layout == "plant" and not (a.plant_prefix + ".").startswith(SAFE_ROOT):
         print(f"--plant-prefix must start with {SAFE_ROOT}", file=sys.stderr)
@@ -298,14 +310,21 @@ def main(argv=None, transport=None) -> int:
     if not a.cut_gap and not (a.from_ and a.to):
         print("--from and --to are required", file=sys.stderr)
         return 2
+    if transport is None and a.layout == "synthetic" and not execute:
+        transport = lambda *_: {"code": 200}      # a synthetic dry run reads and writes nothing  # noqa: E731
     if transport is None:
         transport = rest_transport(a.rest_url, a.user, read_password())
     sd = Seeder(transport, execute)
     try:
-        if a.cut_gap:
+        if a.layout == "synthetic":
+            synth_seed.run(a, transport)
+        elif a.cut_gap:
             sd.cut_gap(a)
         else:
             sd.seed(a)
+    except (ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     except IoTDBError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
