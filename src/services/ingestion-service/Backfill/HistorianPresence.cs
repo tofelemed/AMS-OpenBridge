@@ -36,10 +36,10 @@ public sealed class HistorianPresence : IHistorianPresence
 
     public string LoopRootPrefix { get; }
 
-    public HistorianPresence(IotDbRestQueryClient client, string? loopRootPrefix, int pageRows = 10000)
+    public HistorianPresence(IotDbRestQueryClient client, string? loopRootPrefix, int pageRows = IotDbRestQueryClient.DefaultPageRows)
     {
         _client = client;
-        _pageRows = pageRows > 0 ? pageRows : 10000;
+        _pageRows = pageRows > 0 ? Math.Min(pageRows, IotDbRestQueryClient.DefaultPageRows) : IotDbRestQueryClient.DefaultPageRows;   // never a bigger page than the cap
         var prefix = NormalizePrefix(loopRootPrefix);
         LoopRootPrefix = prefix;
     }
@@ -86,7 +86,7 @@ public sealed class HistorianPresence : IHistorianPresence
         try
         {
             rows = await _client.QueryAsync(
-                $"SELECT count({Measurement}) FROM {DeviceOf(loopId)} GROUP BY ([{fromMs}, {toMs}), 1h)", ct);
+                $"SELECT count({Measurement}) FROM {DeviceOf(loopId)} GROUP BY ([{fromMs}, {toMs}), 1h)", ct, IotDbRestQueryClient.HourlyRowLimit);
         }
         catch (IotDbException ex) when (ex.IsMissingPath) { return counts; }
         for (var i = 0; i < rows.Timestamps.Count; i++)
@@ -104,7 +104,7 @@ public sealed class HistorianPresence : IHistorianPresence
             try
             {
                 page = await _client.QueryAsync($"SELECT {Measurement} FROM {DeviceOf(loopId)} WHERE {lower} " +
-                                                $"AND time < {toMs} ORDER BY time ASC LIMIT {_pageRows}", ct);
+                                                $"AND time < {toMs} ORDER BY time ASC LIMIT {_pageRows}", ct, _pageRows + 1);
             }
             catch (IotDbException ex) when (ex.IsMissingPath) { return stamps; }
             foreach (var t in page.Timestamps) stamps.Add(t);
@@ -123,7 +123,7 @@ public sealed class HistorianPresence : IHistorianPresence
         try
         {
             rows = await _client.QueryAsync($"SELECT pv, sp, op, vp, mode, quality FROM {DeviceOf(loopId)} " +
-                                            $"WHERE time < {beforeMs} ORDER BY time DESC LIMIT 1", ct);
+                                            $"WHERE time >= {_client.LookbackFloorRaw} AND time < {beforeMs} ORDER BY time DESC LIMIT 1", ct);
         }
         catch (IotDbException ex) when (ex.IsMissingPath) { return Array.Empty<OtParameterPoint>(); }
         if (rows.Timestamps.Count == 0) return Array.Empty<OtParameterPoint>();

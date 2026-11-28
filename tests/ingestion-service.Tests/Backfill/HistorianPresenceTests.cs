@@ -125,8 +125,8 @@ public class HistorianPresenceTests
 
         var seeds = await Presence(h).LastRowBeforeAsync("FIC101", From, default);
 
-        h.Sqls.Single().Should().Be(
-            $"SELECT pv, sp, op, vp, mode, quality FROM {d} WHERE time < {From} ORDER BY time DESC LIMIT 1");
+        h.Sqls.Single().Should().MatchRegex(  // 1.2d: a seed read has a lower bound (the lookback floor), never open
+            $"^SELECT pv, sp, op, vp, mode, quality FROM {System.Text.RegularExpressions.Regex.Escape(d)} WHERE time >= -?[0-9]+ AND time < {From} ORDER BY time DESC LIMIT 1$");
         seeds.Should().BeEquivalentTo(new[]
         {
             new OtParameterPoint("PV", From - 4000, 40.5, "40.5", "UNCERTAIN"),

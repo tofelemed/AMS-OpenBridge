@@ -25,7 +25,11 @@ public sealed record IotDbRows(
 /// <summary>IoTDB refused the statement or could not be reached.</summary>
 public sealed class IotDbException : Exception
 {
-    public IotDbException(string message, Exception? inner = null) : base(message, inner) { }
+    public IotDbException(string message, Exception? inner = null, int? code = null) : base(message, inner) { Code = code; }
+
+    /// <summary>The <c>code</c> of a refused statement's body (e.g. 708 = row_limit exceeded); null for a transport error.
+    /// 708 and the other 4xx/7xx codes are permanent: only a timeout, a dropped connection or HTTP 5xx is transient.</summary>
+    public int? Code { get; }
 
     /// <summary>A select over a path IoTDB has never seen is "no rows", not an outage.</summary>
     public bool IsMissingPath =>
@@ -58,24 +62,68 @@ public sealed class IotDbRestQueryClient
     private readonly IotDbEndpoint _endpoint;
     private readonly string _auth;
 
-    public IotDbRestQueryClient(HttpClient http, IotDbEndpoint endpoint)
+    private readonly IotDbTimeGuard _guard;
+
+    public IotDbRestQueryClient(HttpClient http, IotDbEndpoint endpoint, IotDbTimeGuard? guard = null)
     {
         _http = http;
         _endpoint = endpoint;
+        _guard = guard ?? new IotDbTimeGuard();
         _auth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{endpoint.User}:{endpoint.Password}"));
     }
 
-    public async Task<IotDbRows> QueryAsync(string sql, CancellationToken ct) =>
-        Parse(await PostAsync("query", sql, ct));
+    /// <summary>Rows per page of every history read (the server's own default, 10000, fails a full page: see
+    /// <see cref="DefaultRowLimit"/>).</summary>
+    public const int DefaultPageRows = 50000;
+
+    /// <summary>IoTDB 1.3.2 refuses ANY answer with row_limit rows or more (code 708, default 10000), so every request
+    /// states one - and REST builds the whole answer on the server heap (the lab DataNode died of OOM on one big page; at
+    /// the plant the OT IoTDB is another product's production historian), so the cap is kept small: never above
+    /// <see cref="MaxRowLimit"/> (the client throws ArgumentOutOfRangeException).</summary>
+    public const int MaxRowLimit = DefaultPageRows + 1;
+
+    /// <summary>row_limit of a SHOW DEVICES listing under a prefix (the answer is a few hundred rows). A bigger
+    /// listing fails with 708, loudly; the cap is not raised.</summary>
+    public const int ListingRowLimit = 10_001;
+
+    /// <summary>row_limit of a GROUP BY 1h count (one row per hour: about 416 days fit).</summary>
+    public const int HourlyRowLimit = 10_001;
+
+    /// <param name="rowLimit">The statement's LIMIT + 1 (IoTDB rejects a result of exactly row_limit rows). Null = taken
+    /// from the statement's trailing <c>LIMIT k</c>; a statement with no LIMIT must pass its own, justified, limit.</param>
+    public async Task<IotDbRows> QueryAsync(string sql, CancellationToken ct, int? rowLimit = null) =>
+        Parse(await PostAsync("query", sql, ct, RowLimitFor(sql, rowLimit)));
+
+    /// <summary>The same client (connection, credentials) judging time bounds in the server's own unit (ms, us or ns).</summary>
+    public IotDbRestQueryClient WithTimePrecision(string? precision) => new(_http, _endpoint, _guard.WithPrecision(precision));
+
+    /// <summary>The oldest time a statement may reach back to, in the server's unit (now - MaxLookbackDays).</summary>
+    public long LookbackFloorRaw => _guard.FloorRaw;
+
+    internal static int RowLimitFor(string sql, int? rowLimit)
+    {
+        var limit = rowLimit;
+        if (limit is null)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(sql, @"(?<![A-Za-z_])LIMIT[ ]+([0-9]+)[ ]*;?[ ]*$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!m.Success)
+                throw new ArgumentException("a query without a LIMIT needs an explicit rowLimit: " + Trim(sql), nameof(rowLimit));
+            limit = int.Parse(m.Groups[1].Value) + 1;
+        }
+        if (limit is < 1 or > MaxRowLimit)
+            throw new ArgumentOutOfRangeException(nameof(rowLimit), limit, $"row_limit must be 1..{MaxRowLimit}");
+        return limit.Value;
+    }
 
     /// <summary>As <see cref="QueryAsync(string, CancellationToken)"/>; <paramref name="keepValueText"/> also fills
     /// <see cref="IotDbRows.Texts"/> (the OT history reader asks for it, other callers do not pay for it).</summary>
-    public async Task<IotDbRows> QueryAsync(string sql, bool keepValueText, CancellationToken ct) =>
-        Parse(await PostAsync("query", sql, ct), keepValueText);
+    public async Task<IotDbRows> QueryAsync(string sql, bool keepValueText, CancellationToken ct, int? rowLimit = null) =>
+        Parse(await PostAsync("query", sql, ct, RowLimitFor(sql, rowLimit)), keepValueText);
 
     /// <summary>CHG-228 Task 1.2b: one text column of a SHOW answer, e.g. the Device column of SHOW DEVICES.</summary>
-    public async Task<IReadOnlyList<string>> ColumnAsync(string sql, string column, CancellationToken ct) =>
-        ParseColumn(await PostAsync("query", sql, ct), column);
+    public async Task<IReadOnlyList<string>> ColumnAsync(string sql, string column, CancellationToken ct, int rowLimit = ListingRowLimit) =>
+        ParseColumn(await PostAsync("query", sql, ct, RowLimitFor(sql, rowLimit)), column);
 
     /// <summary>A SHOW answer carries <c>column_names</c> and column-major <c>values</c> and no timestamps
     /// (historian-bff's IoTDbWarmupService reads the same shape). The column is found by name, else the first.</summary>
@@ -86,8 +134,9 @@ public sealed class IotDbRestQueryClient
         catch (JsonException) { throw new IotDbException("unparseable IoTDB reply: " + Trim(json)); }
         if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("code", out _))
         {
-            var code = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("code", out var c) ? c.ToString() : "?";
-            throw new IotDbException($"IoTDB {code}: {(root.ValueKind == JsonValueKind.Object ? Message(root) : null) ?? Trim(json)}");
+            var obj = root.ValueKind == JsonValueKind.Object;
+            throw new IotDbException($"IoTDB {(obj ? CodeText(root) : "?")}: {(obj ? Message(root) : null) ?? Trim(json)}",
+                code: obj ? CodeOf(root) : null);
         }
         var names = new List<string>();
         foreach (var key in new[] { "column_names", "expressions" })
@@ -108,11 +157,13 @@ public sealed class IotDbRestQueryClient
         ThrowIfError(json);
     }
 
-    private async Task<string> PostAsync(string verb, string sql, CancellationToken ct)
+    private async Task<string> PostAsync(string verb, string sql, CancellationToken ct, int? rowLimit = null)
     {
+        _guard.Check(sql);   // query or nonQuery: an absurd or open time range never leaves the process
         using var req = new HttpRequestMessage(HttpMethod.Post, $"{_endpoint.RestUrl.TrimEnd('/')}/rest/v2/{verb}")
         {
-            Content = new StringContent(JsonSerializer.Serialize(new { sql }), Encoding.UTF8, "application/json"),
+            Content = new StringContent(rowLimit is { } n ? JsonSerializer.Serialize(new { sql, row_limit = n }) : JsonSerializer.Serialize(new { sql }),
+                Encoding.UTF8, "application/json"),
         };
         req.Headers.Authorization = new AuthenticationHeaderValue("Basic", _auth);
         try
@@ -139,7 +190,7 @@ public sealed class IotDbRestQueryClient
         // A successful nonQuery answers {"code":200,"message":"SUCCESS_STATUS"}.
         if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("code", out var code)
             && code.ValueKind == JsonValueKind.Number && code.GetInt32() != 200)
-            throw new IotDbException($"IoTDB {code}: {Message(root) ?? Trim(json)}");
+            throw new IotDbException($"IoTDB {code}: {Message(root) ?? Trim(json)}", code: CodeOf(root));
     }
 
     public static IotDbRows Parse(string json, bool keepValueText = false)
@@ -149,11 +200,10 @@ public sealed class IotDbRestQueryClient
         catch (JsonException) { throw new IotDbException("unparseable IoTDB reply: " + Trim(json)); }
         if (root.ValueKind != JsonValueKind.Object) throw new IotDbException("unexpected IoTDB reply: " + Trim(json));
 
-        if (!root.TryGetProperty("timestamps", out var ts) || root.TryGetProperty("code", out _))
-        {
-            var code = root.TryGetProperty("code", out var c) ? c.ToString() : "?";
-            throw new IotDbException($"IoTDB {code}: {Message(root) ?? Trim(json)}");
-        }
+        // Any code other than 200, or a body with no timestamps, is a refusal: never "no data" (708 = row_limit exceeded).
+        if (!root.TryGetProperty("timestamps", out var ts) || (CodeOf(root) is { } rc && rc != 200)
+            || (root.TryGetProperty("code", out _) && CodeOf(root) is null))
+            throw new IotDbException($"IoTDB {CodeText(root)}: {Message(root) ?? Trim(json)}", code: CodeOf(root));
         if (ts.ValueKind != JsonValueKind.Array) return IotDbRows.Empty;
 
         var names = new List<string>();
@@ -195,6 +245,11 @@ public sealed class IotDbRestQueryClient
         JsonValueKind.False => false,
         _ => null,
     };
+
+    private static int? CodeOf(JsonElement root) =>
+        root.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var n) ? n : null;
+
+    private static string CodeText(JsonElement root) => root.TryGetProperty("code", out var c) ? c.ToString() : "?";
 
     private static string? Message(JsonElement root) =>
         root.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;

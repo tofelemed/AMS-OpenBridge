@@ -59,7 +59,7 @@ public sealed class BackfillSourceFactory : IBackfillSourceFactory
         http.Timeout = TimeSpan.FromSeconds(Math.Max(60, row.TimeoutSeconds));
         var restUrl = (string.IsNullOrWhiteSpace(h.RestUrl) ? row.ConnectionUrl : h.RestUrl).Trim();
         var password = _cipher.Decrypt(row.PasswordEncrypted);
-        var client = new IotDbRestQueryClient(http, new IotDbEndpoint(restUrl, row.Username, password));
+        var client = new IotDbRestQueryClient(http, new IotDbEndpoint(restUrl, row.Username, password)).WithTimePrecision(h.TimestampPrecision ?? "ms");
         return Assemble(row.ConfigId, h, client, SettingsFor(profile, await _repo.ListAsync(activeOnly: true)), _devices,
             OtDeviceDirectory.ScopeOf(row.ConfigId, restUrl, row.Username, password));
     }
@@ -76,7 +76,7 @@ public sealed class BackfillSourceFactory : IBackfillSourceFactory
         var noQualitySeries = layout.ParameterIsMeasurement || string.IsNullOrWhiteSpace(h.QualityMeasurement);
         var assumed = noQualitySeries ? AbsentQuality.Normalize(h.QualityWhenAbsent) ?? AbsentQuality.Good : null;
         var history = new OtHistorySource(client, layout, h.ValueMeasurement ?? "value", h.QualityMeasurement,
-            h.PageRows ?? 10000, settings.ParamRoles, devices, deviceScope, assumed);
+            h.PageRows ?? IotDbRestQueryClient.DefaultPageRows, settings.ParamRoles, devices, deviceScope, assumed);
         if (assumed == AbsentQuality.Good) settings = settings with { QualityProtocol = QualityProtocol.STRING_ENUM };
         return new BackfillSource(id, history, layout, settings);
     }

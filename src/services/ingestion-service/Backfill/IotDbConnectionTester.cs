@@ -19,7 +19,7 @@ public static class IotDbConnectionTester
         {
             var client = new IotDbRestQueryClient(httpFactory.CreateClient(),
                 new IotDbEndpoint(cfg!.RestUrl!.Trim(), row.Username, password));
-            await client.QueryAsync("SHOW VERSION", cts.Token);
+            await client.QueryAsync("SHOW VERSION", cts.Token, 10);
             return new ConnectionTestResult(true, null, sw.ElapsedMilliseconds);
         }
         catch (IotDbException ex)

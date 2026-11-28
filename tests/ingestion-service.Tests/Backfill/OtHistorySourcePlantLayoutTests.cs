@@ -184,7 +184,7 @@ public class OtHistorySourcePlantLayoutTests
 
         var seeds = await Drain(src.ReadSeedAsync(Loop("FIC10401"), 5_000, default));
         seeds.Select(p => (p.Parameter, p.TsMs)).Should().Equal(("SP", 300L));
-        h.Sqls.Should().Contain($"SELECT MODE FROM {U100Dev} WHERE time < 5000 ORDER BY time DESC LIMIT 10");
+        h.Sqls.Should().Contain(s => s.StartsWith($"SELECT MODE FROM {U100Dev} WHERE time >= ") && s.EndsWith(" AND time < 5000 ORDER BY time DESC LIMIT 10"));
         h.Sqls.Should().NotContain(s => s.Contains("value") || s.Contains("quality"));
         h.Shows.Should().Be(1);
     }
@@ -287,7 +287,7 @@ public class OtHistorySourcePlantLayoutTests
 
         var backfill = await BackfillTuples(h, loop, t0, t0 + 15_000, cfg);
 
-        h.Sqls.Should().Contain($"SELECT GW FROM {U100Dev} WHERE time < {t0} ORDER BY time DESC LIMIT 10");
+        h.Sqls.Should().Contain(s => s.StartsWith($"SELECT GW FROM {U100Dev} WHERE time >= ") && s.EndsWith($" AND time < {t0} ORDER BY time DESC LIMIT 10"));
         var messages = seeds.Concat(cols.SelectMany(c => c.Values.Split(',')
             .Select((v, k) => (c.M, ts[k], v)).Where(x => x.v != "null"))).ToList();
         var live = LiveTuples(loop, messages, t0 + 15_000, cfg)

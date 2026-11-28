@@ -106,7 +106,7 @@ public class OtHistorySourceTests
         seeds.Select(p => (p.Parameter, p.TsMs)).Should().Equal(("SP", 100), ("PV", 900));
         h.Sqls.Should().HaveCount(5);
         h.Sqls.Should().OnlyContain(s => s.Contains("time < 1000000") && s.Contains("ORDER BY time DESC LIMIT 10")
-            && !s.Contains("time >="));
+            && s.Contains("time >= "));   // 1.2d: the lookback floor
     }
 
     [Fact]

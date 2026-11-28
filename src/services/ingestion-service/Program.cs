@@ -58,6 +58,8 @@ Traverse.IngestionService.Backfill.Gaps.AutoBackfillWiring.AddDataGapAutomation(
 Traverse.IngestionService.Health.IngestionHealthWiring.AddIngestionHealthReport(builder.Services); // CHG-228 / CHG-236 Task 6.1e: backfill, lateRouting and gaps on /health
 // v2.5 (1H.2): the Instrumental NE107 health plane has its own producer and DLQ.
 builder.Services.AddSingleton<Traverse.IngestionService.Health.IInstrumentalHealthSink, Traverse.IngestionService.Health.InstrumentalHealthProducer>();
+Traverse.IngestionService.Backfill.IotDbTimeGuard.DefaultMaxLookbackDays =
+    builder.Configuration.GetValue("IotDb:MaxLookbackDays", 400);   // CHG-228 1.2d: the widest range any IoTDB read may span
 builder.Services.AddHttpClient(); // IHttpClientFactory for the registry client
 builder.Services.AddSingleton(sp => new CplmRegistryClient(
     sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(CplmRegistryClient)),

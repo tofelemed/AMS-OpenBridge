@@ -63,12 +63,12 @@ public sealed partial class OtHistorySource : IOtHistorySource
     /// "GOOD" on every point, which the joiner decodes under STRING_ENUM exactly as a live "GOOD"; UNKNOWN leaves it absent,
     /// which decodes to UNKNOWN as a live message without quality does. Null: no assumption (points carry no quality).</param>
     public OtHistorySource(IotDbRestQueryClient client, OtIotDbLayout layout,
-        string valueMeasurement = "value", string? qualityMeasurement = "quality", int pageRows = 10000,
+        string valueMeasurement = "value", string? qualityMeasurement = "quality", int pageRows = IotDbRestQueryClient.DefaultPageRows,
         IReadOnlyDictionary<string, string>? paramRoles = null, OtDeviceDirectory? devices = null, string deviceScope = "",
         string? qualityWhenAbsent = null)
     {
-        _client = client;
         _layout = layout;
+        _client = client.WithTimePrecision(layout.Precision);
         _value = string.IsNullOrWhiteSpace(valueMeasurement) ? "value" : valueMeasurement.Trim();
         _quality = layout.ParameterIsMeasurement ? "" : qualityMeasurement?.Trim() ?? "";
         _assumedQuality = _quality.Length == 0 && qualityWhenAbsent is not null
@@ -79,7 +79,7 @@ public sealed partial class OtHistorySource : IOtHistorySource
             throw new ArgumentException("value_measurement must be a plain identifier", nameof(valueMeasurement));
         if (_quality.Length > 0 && !OtIotDbLayout.IsIdentifier(_quality))
             throw new ArgumentException("quality_measurement must be a plain identifier", nameof(qualityMeasurement));
-        _pageRows = pageRows > 0 ? pageRows : 10000;
+        _pageRows = pageRows > 0 ? Math.Min(pageRows, IotDbRestQueryClient.DefaultPageRows) : IotDbRestQueryClient.DefaultPageRows;   // never a bigger page than the cap
         _roles = paramRoles ?? LoopIngestConfig.DefaultParamRoles;
         _devices = devices ?? new OtDeviceDirectory();
         _deviceScope = deviceScope;
@@ -111,7 +111,7 @@ public sealed partial class OtHistorySource : IOtHistorySource
         var byHour = new SortedDictionary<long, int>();
         try
         {
-            var rows = await _client.QueryAsync(sql, ct);
+            var rows = await _client.QueryAsync(sql, ct, IotDbRestQueryClient.HourlyRowLimit);
             for (var i = 0; i < rows.Timestamps.Count; i++)
                 byHour[_layout.ToEpochMs(rows.Timestamps[i])] = rows.Values[i].Count > 0 ? ToInt(rows.Values[i][0]) : 0;
         }
@@ -172,7 +172,7 @@ public sealed partial class OtHistorySource : IOtHistorySource
         foreach (var parameter in ReadParameters)
         {
             var sql = $"SELECT {Columns} FROM {_layout.SeriesFor(loop, parameter)} " +
-                      $"WHERE time < {_layout.FromEpochMs(fromMs)} ORDER BY time DESC LIMIT {SeedRows}";
+                      $"WHERE time >= {_client.LookbackFloorRaw} AND time < {_layout.FromEpochMs(fromMs)} ORDER BY time DESC LIMIT {SeedRows}";
             try
             {
                 // Newest usable row: live dropped a NaN / non-numeric sample at the parser and kept the value before it.
@@ -213,7 +213,7 @@ public sealed partial class OtHistorySource : IOtHistorySource
             var sql = $"SELECT {Columns} FROM {device} WHERE {lower} AND time < {upper} " +
                       $"ORDER BY time ASC LIMIT {_pageRows}";
             IotDbRows page;
-            try { page = await _client.QueryAsync(sql, keepValueText: true, ct); }
+            try { page = await _client.QueryAsync(sql, keepValueText: true, ct, _pageRows + 1); }
             catch (IotDbException ex) when (ex.IsMissingPath) { yield break; }
 
             foreach (var point in PointsOf(page, parameter)) yield return point;

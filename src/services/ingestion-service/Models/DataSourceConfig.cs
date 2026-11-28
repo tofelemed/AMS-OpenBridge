@@ -49,7 +49,7 @@ public sealed class IotDbHistoryConfig
     [JsonPropertyName("quality_measurement")] public string? QualityMeasurement { get; set; } = "quality";
     /// <summary>ms | us | ns - the server's timestamp unit.</summary>
     [JsonPropertyName("timestamp_precision")] public string? TimestampPrecision { get; set; } = "ms";
-    [JsonPropertyName("page_rows")] public int? PageRows { get; set; } = 10000;
+    [JsonPropertyName("page_rows")] public int? PageRows { get; set; } = 50000;
     /// <summary>CHG-228 final review C1 (ruling a): the quality a source WITHOUT a quality series gives every sample it
     /// backfills, <see cref="AbsentQuality.Good"/> (the default, the plant) or <see cref="AbsentQuality.Unknown"/>. Stored
     /// only when quality_measurement is empty.</summary>

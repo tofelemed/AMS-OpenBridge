@@ -41,6 +41,8 @@ public sealed class OtIotDbLayout
     }
 
     /// <summary>No {param} in the pattern: it names the loop's device and each parameter is a measurement of it.</summary>
+    public string Precision => _precision;
+
     public bool ParameterIsMeasurement { get; }
 
     /// <summary>The pattern ends in <c>**.{loop}</c>: the device is found by loop id under <see cref="SearchPrefixFor"/>.</summary>

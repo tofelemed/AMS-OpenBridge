@@ -65,7 +65,7 @@ public sealed partial class OtHistorySource
         var byHour = new SortedDictionary<long, int>();
         try
         {
-            var rows = await _client.QueryAsync(sql, ct);
+            var rows = await _client.QueryAsync(sql, ct, IotDbRestQueryClient.HourlyRowLimit);
             for (var i = 0; i < rows.Timestamps.Count; i++)
                 byHour[_layout.ToEpochMs(rows.Timestamps[i])] = rows.Values[i].Select(ToInt).DefaultIfEmpty(0).Max();
         }
@@ -102,7 +102,7 @@ public sealed partial class OtHistorySource
         while (true)
         {
             IotDbRows page;
-            try { page = await _client.QueryAsync($"{select}{lower} AND time < {upper} ORDER BY time ASC LIMIT {_pageRows}", true, ct); }
+            try { page = await _client.QueryAsync($"{select}{lower} AND time < {upper} ORDER BY time ASC LIMIT {_pageRows}", true, ct, _pageRows + 1); }
             catch (IotDbException ex) when (ex.IsMissingPath) { yield break; }
 
             foreach (var point in MeasurementPoints(page, _measurements)) yield return point;
@@ -122,7 +122,7 @@ public sealed partial class OtHistorySource
         var seeds = new List<OtParameterPoint>();
         foreach (var m in _measurements)
         {
-            var sql = $"SELECT {m} FROM {device} WHERE time < {_layout.FromEpochMs(fromMs)} ORDER BY time DESC LIMIT {SeedRows}";
+            var sql = $"SELECT {m} FROM {device} WHERE time >= {_client.LookbackFloorRaw} AND time < {_layout.FromEpochMs(fromMs)} ORDER BY time DESC LIMIT {SeedRows}";
             var isMode = _roles.TryGetValue(m, out var role) && role.Trim().Equals("mode", StringComparison.OrdinalIgnoreCase);
             try
             {
