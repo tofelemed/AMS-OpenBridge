@@ -142,9 +142,9 @@ public sealed class BackfillEpisodeRebuilderDbTests : IAsyncLifetime
         return await conn.ExecuteScalarAsync<long>("""
             INSERT INTO analytics.cplm_event_frames (loop_id, window_kind, family, opened_at, closed_at, peak_diagnosis, peak_confidence,
                 severity, window_count, condition_state, qualified_support_ms, support_until, close_reason)
-            VALUES (@Loop, @Kind, @family, @opened, @closed, 'CONFIRMED_' || @family, 0.8, 'HIGH', 1,
-                    CASE WHEN @closed IS NULL THEN 'OPEN' ELSE 'CLOSED' END, 14400000, COALESCE(@closed, @opened),
-                    CASE WHEN @closed IS NULL THEN NULL ELSE 'RECOVERED' END)
+            VALUES (@Loop, @Kind, @family, @opened, @closed::timestamptz, 'CONFIRMED_' || @family, 0.8, 'HIGH', 1,
+                    CASE WHEN @closed::timestamptz IS NULL THEN 'OPEN' ELSE 'CLOSED' END, 14400000, COALESCE(@closed::timestamptz, @opened::timestamptz),
+                    CASE WHEN @closed::timestamptz IS NULL THEN NULL ELSE 'RECOVERED' END)
             RETURNING id
             """, new { Loop, Kind, family, opened = M(opened), closed = closed is { } c ? M(c) : (DateTime?)null });
     }
