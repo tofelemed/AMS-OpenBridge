@@ -170,10 +170,23 @@ builder.Services.AddSingleton<Traverse.CplmApi.Services.InstrumentHealthMirrorWr
 builder.Services.AddSingleton<Traverse.CplmApi.Services.ResponseResultStore>();
 if (config.GetValue("Cplm:ConsumersEnabled", false))
 {
+    // CHG-233: recalculated gate results (purpose BACKFILL) stored / skipped / failed, surfaced by /health
+    builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.BackfillGateStats>();
+    // CHG-235 (final review, minor 8): the condition / response topic guards' drop counters, surfaced by /health
+    builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.BackfillTopicDrops>();
+    // CHG-233 (Task 3.4): the result consumer's last processed gate offset per partition (the backfill monitor waits on it)
+    builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.GateResultsPositions>();
+    // CHG-233 (Task 3.5): IoTDB KPI history of a recalculated row, queued by the result consumer once the row is stored and
+    // written by this background writer (bounded queue; one instance is the queue, the writer and the hosted loop)
+    builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.BackfillKpiHistory>();
+    builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.IBackfillKpiHistory>(sp => sp.GetRequiredService<Traverse.CplmApi.Services.Backfill.BackfillKpiHistory>());
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<Traverse.CplmApi.Services.Backfill.BackfillKpiHistory>());
     builder.Services.AddHostedService<Traverse.CplmApi.BackgroundServices.CplmResultConsumerService>();
     // CHG-102: KPI / verdict history -> IoTDB (own group; LIVE only; offsets only after IoTDB accepted the row).
     builder.Services.AddSingleton<Traverse.CplmApi.BackgroundServices.KpiHistoryStats>();
     builder.Services.AddHostedService<Traverse.CplmApi.BackgroundServices.KpiHistoryConsumerService>();
+    // CHG-235 (Task 4.1): one episode writer per loop and window kind - the frame service and a backfill's episode rebuild
+    builder.Services.AddSingleton(_ => new Traverse.CplmApi.Services.EpisodeWriteGate());
     builder.Services.AddHostedService<Traverse.CplmApi.BackgroundServices.CplmEventFrameService>();
     // v2.5 (Task 1D.5): fast-path condition events -> analytics.condition_event (own single-member group).
     builder.Services.AddHostedService<Traverse.CplmApi.BackgroundServices.CplmConditionConsumerService>();
@@ -182,7 +195,8 @@ if (config.GetValue("Cplm:ConsumersEnabled", false))
     // v2.5 (1G.5): retention by record class (daily; pinned evidence never expires).
     builder.Services.AddHostedService<Traverse.CplmApi.Services.EvidenceRetentionSweeper>();
     // CHG-033: the plant's partitioned result tables - next days created, days past retention_policy dropped
-    // (FeaturePartitions; a no-op on the lab's hypertables). Cplm:Partitions:Enabled=false turns it off.
+    // (FeaturePartitions; a no-op on the lab's hypertables). Cplm:Partitions:Enabled=false turns the partition work off;
+    // CHG-233: the same pass deletes replaced-result revisions older than 90 days, which keeps running either way.
     builder.Services.Configure<Traverse.CplmApi.Services.FeaturePartitionOptions>(
         config.GetSection(Traverse.CplmApi.Services.FeaturePartitionOptions.SectionName));
     builder.Services.AddHostedService<Traverse.CplmApi.BackgroundServices.FeaturePartitionMaintenance>();
@@ -202,6 +216,20 @@ if (config.GetValue("Cplm:ConsumersEnabled", false))
     // CHG-102 Phase 5c: the on-demand job's status records -> analytics.analysis_run (own group, single member;
     // Cplm:OnDemand:Enabled=false leaves it idle).
     builder.Services.AddHostedService<Traverse.CplmApi.BackgroundServices.EvaluationStatusConsumerService>();
+    // CHG-233 (data-gap backfill, Task 3.4): a LOADED backfill starts the bounded recalculation (run events in: own group
+    // traverse-cpa-cplm-backfill-runs, single member; RECALCULATING / DONE / FAILED out); the monitor follows the Flink job.
+    // Cplm:Backfill:Enabled=false leaves both idle.
+    builder.Services.Configure<Traverse.CplmApi.Services.Backfill.BackfillRecalcOptions>(
+        config.GetSection(Traverse.CplmApi.Services.Backfill.BackfillRecalcOptions.SectionName));
+    builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.IBackfillRunEventPublisher, Traverse.CplmApi.Services.Backfill.KafkaBackfillRunEventPublisher>();
+    builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.IBackfillRecalcStore, Traverse.CplmApi.Services.Backfill.BackfillRecalcStore>();
+    builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.BackfillRecalcStarter>();
+    builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.IGateResultsEndOffsets, Traverse.CplmApi.Services.Backfill.KafkaGateResultsEndOffsets>();
+    // CHG-235 (Task 4.1): after DONE the monitor rebuilds the episodes of the recalculated range (fill-gaps: extend or split)
+    builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.IBackfillEpisodeStore, Traverse.CplmApi.Services.Backfill.BackfillEpisodeStore>();
+    builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.BackfillEpisodeRebuilder>();
+    builder.Services.AddHostedService<Traverse.CplmApi.BackgroundServices.BackfillRunEventConsumer>();
+    builder.Services.AddHostedService<Traverse.CplmApi.BackgroundServices.BackfillRecalcMonitor>();
 }
 
 // CHG-032: shelves end when their expiry passes (SHELVED -> EXPIRED once a minute), consumers or not.
@@ -298,7 +326,24 @@ app.MapGet("/health", async (
         var khStats = sp.GetService<Traverse.CplmApi.BackgroundServices.KpiHistoryStats>();
         // v2.5 (1G.3, NR-058): projection lag per consumer (persist time - record timestamp).
         object? LagOf(string name) { var l = beats.Lag(name); return l is null ? null : new { lastMs = l.Value.Last, maxMsThisMinute = l.Value.MaxThisMinute }; }
-        var results = new { state = r.State, phase = r.Phase, heartbeatAgeSeconds = r.AgeSeconds, projectionLag = LagOf("results") };
+        // CHG-233: recalculated gate results this process stored, skipped or could not store (failed = lost, repeat the run)
+        var bf = sp.GetService<Traverse.CplmApi.Services.Backfill.BackfillGateStats>();
+        var bh = sp.GetService<Traverse.CplmApi.Services.Backfill.BackfillKpiHistory>();
+        var results = new
+        {
+            state = r.State, phase = r.Phase, heartbeatAgeSeconds = r.AgeSeconds, projectionLag = LagOf("results"),
+            backfill = bf is null ? null : new
+            {
+                inserted = bf.Inserted, replaced = bf.Replaced, skipped = bf.Skipped, failed = bf.Failed,
+                // final review: unchanged (B-I2), kept out on assumed quality (C-I3), dropped without a run id (minor a)
+                unchanged = bf.Unchanged, keptAssumedQuality = bf.KeptAssumedQuality, droppedNoRun = bf.DroppedNoRun,
+                lastRunId = bf.LastRunId, lastFailureUtc = bf.LastFailureUtc, lastFailure = bf.LastFailure,
+                // CHG-233 (Task 3.5): their IoTDB KPI history points (failed = IoTDB keeps the earlier point; not retried)
+                historyWritten = bf.HistoryWritten, historyFailed = bf.HistoryFailed, historyQueued = bh?.Queued,
+                historyPausedUntil = bh is { } h && h.PausedUntil > DateTimeOffset.UtcNow ? h.PausedUntil : (DateTimeOffset?)null,
+                lastHistoryFailureUtc = bf.LastHistoryFailureUtc, lastHistoryFailure = bf.LastHistoryFailure
+            }
+        };
         var frames = new { state = f.State, phase = f.Phase, heartbeatAgeSeconds = f.AgeSeconds };
         var evidence = new { state = e.State, phase = e.Phase, heartbeatAgeSeconds = e.AgeSeconds, projectionLag = LagOf("evidence") };
         var health = new { state = hl.State, phase = hl.Phase, heartbeatAgeSeconds = hl.AgeSeconds, projectionLag = LagOf("health") };
@@ -330,7 +375,8 @@ app.MapGet("/health", async (
             enabled = ea.Enabled, installed = ea.Installed, lastPassUtc = ea.LastPassUtc, pendingSets = ea.PendingSets, behind = ea.Behind,
             archivedSets = ea.ArchivedSets, archivedArtifacts = ea.ArchivedArtifacts, missingArtifacts = ea.MissingArtifacts,
             lateArtifacts = ea.LateArtifacts, lostToSweep = ea.LostToSweep, packBytes = ea.PackBytes, sourceBytes = ea.SourceBytes,
-            archiveBytes = ea.ArchiveBytes, lastError = ea.LastError, traces
+            archiveBytes = ea.ArchiveBytes, lastError = ea.LastError, traces,
+            backfillAdded = ea.BackfillAdded, backfillReplaced = ea.BackfillReplaced   // CHG-233: recalculated sets
         };
         // STR-06: a partition split means another member is persisting half the
         // windows. The heartbeat cannot see this — both members look "RUNNING".
@@ -351,6 +397,8 @@ app.MapGet("/health", async (
                 response,
                 kpiHistory,
                 evidenceArchive,
+                // CHG-235 (final review, minor 8): misplaced records dropped by the condition / response topic guards
+                backfillTopicDrops = sp.GetService<Traverse.CplmApi.Services.Backfill.BackfillTopicDrops>()?.Snapshot(),
                 groupSplitDetected = guard.SplitDetected,
                 groupSplitDetail = guard.SplitDetail
             }

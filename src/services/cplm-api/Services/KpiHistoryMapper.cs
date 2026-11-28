@@ -18,6 +18,7 @@ public sealed record KpiHistoryPoint(
 ///
 /// LIVE only: a SHADOW / REPLAY / recompute result has the same window end as the live one,
 /// and IoTDB keys a point by timestamp — writing it would silently overwrite the live point.
+/// CHG-233: except a recalculated result cplm-api stored as the official row (MapRecalculated, BackfillKpiHistory).
 ///
 /// v2 (IotDb:Layout = v2, infra/docker/iotdb-layout-v2.sh): device
 /// &lt;KpiDatabase|ShortKpiDatabase&gt;.&lt;family&gt;.&lt;loop&gt;, fields EXACTLY the template's
@@ -78,7 +79,27 @@ public static class KpiHistoryMapper
         var source = GetString(root, "calculation_source") ?? "flink";
         if (!purpose.Equals("LIVE", StringComparison.OrdinalIgnoreCase) || !source.Equals("flink", StringComparison.OrdinalIgnoreCase))
         { skipReason = $"not live ({purpose}/{source})"; return null; }
+        return MapAny(kind, root, opts, out skipReason);
+    }
 
+    /// <summary>
+    /// CHG-233 (data-gap backfill, Task 3.5): a recalculated gate result (purpose BACKFILL, source flink) that cplm-api has
+    /// just stored as the official row of its window (BackfillGateWriter: inserted or replaced). Same device, fields and
+    /// timestamp (the window end) as the live point, so it overwrites the earlier value there. Never called for a row that
+    /// was skipped; the KPI history consumer keeps refusing BACKFILL messages (it reads them before that decision).
+    /// </summary>
+    public static KpiHistoryPoint? MapRecalculated(JsonElement root, IotDbWriteOptions opts, out string? skipReason)
+    {
+        var purpose = GetString(root, "purpose") ?? "";
+        var source = GetString(root, "calculation_source") ?? "flink";
+        if (!purpose.Equals("BACKFILL", StringComparison.OrdinalIgnoreCase) || !source.Equals("flink", StringComparison.OrdinalIgnoreCase))
+        { skipReason = $"not recalculated ({purpose}/{source})"; return null; }
+        return MapAny(KpiResultKind.Gate, root, opts, out skipReason);
+    }
+
+    private static KpiHistoryPoint? MapAny(KpiResultKind kind, JsonElement root, IotDbWriteOptions opts, out string? skipReason)
+    {
+        skipReason = null;
         var loopId = GetString(root, "loop_id") ?? GetString(root, "tagId");
         if (string.IsNullOrWhiteSpace(loopId)) { skipReason = "no loop_id"; return null; }
         if (!(root.TryGetProperty("windowEndMs", out var p) && p.TryGetInt64(out var endMs) && endMs > 0))

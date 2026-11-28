@@ -20,8 +20,9 @@ public sealed class AnalysisRunStore
         _logger = logger;
     }
 
+    /// <param name="extra">CHG-233: further manifest entries (a BACKFILL run's mode and backfill; BackfillManifestKeys).</param>
     public async Task InsertAsync(Guid id, string loopId, string purpose, string? createdBy, string? idempotencyKey,
-        ReconstructionTarget? reconstruct, CancellationToken ct, string? source = null)
+        ReconstructionTarget? reconstruct, CancellationToken ct, string? source = null, IReadOnlyDictionary<string, object?>? extra = null)
     {
         await using var conn = await _dataSource.OpenConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
@@ -43,6 +44,7 @@ public sealed class AnalysisRunStore
         }
         // CHG-099 (SME review 2 #18): where the rebuilt arrays were read from (iotdb = historian, kafka = samples topic)
         if (source is not null) manifest["source"] = source.ToLowerInvariant();
+        if (extra is not null) foreach (var (key, value) in extra) manifest[key] = value;
         cmd.Parameters.AddWithValue("manifest", JsonSerializer.Serialize(manifest));
         await cmd.ExecuteNonQueryAsync(ct);
     }

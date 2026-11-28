@@ -19,6 +19,15 @@ public sealed class EvidenceArchiveOptions
     public int LockTimeoutSeconds { get; set; } = 5;
     /// <summary>The sweeper's TRANSIENT lifetime (Cplm:EvidenceTransientHours); a pending set this close to it is "at risk".</summary>
     public int TransientHours { get; set; } = 6;
+    /// <summary>CHG-233: passes a recalculated (BACKFILL) set waits for its run's gate result to become the official row before
+    /// it is dropped unarchived (12 x the 5-min interval = 1 h; the result consumer stores the rows in arrival order).</summary>
+    public int BackfillResultWaitPasses { get; set; } = 12;
+    /// <summary>CHG-233 (re-review NB1): most recalculated sets probed in one pass (decided, or found still waiting for their
+    /// gate row). Waiting sets no longer use the MaxSetsPerPass pack budget, so this bounds the pass instead. 5000 probes cover
+    /// the ~3-4k boundary sets of a 7-day plant-wide recalculation in one pass; a probe is a few indexed point reads (the
+    /// archive row, its pin, its pack index, the run mode, the window's gate row), so a full pass stays within seconds to a
+    /// few tens of seconds of the 5-min interval. Floor 1.</summary>
+    public int BackfillMaxProbesPerPass { get; set; } = 5000;
 
     /// <summary>CHG-102 Phase 5b-2: raw-sample columns proven bit-identical to the loop's historian series are archived as a
     /// verified reference instead of their bytes (Cplm:EvidenceArchive:TraceReferences; false = every artifact verbatim, cpax1).
@@ -76,4 +85,14 @@ public sealed class EvidenceArchiveStats
 
     public void OnLate(long n) => Interlocked.Add(ref _late, n);
     public void OnLost(long n) => Interlocked.Add(ref _lost, n);
+
+    // CHG-233: recalculated boundary sets (purpose BACKFILL) archived where the boundary had none, or over an incomplete set
+    private long _backfillAdded, _backfillReplaced;
+    public long BackfillAdded => Interlocked.Read(ref _backfillAdded);
+    public long BackfillReplaced => Interlocked.Read(ref _backfillReplaced);
+    public void OnBackfill(int added, int replaced)
+    {
+        Interlocked.Add(ref _backfillAdded, added);
+        Interlocked.Add(ref _backfillReplaced, replaced);
+    }
 }

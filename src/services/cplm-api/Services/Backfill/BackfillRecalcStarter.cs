@@ -1,0 +1,78 @@
+namespace Traverse.CplmApi.Services.Backfill;
+
+/// <summary>
+/// CHG-233 (data-gap backfill, Task 3.4) - plans a backfill's recalculation from the database (loops, persistence history,
+/// applied deployments, stored windows) and submits its segments ONE AT A TIME: the run-event consumer submits the first, the
+/// monitor the next once the previous job has finished. One bounded job at a time keeps the cluster's free slots for the
+/// streaming jobs (each configuration deployment inside the range gives a backfill another segment). Across backfills too
+/// (final review B-I1): a backfill LOADED while another one is open waits in BackfillRecalcQueue.
+/// CHG-233 (3.4b): every segment is split into chunks of at most Cplm:Backfill:MaxMarkHoursPerJob hours of marks, one job
+/// each, submitted in the same one-at-a-time order (a submission = one (segment, chunk), one analysis run).
+/// Planning is deterministic for one LOADED event (it plans as of the event's time), so segment and chunk numbers stay the same.
+/// </summary>
+public sealed class BackfillRecalcStarter
+{
+    private readonly IBackfillRecalcStore _store;
+    private readonly ICplmRecomputeService _recompute;
+    private readonly IBackfillRunEventPublisher _publisher;
+    private readonly IReadOnlyList<string> _windowKinds;
+    private readonly int _maxMarkHoursPerJob;
+    private readonly ILogger<BackfillRecalcStarter> _logger;
+
+    public BackfillRecalcStarter(IBackfillRecalcStore store, ICplmRecomputeService recompute, IBackfillRunEventPublisher publisher,
+        Microsoft.Extensions.Options.IOptions<BackfillRecalcOptions> options, ILogger<BackfillRecalcStarter> logger)
+    {
+        _store = store;
+        _recompute = recompute;
+        _publisher = publisher;
+        // the live Fusion job's fuse-window-kinds (Cplm:Backfill:WindowKinds, default 12h,24h): the only kinds a gate result has
+        _windowKinds = options.Value.Kinds;
+        // 3.4b: the job holds each loop's whole read range in memory - at most this many hours of marks per job
+        _maxMarkHoursPerJob = options.Value.MaxMarkHoursPerJob;
+        _logger = logger;
+    }
+
+    public async Task<BackfillRecalcPlan> PlanAsync(BackfillRunInfo info, CancellationToken ct)
+    {
+        var requested = info.LoopIds.Distinct(StringComparer.Ordinal).ToList();
+        var loops = requested.Count == 0 ? Array.Empty<BackfillLoop>() : await _store.LoopsAsync(requested, ct);
+        if (loops.Count < requested.Count)
+            _logger.LogWarning("Backfill {Backfill}: {Missing} of {Requested} loop(s) are not registered and are not recalculated: {Loops}",
+                info.BackfillId, requested.Count - loops.Count, requested.Count,
+                string.Join(", ", requested.Except(loops.Select(l => l.LoopId), StringComparer.Ordinal).Take(20)));
+        var ids = loops.Select(l => l.LoopId).ToList();
+        var p = ids.Count == 0 ? 0 : await _store.PersistenceWindowsAsync(ids, ct);
+        var window = BackfillRecalcPlanner.Window(info.FromMs, info.ToMs, info.PlanAtMs, p);
+        if (window.HistorianOnly || window.Empty || ids.Count == 0)
+            return BackfillRecalcPlanner.Plan(info, loops, p, BackfillBundleHistory.None, Array.Empty<StoredGateWindow>(), _windowKinds,
+                _maxMarkHoursPerJob);
+        var bundles = await _store.BundlesAsync(loops.Select(l => l.Site).Distinct(StringComparer.Ordinal).ToList(), window.LastMarkMs, ct);
+        var stored = await _store.StoredWindowsAsync(ids, _windowKinds, window.FirstMarkMs, window.LastMarkMs, ct);
+        return BackfillRecalcPlanner.Plan(info, loops, p, bundles, stored, _windowKinds, _maxMarkHoursPerJob);
+    }
+
+    /// <summary>Submits the first (segment, chunk) with work that has no run yet; null when none is left. A refused submission
+    /// throws InvalidOperationException (the run is then marked SUBMIT_FAILED by the core path).</summary>
+    public async Task<CplmRecomputeHandle?> SubmitNextAsync(BackfillRecalcPlan plan, IReadOnlySet<(int Segment, int Chunk)> registered,
+        CancellationToken ct)
+    {
+        var position = -1;
+        for (var i = 0; i < plan.Segments.Count && position < 0; i++)
+            if (plan.Segments[i].HasWork && !registered.Contains(plan.Segments[i].Part)) position = i;
+        if (position < 0) return null;
+        var next = plan.Segments[position];
+        var handle = (await _recompute.StartBackfillRecalcAsync(plan with { Segments = new[] { next } }, ct)).FirstOrDefault();
+        _logger.LogInformation(
+            "Backfill {Backfill}: recalculation part {Part} of {Parts} submitted (segment {Segment}, chunk {Chunk}) - {Loops} loop(s), marks {First:o} .. {Last:o}, read from {ReadFrom:o}, {Targets} window(s), bundle {Bundle}, job {Job}",
+            plan.Info.BackfillId, position + 1, plan.Segments.Count, next.Index, next.Chunk, next.Loops.Count,
+            DateTimeOffset.FromUnixTimeMilliseconds(next.FirstMarkMs), DateTimeOffset.FromUnixTimeMilliseconds(next.LastMarkMs),
+            DateTimeOffset.FromUnixTimeMilliseconds(next.ReadFromMs),
+            next.Targets is null ? "every" : next.TargetCount.ToString(), next.BundleHash ?? "none", handle?.JobId);
+        return handle;
+    }
+
+    /// <summary>cplm-api's run event (origin cplm-api). The counts go on DONE only.</summary>
+    public Task PublishAsync(BackfillRunInfo info, string state, DateTimeOffset at, CancellationToken ct,
+        long? resultsUpdated = null, long? daysUpdated = null, string? error = null) =>
+        _publisher.PublishAsync(info.Event(state, at) with { ResultsUpdated = resultsUpdated, DaysUpdated = daysUpdated, Error = error }, ct);
+}

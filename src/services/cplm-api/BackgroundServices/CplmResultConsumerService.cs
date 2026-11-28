@@ -48,6 +48,8 @@ public sealed class CplmResultConsumerService : BackgroundService
     private readonly Traverse.CplmApi.Services.FeaturePartitionOptions _partitions;
     private readonly Traverse.CplmApi.Services.ConsumerHeartbeat _heartbeat;
     private readonly Traverse.CplmApi.Services.SingleMemberGuard _guard;
+    private readonly Traverse.CplmApi.Services.Backfill.BackfillGateWriter _backfill;
+    private readonly Traverse.CplmApi.Services.Backfill.GateResultsPositions _positions;
     private readonly IConsumer<string, string> _consumer;
 
     public CplmResultConsumerService(
@@ -57,7 +59,10 @@ public sealed class CplmResultConsumerService : BackgroundService
         IOptions<Traverse.CplmApi.Services.FeaturePartitionOptions> partitionOptions,
         Traverse.CplmApi.Services.ConsumerHeartbeat heartbeat,
         Traverse.CplmApi.Services.SingleMemberGuard guard,
-        [FromKeyedServices("cplm")] NpgsqlDataSource dataSource)
+        Traverse.CplmApi.Services.Backfill.BackfillGateStats backfillStats,
+        Traverse.CplmApi.Services.Backfill.GateResultsPositions positions,
+        [FromKeyedServices("cplm")] NpgsqlDataSource dataSource,
+        Traverse.CplmApi.Services.Backfill.IBackfillKpiHistory? backfillHistory = null)   // CHG-233: KPI history of stored rows
     {
         _logger = logger;
         _dataSource = dataSource;
@@ -65,6 +70,8 @@ public sealed class CplmResultConsumerService : BackgroundService
         _partitions = partitionOptions.Value;
         _heartbeat = heartbeat;
         _guard = guard;
+        _backfill = new Traverse.CplmApi.Services.Backfill.BackfillGateWriter(logger, backfillStats, history: backfillHistory);
+        _positions = positions;
 
         var config = new ConsumerConfig
         {
@@ -128,7 +135,7 @@ public sealed class CplmResultConsumerService : BackgroundService
                 if (result == null) continue;
 
                 var json = result.Message.Value;
-                if (string.IsNullOrWhiteSpace(json)) { _consumer.StoreOffset(result); continue; }
+                if (string.IsNullOrWhiteSpace(json)) { _consumer.StoreOffset(result); TrackGatePosition(result); continue; }
 
                 var topic = result.Topic;
                 bool persisted;
@@ -146,6 +153,7 @@ public sealed class CplmResultConsumerService : BackgroundService
                 if (persisted)
                 {
                     _consumer.StoreOffset(result);
+                    TrackGatePosition(result);
                     _heartbeat.ReportLag("results", (long)(DateTimeOffset.UtcNow - result.Message.Timestamp.UtcDateTime).TotalMilliseconds);
                 }
             }
@@ -164,6 +172,13 @@ public sealed class CplmResultConsumerService : BackgroundService
         }
 
         _consumer.Close();
+    }
+
+    /// <summary>CHG-233 (Task 3.4): a gate record this consumer is done with (offset stored). The backfill monitor waits for
+    /// these positions to pass the end offsets taken when a recalculation job finished. Bookkeeping only.</summary>
+    private void TrackGatePosition(ConsumeResult<string, string> result)
+    {
+        if (result.Topic == _options.GateResultsTopic) _positions.Record(result.Partition.Value, result.Offset.Value);
     }
 
     // ── Gate results ─────────────────────────────────────────────────────────
@@ -193,6 +208,15 @@ public sealed class CplmResultConsumerService : BackgroundService
         {
             _logger.LogError("Gate result with missing/invalid windowEndMs skipped (loop {LoopId}): {Snippet}",
                 loopId, Snippet(json));
+            return true;
+        }
+
+        // CHG-233: a recalculated row (purpose BACKFILL) is mapped onto the LIVE row of its window - inserted, replaced in
+        // place with a revision, or skipped, in one transaction (Services/Backfill/BackfillGateRule.cs). A row the database
+        // refuses is logged and counted there (/health) and never thrown here: the offset advances deliberately.
+        if (Traverse.CplmApi.Services.Backfill.BackfillGateRule.IsBackfill(GetString(root, "purpose")))
+        {
+            await _backfill.PersistAsync(_dataSource, root, loopId, json, ct);
             return true;
         }
 
@@ -253,7 +277,8 @@ public sealed class CplmResultConsumerService : BackgroundService
             WHERE EXCLUDED.sample_count >= analytics.cplm_gate_results.sample_count
             """;
 
-    private static void BindGateParameters(NpgsqlCommand cmd, JsonElement root, string loopId, string json)
+    /// <summary>Internal: CHG-233 binds the same parameters for a recalculated row (BackfillGateWriter).</summary>
+    internal static void BindGateParameters(NpgsqlCommand cmd, JsonElement root, string loopId, string json)
     {
         cmd.Parameters.AddWithValue("loopId", loopId);
         cmd.Parameters.AddWithValue("windowKind", (object?)GetString(root, "window_kind") ?? "24h");

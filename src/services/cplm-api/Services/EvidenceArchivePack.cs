@@ -165,6 +165,28 @@ public static class EvidenceArchivePack
         return result;
     }
 
+    /// <summary>CHG-233: "CPAX" | version | index length - what <see cref="IndexLength"/> reads.</summary>
+    public const int HeaderBytes = 9;
+
+    /// <summary>CHG-233: the index length from a pack's first <see cref="HeaderBytes"/> (the index follows them).</summary>
+    public static int IndexLength(ReadOnlySpan<byte> header)
+    {
+        if (header.Length < HeaderBytes || !header[..4].SequenceEqual(Magic)) throw new InvalidDataException("not a cpax pack");
+        if (header[4] != Version && header[4] != Version2) throw new InvalidDataException($"cpax version {header[4]} is not supported");
+        return System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(header[5..HeaderBytes]);
+    }
+
+    /// <summary>CHG-233: the manifests of a pack from its header and index alone - no chunk byte is read or checked (the
+    /// archiver reads an archived set's case this way: two substring reads instead of the whole pack).</summary>
+    public static List<ArchivedManifest> IndexManifests(ReadOnlySpan<byte> header, byte[] index)
+    {
+        IndexLength(header);
+        var json = Unbrotli(index);
+        return header[4] == Version2
+            ? (JsonSerializer.Deserialize<List<IndexEntry2>>(json, Json) ?? new()).Select(e => e.M).ToList()
+            : (JsonSerializer.Deserialize<List<IndexEntry>>(json, Json) ?? new()).Select(e => e.M).ToList();
+    }
+
     /// <summary>The chunk checksums a manifest declares (its chunk_sha256 jsonb text).</summary>
     public static string[] ChunkShas(string? chunkSha256Json) =>
         string.IsNullOrWhiteSpace(chunkSha256Json) ? Array.Empty<string>()

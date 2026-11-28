@@ -172,6 +172,7 @@ public sealed class GateMatrixProjectionTests
             "loopId", "windowKind", "windowStart", "windowEnd", "sampleCount", "diagnosis", "severity", "confidence",
             "gates", "methodRunIds", "bundleHash", "resultRevision", "observabilityFlags", "familyDisqualifiers",
             "insufficientEvidenceReason", "methodEligibility", "metrics", "computedAt", "jarSha256",
+            "recalculatedAt",   // CHG-233: null unless the window was calculated again after a backfill
         });
         foreach (var name in new[] { "loopId", "windowKind", "windowEnd", "diagnosis", "methodRunIds", "observabilityFlags", "bundleHash" })
             summary.GetProperty(name).GetRawText().Should().Be(full.GetProperty(name).GetRawText(), name);

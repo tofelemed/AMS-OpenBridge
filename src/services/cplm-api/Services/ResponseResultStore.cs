@@ -4,18 +4,30 @@
 // VALIDATED when the job validated it on an independent event). cplm-api never recomputes a
 // metric. Idempotent on event_id / (method_run_id, quantity_id); a re-delivered result updates
 // the same rows. Pure DB writer, no Kafka.
+// CHG-235 (data-gap backfill, Task 4.2 Part B): a record with purpose BACKFILL (an event the bounded recalculation captured
+// over a gap) goes to BackfillResponseWriter instead: stored once as LIVE with its run id, replacing the live event the gap
+// censored; every other purpose takes the path below unchanged.
 using System.Text.Json;
 using Dapper;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using NpgsqlTypes;
+using Traverse.CplmApi.Services.Backfill;
 
 namespace Traverse.CplmApi.Services;
 
 public sealed class ResponseResultStore
 {
     private readonly NpgsqlDataSource _db;
+    private readonly ILogger _logger;
+    private readonly BackfillResponseWriter _backfill;
 
-    public ResponseResultStore([FromKeyedServices("cplm")] NpgsqlDataSource db) => _db = db;
+    public ResponseResultStore([FromKeyedServices("cplm")] NpgsqlDataSource db, ILogger<ResponseResultStore>? logger = null)
+    {
+        _db = db;
+        _logger = logger ?? NullLogger<ResponseResultStore>.Instance;
+        _backfill = new BackfillResponseWriter(_logger);
+    }
 
     private static string? S(JsonElement e, string n) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
@@ -25,7 +37,8 @@ public sealed class ResponseResultStore
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.Number ? p.GetDouble() : null;
     private static Guid? G(string? s) => Guid.TryParse(s, out var g) ? g : null;
 
-    /// <summary>Returns false when the record is not a G12Result (not JSON, or no method_run_id / event_id).</summary>
+    /// <summary>Returns false when the record is not a G12Result (not JSON, or no method_run_id / event_id). A BACKFILL record
+    /// returns true when stored or deliberately skipped (CHG-235).</summary>
     public async Task<bool> ApplyAsync(string json, CancellationToken ct)
     {
         JsonElement root;
@@ -33,32 +46,79 @@ public sealed class ResponseResultStore
         var eventId = G(S(root, "event_id"));
         var methodRunId = G(S(root, "method_run_id"));
         if (eventId is null || methodRunId is null || root.ValueKind != JsonValueKind.Object) return false;
+        if (BackfillGateRule.IsBackfill(S(root, "purpose")))
+        {
+            await _backfill.PersistAsync(_db, root, json, eventId.Value, methodRunId.Value, ct);
+            return true;
+        }
+
+        await using var conn = await _db.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        if (await WriteRowsAsync(conn, tx, root, json, eventId.Value, methodRunId.Value, S(root, "purpose") ?? "LIVE", ct))
+            await tx.CommitAsync(ct);
+        else
+            _logger.LogInformation("Live record of response event {Event} (censored by a gap) kept out: the event was recalculated after a backfill",
+                eventId.Value);
+        return true;
+    }
+
+    /// <summary>The event row. CHG-235: the ON CONFLICT update is guarded (<see cref="BackfillResponseRule.LiveUpsertGuard"/>) so a
+    /// late live record censored by the gap never overwrites an event a recalculation stored.</summary>
+    internal const string UpsertSql = $"""
+        INSERT INTO analytics.response_event
+            (event_id, loop_id, method_run_id, event_type, path_id, t0_ms, t_end_ms, capture_state, censor_reason, evaluation_state,
+             eligibility, finding, model_state, purpose, analysis_run_id, bundle_hash, context_revision, result_revision, dataset_hash,
+             source_commit, jar_sha256, result, emitted_at_ms)
+        VALUES (@event, @loop, @run, @type, @path, @t0, @tEnd, @capture, @censor, @eval, @elig, @finding, @modelState, @purpose, @analysisRun,
+                @bundle, @ctxRev, @resRev, @dataset, @commit, @jar, @result, @emitted)
+        ON CONFLICT (event_id) DO UPDATE SET
+            method_run_id = EXCLUDED.method_run_id, t_end_ms = EXCLUDED.t_end_ms, capture_state = EXCLUDED.capture_state,
+            censor_reason = EXCLUDED.censor_reason, evaluation_state = EXCLUDED.evaluation_state, eligibility = EXCLUDED.eligibility,
+            finding = EXCLUDED.finding, model_state = EXCLUDED.model_state, result_revision = EXCLUDED.result_revision,
+            dataset_hash = EXCLUDED.dataset_hash, source_commit = EXCLUDED.source_commit, jar_sha256 = EXCLUDED.jar_sha256,
+            result = EXCLUDED.result, emitted_at_ms = EXCLUDED.emitted_at_ms
+        WHERE {BackfillResponseRule.LiveUpsertGuard}
+        """;
+
+    /// <summary>
+    /// The model row. created_at is the time every model reader orders by (as-of list, review shortlist, retention keep sets,
+    /// latest validated dead time): now() for a live model; CHG-235 (coordinator ruling 2) the event end for a model built from
+    /// a recalculated event, so it sorts by data time and never becomes "the newest" for being written late. A re-delivery
+    /// never moves a model in time (created_at is not updated).
+    /// </summary>
+    internal const string ModelUpsertSql = """
+        INSERT INTO analytics.system_model
+            (model_id, loop_id, path_id, family, parameters, estimator, training_support, validation_support, model_state,
+             context_revision, created_from_event, method_run_id, bundle_hash, controller_snapshot_id, created_at)
+        VALUES (@id, @loop, @path, @family, @params::jsonb, @estimator, @train::jsonb, @valid::jsonb, @state, @ctxRev, @event, @run, @bundle, @snapshot,
+                COALESCE(to_timestamp(@createdAtMs::float8 / 1000), now()))
+        ON CONFLICT (model_id) DO UPDATE SET
+            parameters = EXCLUDED.parameters, estimator = EXCLUDED.estimator, validation_support = EXCLUDED.validation_support,
+            controller_snapshot_id = COALESCE(EXCLUDED.controller_snapshot_id, analytics.system_model.controller_snapshot_id),
+            -- a review decision (revision > 1) is server-owned and never overwritten by a re-delivered job result
+            model_state = CASE WHEN analytics.system_model.revision > 1 THEN analytics.system_model.model_state ELSE EXCLUDED.model_state END
+        """;
+
+    /// <summary>
+    /// The event, its quantities, its controller snapshot and its model, inside the caller's transaction. <paramref name="result"/>
+    /// is the stored result (the record as received, or CHG-235's stamped copy); <paramref name="purpose"/> the stored purpose.
+    /// False (nothing written) when the upsert guard kept the record out. <paramref name="modelCreatedAtMs"/>: the time a new model
+    /// row is dated by (CHG-235: a recalculated event's end); null = now(), as every live model.
+    /// </summary>
+    internal static async Task<bool> WriteRowsAsync(NpgsqlConnection conn, NpgsqlTransaction tx, JsonElement root, string result,
+        Guid eventId, Guid methodRunId, string purpose, CancellationToken ct, long? modelCreatedAtMs = null)
+    {
         var loopId = S(root, "loop_id") ?? "";
         var pathId = S(root, "path_id") ?? "";
         var subgates = root.TryGetProperty("subgates", out var sg) ? sg : default;
         var b = subgates.ValueKind == JsonValueKind.Object && subgates.TryGetProperty("B", out var sb) ? sb : default;
         var bOut = b.ValueKind == JsonValueKind.Object && b.TryGetProperty("outputs", out var bo) ? bo : default;
 
-        await using var conn = await _db.OpenConnectionAsync(ct);
-        await using var tx = await conn.BeginTransactionAsync(ct);
-        await using (var cmd = new NpgsqlCommand("""
-            INSERT INTO analytics.response_event
-                (event_id, loop_id, method_run_id, event_type, path_id, t0_ms, t_end_ms, capture_state, censor_reason, evaluation_state,
-                 eligibility, finding, model_state, purpose, analysis_run_id, bundle_hash, context_revision, result_revision, dataset_hash,
-                 source_commit, jar_sha256, result, emitted_at_ms)
-            VALUES (@event, @loop, @run, @type, @path, @t0, @tEnd, @capture, @censor, @eval, @elig, @finding, @modelState, @purpose, @analysisRun,
-                    @bundle, @ctxRev, @resRev, @dataset, @commit, @jar, @result, @emitted)
-            ON CONFLICT (event_id) DO UPDATE SET
-                method_run_id = EXCLUDED.method_run_id, t_end_ms = EXCLUDED.t_end_ms, capture_state = EXCLUDED.capture_state,
-                censor_reason = EXCLUDED.censor_reason, evaluation_state = EXCLUDED.evaluation_state, eligibility = EXCLUDED.eligibility,
-                finding = EXCLUDED.finding, model_state = EXCLUDED.model_state, result_revision = EXCLUDED.result_revision,
-                dataset_hash = EXCLUDED.dataset_hash, source_commit = EXCLUDED.source_commit, jar_sha256 = EXCLUDED.jar_sha256,
-                result = EXCLUDED.result, emitted_at_ms = EXCLUDED.emitted_at_ms
-            """, conn, tx))
+        await using (var cmd = new NpgsqlCommand(UpsertSql, conn, tx))
         {
-            cmd.Parameters.AddWithValue("event", eventId.Value);
+            cmd.Parameters.AddWithValue("event", eventId);
             cmd.Parameters.AddWithValue("loop", loopId);
-            cmd.Parameters.AddWithValue("run", methodRunId.Value);
+            cmd.Parameters.AddWithValue("run", methodRunId);
             cmd.Parameters.AddWithValue("type", S(bOut, "event_type") ?? "UNKNOWN");
             cmd.Parameters.AddWithValue("path", pathId);
             cmd.Parameters.AddWithValue("t0", L(root, "window_start_ms") ?? 0L);
@@ -69,7 +129,7 @@ public sealed class ResponseResultStore
             cmd.Parameters.AddWithValue("elig", S(root, "eligibility") ?? "UNKNOWN");
             cmd.Parameters.AddWithValue("finding", S(root, "finding") ?? "NONE");
             cmd.Parameters.AddWithValue("modelState", S(root, "model_state") ?? "NONE");
-            cmd.Parameters.AddWithValue("purpose", S(root, "purpose") ?? "LIVE");
+            cmd.Parameters.AddWithValue("purpose", purpose);
             cmd.Parameters.AddWithValue("analysisRun", (object?)G(S(root, "analysis_run_id")) ?? DBNull.Value);
             cmd.Parameters.AddWithValue("bundle", S(root, "bundle_hash") ?? "legacy");
             cmd.Parameters.AddWithValue("ctxRev", (int)(L(root, "context_revision") ?? 0));
@@ -77,9 +137,9 @@ public sealed class ResponseResultStore
             cmd.Parameters.AddWithValue("dataset", (object?)S(root, "dataset_hash") ?? DBNull.Value);
             cmd.Parameters.AddWithValue("commit", (object?)S(root, "sourceCommit") ?? DBNull.Value);
             cmd.Parameters.AddWithValue("jar", (object?)S(root, "jarSha256") ?? DBNull.Value);
-            cmd.Parameters.Add(new NpgsqlParameter("result", NpgsqlDbType.Jsonb) { Value = json });
+            cmd.Parameters.Add(new NpgsqlParameter("result", NpgsqlDbType.Jsonb) { Value = result });
             cmd.Parameters.AddWithValue("emitted", (object?)L(root, "emitted_at_ms") ?? DBNull.Value);
-            await cmd.ExecuteNonQueryAsync(ct);
+            if (await cmd.ExecuteNonQueryAsync(ct) == 0) return false;   // CHG-235: kept out by the guard, nothing else written
         }
 
         if (root.TryGetProperty("metrics", out var metrics) && metrics.ValueKind == JsonValueKind.Array)
@@ -98,7 +158,7 @@ public sealed class ResponseResultStore
                         support_from_ms = EXCLUDED.support_from_ms, support_to_ms = EXCLUDED.support_to_ms, config_hash = EXCLUDED.config_hash, reason = EXCLUDED.reason
                     """, new
                 {
-                    run = methodRunId.Value, qid, value = D(m, "value"), unit = S(m, "unit") ?? "", path = S(m, "path_id") ?? pathId,
+                    run = methodRunId, qid, value = D(m, "value"), unit = S(m, "unit") ?? "", path = S(m, "path_id") ?? pathId,
                     unc = D(m, "uncertainty"), method = S(m, "method") ?? "", from = t0, to = tEnd,
                     cfg = S(m, "config_hash") ?? S(root, "bundle_hash") ?? "legacy", reason = S(m, "reason_if_null") ?? "",
                 }, tx);
@@ -133,29 +193,18 @@ public sealed class ResponseResultStore
             }
             var d = subgates.ValueKind == JsonValueKind.Object && subgates.TryGetProperty("D", out var sd) && sd.TryGetProperty("outputs", out var dOut) ? dOut : default;
             var e = subgates.ValueKind == JsonValueKind.Object && subgates.TryGetProperty("E", out var se) && se.TryGetProperty("outputs", out var eOut) ? eOut : default;
-            var modelId = Guid.Parse(ResultIdentityUuid.V5("model|" + methodRunId.Value));
-            await conn.ExecuteAsync("""
-                INSERT INTO analytics.system_model
-                    (model_id, loop_id, path_id, family, parameters, estimator, training_support, validation_support, model_state,
-                     context_revision, created_from_event, method_run_id, bundle_hash, controller_snapshot_id)
-                VALUES (@id, @loop, @path, @family, @params::jsonb, @estimator, @train::jsonb, @valid::jsonb, @state, @ctxRev, @event, @run, @bundle, @snapshot)
-                ON CONFLICT (model_id) DO UPDATE SET
-                    parameters = EXCLUDED.parameters, estimator = EXCLUDED.estimator, validation_support = EXCLUDED.validation_support,
-                    controller_snapshot_id = COALESCE(EXCLUDED.controller_snapshot_id, analytics.system_model.controller_snapshot_id),
-                    -- a review decision (revision > 1) is server-owned and never overwritten by a re-delivered job result
-                    model_state = CASE WHEN analytics.system_model.revision > 1 THEN analytics.system_model.model_state ELSE EXCLUDED.model_state END
-                """, new
+            var modelId = Guid.Parse(ResultIdentityUuid.V5("model|" + methodRunId));
+            await conn.ExecuteAsync(ModelUpsertSql, new
             {
-                id = modelId, loop = loopId, path = pathId, family,
+                id = modelId, loop = loopId, path = pathId, family, createdAtMs = modelCreatedAtMs,
                 @params = JsonSerializer.Serialize(parameters),
                 estimator = d.ValueKind == JsonValueKind.Object ? (S(d, "method_id") ?? estimator) : estimator,
                 train = JsonSerializer.Serialize(new { from_ms = L(root, "window_start_ms"), to_ms = L(root, "window_end_ms"), event_id = eventId, dataset_hash = S(root, "dataset_hash") }),
                 valid = e.ValueKind == JsonValueKind.Object ? JsonSerializer.Serialize(new { verdict = S(e, "verdict"), reason = S(e, "reason"), whiteness_p = D(e, "whiteness_p"), lag_convention = S(e, "lag_convention") }) : "{}",
-                state = modelState, ctxRev = (int)(L(root, "context_revision") ?? 0), @event = eventId.Value, run = methodRunId.Value,
+                state = modelState, ctxRev = (int)(L(root, "context_revision") ?? 0), @event = eventId, run = methodRunId,
                 bundle = S(root, "bundle_hash") ?? "legacy", snapshot = snapshotId,
             }, tx);
         }
-        await tx.CommitAsync(ct);
         return true;
     }
 }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Traverse.CplmApi.Services.Backfill;
 
 namespace Traverse.CplmApi.Services;
 
@@ -74,14 +75,46 @@ public static class ConditionEventStore
             ON analytics.condition_event (state) WHERE state <> 'CLOSED';
         """;
 
-    /// <summary>Idempotent upsert keyed on the condition identity; the SQL twin of <see cref="ShouldApply"/>.</summary>
-    public const string UpsertSql = """
+    private const string InsertInto = """
         INSERT INTO analytics.condition_event
             (loop_id, gate, kind, start_ms, last_ms, end_ms, state, close_reason, duration_s,
              evidence, emitted_at_ms, source_commit, jar_sha256)
-        VALUES
-            (@LoopId, @Gate, @Kind, @StartMs, @LastMs, @EndMs, @State, @CloseReason, @DurationS,
-             @Evidence::jsonb, @EmittedAtMs, @SourceCommit, @JarSha256)
+        """;
+
+    private const string RowValues = """
+            @LoopId, @Gate, @Kind, @StartMs, @LastMs, @EndMs, @State, @CloseReason, @DurationS,
+            @Evidence::jsonb, @EmittedAtMs, @SourceCommit, @JarSha256
+        """;
+
+    /// <summary>Idempotent upsert keyed on the condition identity; the SQL twin of <see cref="ShouldApply"/>. CHG-235: guarded
+    /// (<see cref="BackfillConditionRule.LiveUpsertGuard"/>) so a late live SOURCE_GAP close never overwrites a condition a
+    /// recalculation after a backfill stored. Used as is by BackfillConditionWriter; the live path uses <see cref="LiveUpsertSql"/>.</summary>
+    public const string UpsertSql = $"""
+        {InsertInto}
+        VALUES ({RowValues})
+        {OnConflict}
+        """;
+
+    /// <summary>
+    /// CHG-235 fix round 1 (controller ruling): the live write. The backfill topic gives no order against the live topic, so
+    /// the guard is on the INSERT too, not only on the conflict: a live condition (insert or update) whose span meets a
+    /// recalculated condition of its loop, gate and kind (<see cref="BackfillConditionRule.SupersedingLookupSql"/>) is not
+    /// written, and the statement says so (superseded = true, written = 0). Every other live condition is upserted exactly as
+    /// <see cref="UpsertSql"/> does. One statement: one lookup on a partial index of recalculated rows, then the upsert.
+    /// </summary>
+    public const string LiveUpsertSql = $"""
+        WITH superseding AS (
+        {BackfillConditionRule.SupersedingLookupSql}),
+        written AS (
+        {InsertInto}
+        SELECT {RowValues}
+        WHERE NOT EXISTS (SELECT 1 FROM superseding)
+        {OnConflict}
+        RETURNING 1)
+        SELECT EXISTS (SELECT 1 FROM superseding) AS superseded, (SELECT count(*) FROM written) AS written
+        """;
+
+    private const string OnConflict = $"""
         ON CONFLICT (loop_id, gate, kind, start_ms) DO UPDATE SET
             last_ms       = GREATEST(analytics.condition_event.last_ms, EXCLUDED.last_ms),
             end_ms        = COALESCE(EXCLUDED.end_ms, analytics.condition_event.end_ms),
@@ -93,7 +126,8 @@ public static class ConditionEventStore
             source_commit = COALESCE(EXCLUDED.source_commit, analytics.condition_event.source_commit),
             jar_sha256    = COALESCE(EXCLUDED.jar_sha256, analytics.condition_event.jar_sha256),
             updated_at    = NOW()
-        WHERE analytics.condition_event.state <> 'CLOSED' OR EXCLUDED.state = 'CLOSED'
+        WHERE (analytics.condition_event.state <> 'CLOSED' OR EXCLUDED.state = 'CLOSED')
+          AND {BackfillConditionRule.LiveUpsertGuard}
         """;
 
     public const string SelectForLoopSql = """

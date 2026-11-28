@@ -57,6 +57,9 @@ public sealed class EvidenceArchiveJob : BackgroundService
                     _logger.LogInformation("Evidence archive: {Sets} set(s) / {Artifacts} artifact(s) archived ({Pack} KiB packed from {Source} KiB of chunks, {Missing} missing); {Pending} pending; partitions {Created} created, {Age} dropped by age, {Bytes} by bytes",
                         r.SetsArchived, r.ArtifactsArchived, r.PackBytes >> 10, r.SourceBytes >> 10, r.MissingArtifacts, r.Pending,
                         r.Retention?.Created ?? 0, r.Retention?.DroppedByAge ?? 0, r.Retention?.DroppedByBytes ?? 0);
+                if (r.Backfill is { } bf && bf.Added + bf.Replaced > 0)   // CHG-233
+                    _logger.LogInformation("Evidence archive: {Added} recalculated set(s) archived where the boundary had none, {Replaced} replaced an incomplete set, {Skipped} left out",
+                        bf.Added, bf.Replaced, bf.Skipped);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception ex)

@@ -26,7 +26,9 @@ public static class FleetKpiDaily
 
     public sealed record StoredDay(DateOnly Day, DateTimeOffset AsOf, int RuleVersion, KpiThresholds Thresholds, IReadOnlyList<KpiLoop> Loops);
 
-    public sealed record RunResult(int Computed, int Recomputed, int Pruned, bool TableMissing);
+    /// <param name="ReStored">CHG-233: day-windows stored again because a recalculation changed the day (invalidation list).</param>
+    /// <param name="Dropped">CHG-233: invalidation rows deleted unstored (day older than the gate-result retention).</param>
+    public sealed record RunResult(int Computed, int Recomputed, int Pruned, bool TableMissing, int ReStored = 0, int Dropped = 0);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -47,14 +49,20 @@ public static class FleetKpiDaily
         catch (PostgresException e) when (Missing(e)) { return Array.Empty<DailyRun>(); }
     }
 
-    /// <summary>Classify one day for the whole fleet on one window and replace its stored rows (one transaction).</summary>
+    /// <summary>Classify one day for the whole fleet on one window and replace its stored rows (one transaction).
+    /// CHG-233: <paramref name="clearInvalidationUpTo"/> also deletes the day's invalidation row, up to that invalidated_at,
+    /// as the transaction's first statement (any later failure rolls it back with the store; null = the list is not touched:
+    /// the table may not exist).</summary>
     public static async Task<int> StoreDayAsync(NpgsqlDataSource db, PlantClock clock, KpiThresholds t, DateOnly day,
-        DateTimeOffset computedAt, CancellationToken ct)
+        DateTimeOffset computedAt, CancellationToken ct, DateTimeOffset? clearInvalidationUpTo = null)
     {
         var asOf = clock.DayEnd(day);
         var loops = await FleetKpiSnapshot.ClassifyAsync(db, t, null, null, null, asOf, ct);
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        if (clearInvalidationUpTo is { } upTo)
+            await conn.ExecuteAsync(new CommandDefinition(FleetKpiDailySql.ClearInvalidation,
+                new { day = D(day), upTo = upTo.UtcDateTime }, tx, cancellationToken: ct));
         var key = new { day = D(day), windowKind = t.WindowKind };
         await conn.ExecuteAsync(new CommandDefinition(FleetKpiDailySql.DeleteDay, key, tx, cancellationToken: ct));
         var at = computedAt.ToUniversalTime();
@@ -145,12 +153,15 @@ public static class FleetKpiDaily
     /// retention that is not stored - or was stored by an older rule version - is classified and stored, for both fused
     /// windows; days older than retention_policy KPI_DAILY (1095 d) are deleted. Idempotent: a stored day under the current
     /// rule version is never recomputed; days whose gate results are gone are never recomputed (their source is gone).
+    /// CHG-233: a day a recalculation changed (KpiDayInvalidation, row older than <paramref name="settle"/>) is stored again;
+    /// invalidation rows of days older than the gate-result retention are deleted without storing.
     /// </summary>
     public static async Task<RunResult> RunOnceAsync(NpgsqlDataSource db, PlantClock clock, KpiThresholds baseT, DateTimeOffset now,
         TimeSpan settle, ILogger? logger, CancellationToken ct)
     {
         int gateDays, keepDays;
         int? kept;
+        IReadOnlyList<KpiDayInvalidation.Row>? invalidations;
         await using (var conn = await db.OpenConnectionAsync(ct))
         {
             gateDays = await conn.ExecuteScalarAsync<int?>(FleetKpiDailySql.RetentionDays, new { c = "GATE_RESULTS" }) ?? 14;
@@ -160,13 +171,22 @@ public static class FleetKpiDaily
             keepDays = hasRow ? kept ?? int.MaxValue : FleetKpiDailySql.DefaultRetentionDays;   // a row with NULL days = forever
             if (await conn.ExecuteScalarAsync<string?>("SELECT to_regclass('analytics.cplm_kpi_daily_run')::text") is null)
                 return new RunResult(0, 0, 0, true);
+            // CHG-233 (review M2): a list this role may not read must not stop the normal KPI days - warned, read as empty
+            try { invalidations = await KpiDayInvalidation.ReadAsync(conn, ct); }
+            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+            {
+                logger?.LogWarning("KPI daily: analytics.cplm_kpi_day_invalidation is not readable ({Error}); recalculated days are not stored again until 72_ / cpm-24's grants are applied",
+                    e.MessageText);
+                invalidations = null;
+            }
         }
         var today = clock.DayOf(now);
         // the gate results of the oldest kept day may already be partly dropped: one day of margin
         var first = today.AddDays(-Math.Max(1, gateDays - 1));
         var last = today.AddDays(-1);
         while (last >= first && clock.DayEnd(last) + settle > now) last = last.AddDays(-1);
-        int computed = 0, recomputed = 0;
+        var plan = invalidations is null ? KpiDayInvalidation.Plan.None : KpiDayInvalidation.Decide(invalidations, first, last, now, settle);
+        int computed = 0, recomputed = 0, reStored = 0;
         if (last >= first)
         {
             var stored = (await RunsAsync(db, first, last, ct)).ToDictionary(r => (r.Day, r.WindowKind));
@@ -175,15 +195,23 @@ public static class FleetKpiDaily
                 {
                     var end = clock.DayEnd(day);
                     var has = stored.TryGetValue((D(day), w), out var run);
+                    var invalidated = plan.Due.TryGetValue(day, out var invalidatedAt);
                     // current = this rule version AND this day's end under the current zone (a zone change re-stores the day)
-                    if (has && run!.RuleVersion == FleetKpiClassifier.RuleVersion && Utc(run.AsOf) == end) continue;
-                    var n = await StoreDayAsync(db, clock, baseT with { WindowKind = w }, day, now, ct);
-                    if (has) recomputed++; else computed++;
+                    var current = has && run!.RuleVersion == FleetKpiClassifier.RuleVersion && Utc(run.AsOf) == end;
+                    if (current && !invalidated) continue;
+                    var clear = invalidated && KpiDayInvalidation.ClearsWith(w) ? invalidatedAt : (DateTimeOffset?)null;
+                    var n = await StoreDayAsync(db, clock, baseT with { WindowKind = w }, day, now, ct, clear);
+                    if (current) reStored++; else if (has) recomputed++; else computed++;
                     logger?.LogInformation("KPI daily: {Day} {Window} stored as of {AsOf:O} ({Loops} loops, rule v{Rule}{Re})",
                         D(day), w, end, n, FleetKpiClassifier.RuleVersion,
-                        has ? $", recomputed from v{run!.RuleVersion} as of {Utc(run.AsOf):O}" : "");
+                        current ? $", again after a recalculation listed at {invalidatedAt:O}"
+                        : has ? $", recomputed from v{run!.RuleVersion} as of {Utc(run.AsOf):O}" : "");
                 }
         }
+        var dropped = await KpiDayInvalidation.DropAsync(db, plan.Dropped, ct);
+        if (dropped > 0)
+            logger?.LogInformation("KPI daily: {Dropped} recalculated day(s) older than the gate results ({First}) not stored again: {Days}",
+                dropped, D(first), string.Join(", ", plan.Dropped.Select(D)));
         var pruned = 0;
         if (keepDays != int.MaxValue)
         {
@@ -191,6 +219,6 @@ public static class FleetKpiDaily
             pruned = await conn.ExecuteScalarAsync<int>(new CommandDefinition(FleetKpiDailySql.Prune,
                 new { before = D(today.AddDays(-keepDays)) }, cancellationToken: ct));
         }
-        return new RunResult(computed, recomputed, pruned, false);
+        return new RunResult(computed, recomputed, pruned, false, reStored, dropped);
     }
 }

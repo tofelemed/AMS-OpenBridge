@@ -73,6 +73,18 @@ public static class FleetKpiDailySql
 
     public const string RetentionDays = "SELECT days FROM analytics.retention_policy WHERE record_class = @c";
 
+    // CHG-233 (Task 3.5): the plant days a recalculation changed (analytics.cplm_kpi_day_invalidation, 72_ / cpm-24;
+    // KpiDayInvalidation decides). The row of a re-stored day goes in the store's transaction, only up to the invalidation
+    // the pass read: a newer recalculation's renewal of the same day survives and is stored on a later pass.
+    public const string Invalidations = """
+        SELECT plant_day::text AS Day, invalidated_at AS InvalidatedAt FROM analytics.cplm_kpi_day_invalidation ORDER BY plant_day
+        """;
+
+    public const string ClearInvalidation =
+        "DELETE FROM analytics.cplm_kpi_day_invalidation WHERE plant_day = @day::date AND invalidated_at <= @upTo";
+
+    public const string DropInvalidations = "DELETE FROM analytics.cplm_kpi_day_invalidation WHERE plant_day = ANY(@days::date[])";
+
     public const string Prune = """
         WITH r AS (DELETE FROM analytics.cplm_kpi_daily WHERE day < @before::date RETURNING 1),
              n AS (DELETE FROM analytics.cplm_kpi_daily_run WHERE day < @before::date RETURNING 1)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Traverse.CplmApi.Data;
@@ -66,6 +67,8 @@ public static class GateMatrixProjection
             ["methodRunIds"] = methodRunIds,
             ["bundleHash"] = ReadString(payload, "bundle_hash"),
             ["resultRevision"] = ReadInt(payload, "result_revision"),
+            // CHG-233: set when the row was calculated again after a backfill (payload.recalculated_at); null otherwise
+            ["recalculatedAt"] = ReadRecalculatedAt(payload),
             ["observabilityFlags"] = ReadStringArray(payload, "observability_flags"),
             ["familyDisqualifiers"] = ReadStringArray(payload, "family_disqualifiers"),
             ["hasPeerLinks"] = ReadBool(payload, "has_peer_links"),
@@ -171,6 +174,7 @@ public static class GateMatrixProjection
             ["methodRunIds"] = full["methodRunIds"],
             ["bundleHash"] = full["bundleHash"],
             ["resultRevision"] = full["resultRevision"],
+            ["recalculatedAt"] = full["recalculatedAt"],
             ["observabilityFlags"] = full["observabilityFlags"],
             ["familyDisqualifiers"] = full["familyDisqualifiers"],
             ["insufficientEvidenceReason"] = full["insufficientEvidenceReason"],
@@ -309,6 +313,12 @@ public static class GateMatrixProjection
         if (state != "LIMITED") return null;
         return v.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String && r.GetString() is { Length: > 0 } reason ? reason : "LIMITED";
     }
+
+    /// <summary>CHG-233: when cplm-api stored the row as a recalculation after a backfill, as UTC; null when absent or unreadable.</summary>
+    private static DateTime? ReadRecalculatedAt(JsonElement payload) =>
+        ReadString(payload, "recalculated_at") is { } s
+        && DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
+            ? at.UtcDateTime : null;
 
     private static string? ReadString(JsonElement el, string name) =>
         el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String

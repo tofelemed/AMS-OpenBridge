@@ -9,6 +9,9 @@
 // the transition and writes it. Missing evidence marks a frame UNOBSERVABLE and never closes
 // it; a clear result closes it only with enough qualified support; overlapping windows add
 // only their non-overlapping support.
+//
+// CHG-235 (data-gap backfill, Task 4.1): each verdict is applied through EpisodeWriteGate, the per-loop gate the backfill
+// episode rebuild (Services/Backfill/BackfillEpisodeRebuilder) also holds; the lifecycle and the writes are unchanged.
 using System.Text.Json;
 using Confluent.Kafka;
 using Dapper;
@@ -46,6 +49,8 @@ public sealed class CplmEventFrameService : BackgroundService
     private readonly int _captureMax;
     /// <summary>CHG-034: consecutive windows a different family must hold before the episode changes hands.</summary>
     private readonly int _familyChangeWindows;
+    /// <summary>CHG-235: one writer per loop and window kind - a backfill's episode rebuild holds the same gate.</summary>
+    private readonly EpisodeWriteGate _gate;
     private static int _schemaEnsured;
 
     public CplmEventFrameService(
@@ -55,11 +60,13 @@ public sealed class CplmEventFrameService : BackgroundService
         ConsumerHeartbeat heartbeat,
         SingleMemberGuard guard,
         IConfiguration config,
+        EpisodeWriteGate gate,
         [FromKeyedServices("cplm")] NpgsqlDataSource dataSource)
     {
         _logger = logger;
         _captureMax = Math.Max(0, config.GetValue("Cplm:EpisodeCaptureMax", 3));
-        _familyChangeWindows = Math.Max(1, config.GetValue("Cplm:FamilyChangeWindows", EventFrameLifecycle.FamilyChangeWindows));
+        _familyChangeWindows = FamilyChangeWindowsFrom(config);
+        _gate = gate;
         _dataSource = dataSource;
         _options = cplmOptions.Value;
         _heartbeat = heartbeat;
@@ -122,18 +129,40 @@ public sealed class CplmEventFrameService : BackgroundService
         _consumer.Close();
     }
 
-    /// <summary>Parses one fused verdict into what the lifecycle needs; null when it is not ours to apply.</summary>
-    internal static GateVerdict? ParseVerdict(JsonElement root)
-    {
-        var loopId = GetString(root, "loop_id") ?? GetString(root, "tagId");
-        if (string.IsNullOrWhiteSpace(loopId)) return null;
+    /// <summary>CHG-034 (CHG-235: shared with the backfill episode rebuild, which must debounce exactly as live does).</summary>
+    internal static int FamilyChangeWindowsFrom(IConfiguration config) =>
+        Math.Max(1, config.GetValue("Cplm:FamilyChangeWindows", EventFrameLifecycle.FamilyChangeWindows));
 
+    /// <summary>CHG-235: every payload key <see cref="IsLiveVerdict"/> and <see cref="ToVerdict"/> read - the backfill episode
+    /// rebuild reads only these from the stored rows (Data/BackfillEpisodeSql). Keep it in step with both.</summary>
+    internal static readonly string[] VerdictKeys =
+    {
+        "loop_id", "tagId", "calculation_source", "purpose", "window_kind", "diagnosis", "confidence", "severity",
+        "windowStartMs", "windowEndMs", "qualified_support_ms", "sample_count", "sample_period_sec", "recovery_support_s",
+        "result_revision", "calculation_version", "calculationVersion", "dynamics_profile_version", "dynamicsProfileVersion",
+        "method_run_ids",
+    };
+
+    /// <summary>Parses one fused verdict into what the lifecycle needs; null when it is not ours to apply.</summary>
+    internal static GateVerdict? ParseVerdict(JsonElement root) => IsLiveVerdict(root) ? ToVerdict(root) : null;
+
+    /// <summary>CHG-235: whether the live lifecycle applies this result at all (the backfill rebuild asks which rows it saw).</summary>
+    internal static bool IsLiveVerdict(JsonElement root)
+    {
         // Recomputed history must not rewrite the operational timeline: a replay
         // of last month should not reopen a frame an operator already closed.
         var source = GetString(root, "calculation_source");
-        if (!string.IsNullOrWhiteSpace(source) && source != "flink") return null;
+        if (!string.IsNullOrWhiteSpace(source) && source != "flink") return false;
         var purpose = GetString(root, "purpose");
-        if (!string.IsNullOrWhiteSpace(purpose) && purpose != "LIVE") return null;
+        return string.IsNullOrWhiteSpace(purpose) || purpose == "LIVE";
+    }
+
+    /// <summary>CHG-235: one fused verdict as the lifecycle needs it, whatever its purpose (null without a loop id). The
+    /// backfill episode rebuild maps the official rows through this same code.</summary>
+    internal static GateVerdict? ToVerdict(JsonElement root)
+    {
+        var loopId = GetString(root, "loop_id") ?? GetString(root, "tagId");
+        if (string.IsNullOrWhiteSpace(loopId)) return null;
 
         var windowEnd = GetTimestamp(root, "windowEndMs") ?? DateTime.UtcNow;
         var windowStart = GetTimestamp(root, "windowStartMs") ?? windowEnd;
@@ -177,7 +206,13 @@ public sealed class CplmEventFrameService : BackgroundService
         catch (JsonException) { return; }
         var v = ParseVerdict(root);
         if (v is null) return;
+        // CHG-235: through the per-loop gate a backfill's episode rebuild also holds (BackfillEpisodeRebuilder); it records
+        // this verdict's window as the newest applied, which the rebuild must match before it writes
+        await _gate.ApplyLiveAsync(v.LoopId, v.WindowKind, v.WindowEnd, () => ApplyVerdictAsync(v, ct), ct);
+    }
 
+    private async Task ApplyVerdictAsync(GateVerdict v, CancellationToken ct)
+    {
         await using var conn = await _dataSource.OpenConnectionAsync(ct);
         // CHG-033: the frame row and its evidence capture land together or not at all.
         await using var tx = await conn.BeginTransactionAsync(ct);

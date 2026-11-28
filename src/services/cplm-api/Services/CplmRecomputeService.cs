@@ -1,10 +1,12 @@
 // Extraction Phase 3 COPY of AMS.Api Services/CplmRecomputeService.cs — mechanical transforms only
 // (namespace, literal v1 routes, no Asp.Versioning). The AMS.Api original keeps
 // serving until Phase 6 deletes it; behavior changes are forbidden in either copy.
-using System.Net.Http.Headers;
+// CHG-233: the copies have diverged since - the BACKFILL run (CplmRecomputeService.Backfill.cs) exists here only; the Flink
+// REST plumbing moved to CplmRecomputeService.Flink.cs unchanged (400-500 line rule).
 using System.Text.Json;
 using Dapper;
 using Microsoft.Extensions.Options;
+using Traverse.CplmApi.Services.Backfill;
 
 namespace Traverse.CplmApi.Services;
 
@@ -47,6 +49,14 @@ public interface ICplmRecomputeService
     Task<CplmRecomputeHandle> StartShadowAsync(string loopId, string bundleHash, string resolvedPropertiesJson, long windowOffsetMs, string? createdBy, ReplaySupport support, CancellationToken ct);
     /// <summary>Window-boundary offset that aligns the 24h window to this loop's data.</summary>
     Task<long> GetWindowOffsetMsAsync(string loopId, CancellationToken ct);
+    /// <summary>CHG-233 (data-gap backfill, Task 3.4 / 3.4b): one BACKFILL run per segment chunk of the plan that has work,
+    /// through the core submission path (CplmBackfillRecalcJob; idempotency key backfill:{id}:{segment}:{chunk}).</summary>
+    Task<IReadOnlyList<CplmRecomputeHandle>> StartBackfillRecalcAsync(BackfillRecalcPlan plan, CancellationToken ct);
+    /// <summary>CHG-233: the Flink state of a job this service submitted (GET /jobs/{id}; ARCHIVED = gone from the REST cache, UNKNOWN = unreadable).</summary>
+    Task<string> GetJobStateAsync(string jobId, CancellationToken ct);
+    /// <summary>CHG-233 (final review, minor b): cancels a job this service submitted (PATCH /jobs/{id}?mode=cancel). True when
+    /// Flink took the request or no longer knows the job (404); false when Flink could not be reached or refused.</summary>
+    Task<bool> CancelJobAsync(string jobId, CancellationToken ct);
 }
 
 public sealed record CplmRecomputeHandle(string ReplayId, string JobId, string LoopId, Guid AnalysisRunId, string Purpose);
@@ -85,7 +95,7 @@ public sealed record AnalysisRunView(
 public sealed record CplmRecomputeStatus(
     string ReplayId, string JobId, string State, bool Finished, bool Succeeded, int GateResults);
 
-public sealed class CplmRecomputeService : ICplmRecomputeService
+public sealed partial class CplmRecomputeService : ICplmRecomputeService
 {
     private const string EntryClass = "com.ams.flink.cplm.CplmHistoricalReplayJob";
 
@@ -162,14 +172,18 @@ public sealed class CplmRecomputeService : ICplmRecomputeService
 
     private async Task<CplmRecomputeHandle> StartAsync(
         string loopId, bool hasStepTest, bool hasPeerLinks, long windowOffsetMs, string purpose,
-        string? createdBy, string? idempotencyKey, ReplaySupport support, ReconstructionTarget? reconstruct, CancellationToken ct, ShadowBundle? shadow = null)
+        string? createdBy, string? idempotencyKey, ReplaySupport support, ReconstructionTarget? reconstruct, CancellationToken ct, ShadowBundle? shadow = null,
+        BackfillSubmission? backfill = null)
     {
-        purpose = purpose is "REPLAY" or "SHADOW" or "EVIDENCE_RECONSTRUCTION" ? purpose : "REPLAY";
+        // CHG-233: a backfill segment is the only BACKFILL run (CplmBackfillRecalcJob); every other purpose keeps its rule
+        purpose = backfill is not null ? BackfillGateRule.Purpose
+            : purpose is "REPLAY" or "SHADOW" or "EVIDENCE_RECONSTRUCTION" ? purpose : "REPLAY";
         if (reconstruct is not null && support.ToMs <= support.FromMs)
             throw new InvalidOperationException("A reconstruction needs the method run's support (fromMs < toMs).");
         support ??= ReplaySupport.Kafka();
         bool historian = string.Equals(support.Source, "iotdb", StringComparison.OrdinalIgnoreCase);
-        if (historian && (support.ToMs <= support.FromMs || string.IsNullOrWhiteSpace(support.Site)))
+        // a backfill segment names each loop's site and historian device itself (--loops-b64)
+        if (historian && (support.ToMs <= support.FromMs || (backfill is null && string.IsNullOrWhiteSpace(support.Site))))
             throw new InvalidOperationException("A historian-backed run needs fromMs < toMs and the loop's site.");
         // v2.5 (1G.4, R19): the run is registered BEFORE submission so every row it writes
         // carries analysis_run_id and the store isolates it by purpose. An Idempotency-Key
@@ -181,7 +195,8 @@ public sealed class CplmRecomputeService : ICplmRecomputeService
         }
         var analysisRunId = Guid.NewGuid();
         var replayId = analysisRunId.ToString("N")[..12];
-        await _runs.InsertAsync(analysisRunId, loopId, purpose, createdBy, idempotencyKey, reconstruct, ct, support.Source);
+        await _runs.InsertAsync(analysisRunId, loopId, purpose, createdBy, idempotencyKey, reconstruct, ct, support.Source,
+            backfill is null ? null : BackfillManifest(backfill.Plan, backfill.Segment));
         if (historian || reconstruct is not null) await _runs.SetRequestedRangeAsync(analysisRunId, support.FromMs, support.ToMs, ct);
         string jarId;
         try
@@ -200,7 +215,10 @@ public sealed class CplmRecomputeService : ICplmRecomputeService
         // calculation_source=flink-historical-replay, which keeps recomputed rows
         // distinguishable from streaming ones in analytics.cplm_gate_results
         // (source is part of the upsert key, so they never overwrite each other).
-        var args = string.Join(' ',
+        var args = backfill is not null
+            ? BackfillArgs(backfill.Segment, analysisRunId, _brokers, _historianPrefix, backfill.Parallelism, EvidenceClock(_config),
+                backfill.Plan.WindowKinds)
+            : string.Join(' ',
             "--input-topic", _options.SamplesTopic,
             "--output-topic", _options.GateResultsTopic,
             "--brokers", _brokers,
@@ -235,7 +253,7 @@ public sealed class CplmRecomputeService : ICplmRecomputeService
         try
         {
             response = await client.PostAsJsonAsync($"/jars/{jarId}/run",
-                new { entryClass = EntryClass, programArgs = args, parallelism = 1 }, ct);
+                new { entryClass = backfill is null ? EntryClass : BackfillEntryClass, programArgs = args, parallelism = backfill?.Parallelism ?? 1 }, ct);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or TimeoutException or Polly.Timeout.TimeoutRejectedException)
         {
@@ -287,30 +305,7 @@ public sealed class CplmRecomputeService : ICplmRecomputeService
 
     public async Task<CplmRecomputeStatus> GetStatusAsync(string replayId, string jobId, CancellationToken ct)
     {
-        var client = CreateClient();
-        var state = "UNKNOWN";
-        try
-        {
-            var res = await client.GetAsync($"/jobs/{jobId}", ct);
-            if (res.IsSuccessStatusCode)
-            {
-                using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
-                state = doc.RootElement.TryGetProperty("state", out var s) ? s.GetString() ?? "UNKNOWN" : "UNKNOWN";
-            }
-            else if (res.StatusCode == System.Net.HttpStatusCode.NotFound)
-            {
-                // P2-16 - Flink archives finished jobs; a 404 previously left the
-                // state UNKNOWN/finished:false FOREVER and the UI polled endlessly.
-                // A 404 for a job we ourselves submitted means it reached a
-                // terminal state and aged out of the REST cache. Whether it
-                // SUCCEEDED is answered by the evidence store, not by Flink.
-                state = "ARCHIVED";
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Could not read recompute job {JobId}", jobId);
-        }
+        var state = await ReadJobStateAsync(jobId, ct);
 
         // P2-16 - gateResults was a hardcoded 0, so the UI reported a successful
         // recompute that "produced nothing". Count the rows this replay actually
@@ -371,104 +366,6 @@ public sealed class CplmRecomputeService : ICplmRecomputeService
             return 0L;
         }
     }
-
-    /// <summary>
-    /// Uploads the mounted jar to the JobManager once per process (or after a
-    /// cluster restart clears uploads) and caches its id.
-    /// </summary>
-    private async Task<string> EnsureJarUploadedAsync(CancellationToken ct)
-    {
-        if (_cachedJarId is not null) return _cachedJarId;
-        await _uploadLock.WaitAsync(ct);
-        try
-        {
-            if (_cachedJarId is not null) return _cachedJarId;
-            var client = CreateClient();
-
-            if (!File.Exists(_options.JarPath))
-                throw new InvalidOperationException(
-                    $"Recompute needs the Flink jar mounted at {_options.JarPath}. " +
-                    "Add the bind mount to the ams-api service (see docker-compose.yml).");
-
-            // Stamp the upload with the local jar's build time. Reusing whatever
-            // "ams-flink" jar happened to be on the cluster silently pins recompute
-            // to a stale build: an older jar simply ignores newly added arguments,
-            // so the job succeeds while doing the wrong thing — which is exactly
-            // how the window-offset fix appeared not to work.
-            var stamp = File.GetLastWriteTimeUtc(_options.JarPath).ToString("yyyyMMddHHmmss");
-            var expectedName = $"ams-flink-{stamp}.jar";
-
-            try
-            {
-                var list = await client.GetAsync("/jars", ct);
-                if (list.IsSuccessStatusCode)
-                {
-                    using var doc = JsonDocument.Parse(await list.Content.ReadAsStringAsync(ct));
-                    if (doc.RootElement.TryGetProperty("files", out var files))
-                    {
-                        foreach (var f in files.EnumerateArray())
-                        {
-                            var name = f.TryGetProperty("name", out var n) ? n.GetString() : null;
-                            var id = f.TryGetProperty("id", out var i) ? i.GetString() : null;
-                            if (id is not null && string.Equals(name, expectedName, StringComparison.OrdinalIgnoreCase))
-                            {
-                                _logger.LogInformation("Reusing uploaded Flink jar {Name}", expectedName);
-                                return _cachedJarId = id;
-                            }
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Could not list Flink jars; will upload");
-            }
-
-            using var content = new MultipartFormDataContent();
-            await using var stream = File.OpenRead(_options.JarPath);
-            var file = new StreamContent(stream);
-            file.Headers.ContentType = new MediaTypeHeaderValue("application/x-java-archive");
-            content.Add(file, "jarfile", expectedName);
-
-            var upload = await client.PostAsync("/jars/upload", content, ct);
-            upload.EnsureSuccessStatusCode();
-            using var uploadDoc = JsonDocument.Parse(await upload.Content.ReadAsStringAsync(ct));
-            // filename comes back as a full path; the id is its last segment.
-            var filename = uploadDoc.RootElement.TryGetProperty("filename", out var fn) ? fn.GetString() : null;
-            var jarId = filename?.Split('/').LastOrDefault();
-            if (string.IsNullOrWhiteSpace(jarId))
-                throw new InvalidOperationException("Flink accepted the jar upload but returned no filename.");
-
-            _logger.LogInformation("Uploaded Flink jar for recompute: {JarId}", jarId);
-            return _cachedJarId = jarId;
-        }
-        finally
-        {
-            _uploadLock.Release();
-        }
-    }
-
-    private HttpClient? _jobManagerClient;
-
-    private HttpClient CreateClient()
-    {
-        // RES-01 / v2.5 (2C.2): a plain client - the factory's default resilience pipeline (10 s attempt,
-        // 30 s total) cannot be exempted per client on .NET 8 and aborted both the ~45 MB jar upload and a
-        // /jars/:id/run whose job-graph build (the replay's driver-side reads) takes tens of seconds.
-        // One upstream, one long-lived client, a six-minute ceiling; failures surface as SUBMIT_FAILED / 502.
-        if (_jobManagerClient is null)
-        {
-            var baseUrl = (_config["Flink:JobManagerUrl"] ?? "http://ams-flink-jobmanager:8081").TrimEnd('/') + "/";
-            _jobManagerClient = new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(10) })
-            {
-                BaseAddress = new Uri(baseUrl),
-                Timeout = TimeSpan.FromMinutes(6),
-            };
-        }
-        return _jobManagerClient;
-    }
-
-    private static string Trim(string s) => s.Length <= 400 ? s : s[..400] + "…";
 }
 
 public sealed class CplmRecomputeOptions
@@ -480,6 +377,8 @@ public sealed class CplmRecomputeOptions
     public string GateResultsTopic { get; set; } = "traverse.cpa.clpm.gate.results.v1";
     /// <summary>Brokers the bounded job is handed (it reads the parameter-update topic in main()). Unset = the service's own Kafka:BootstrapServers (CHG-036).</summary>
     public string? BootstrapServers { get; set; }
+    /// <summary>CHG-233: the bounded recalculation job's parallelism (--parallelism and the submission's), plan Task 3.2 default 2.</summary>
+    public int BackfillParallelism { get; set; } = 2;
 
     /// <summary>The historian device the bounded job reads (CHG-036): the writer's root prefix (IotDb:LoopRootPrefix, default root.site1.cpm) + SafeNode(loop) — never the registry site.</summary>
     public static string HistorianDevice(string? rootPrefix, string loopId)

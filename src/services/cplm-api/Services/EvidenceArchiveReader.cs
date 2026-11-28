@@ -43,6 +43,8 @@ public static class EvidenceArchiveReader
         return one is null ? null : (await ResolveAsync(new List<ArchivedArtifact> { one }, traces, ct))[0];
     }
 
+    // CHG-233: one exception to "immutable" - the archiver replaces an incomplete set by a complete recalculated one and calls
+    // Forget for this process; another cplm-api process serves its cached copy of the old set for up to CacheFor (10 min).
     // CHG-102 perf: an archived set is immutable (its pack carries its own SHA-256), and a Workbench window reads it 3+ times
     // (manifest, bundle, every chunk of the per-chunk route) - each read decompressed the whole pack again. Unpacked sets are
     // kept CacheFor, newest first, within CacheBytes. A set dropped by retention loses its run row first, so LocateAsync
@@ -74,6 +76,10 @@ public static class EvidenceArchiveReader
 
     /// <summary>Empties the unpacked-set cache (tests that alter a pack in place).</summary>
     public static void ClearCache() => SetCache.Clear();
+
+    /// <summary>CHG-233: drops one set from this process's cache - the archiver replaced its pack (a recalculated set over an
+    /// incomplete one). Another cplm-api process serves its cached copy until it expires (CacheFor).</summary>
+    public static void Forget(Guid setId) => SetCache.TryRemove(setId, out _);
 
     private static async Task<IReadOnlyList<ArchivedArtifact>> ResolveAsync(List<ArchivedArtifact> list, EvidenceTraceRehydrator? traces,
         CancellationToken ct) =>

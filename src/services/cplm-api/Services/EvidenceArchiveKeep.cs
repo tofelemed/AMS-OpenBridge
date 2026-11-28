@@ -24,8 +24,9 @@ public static class EvidenceArchiveKeep
     public const int DefaultEpisodeDays = 30;
     public const long DefaultMaxBytes = 4L * 1024 * 1024 * 1024;
 
-    /// <summary>Pinned: an investigation pins one of the set's evidence ids or method runs (r = the run row).</summary>
-    private const string PinnedExpr = """
+    /// <summary>Pinned: an investigation pins one of the set's evidence ids or method runs (r = the run row). CHG-233: also
+    /// the archiver's "never rewrite a pinned set" check for recalculated sets (EvidenceArchiver.PinnedSql).</summary>
+    internal const string PinnedExpr = """
         EXISTS (SELECT 1 FROM analytics.investigation_reference i
                 WHERE i.pinned AND (i.evidence_ids && r.evidence_ids OR i.method_run_id = ANY (r.method_run_ids)))
         """;

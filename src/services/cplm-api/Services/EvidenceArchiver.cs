@@ -6,8 +6,9 @@ using NpgsqlTypes;
 namespace Traverse.CplmApi.Services;
 
 /// <summary>What one archiver pass did.</summary>
+/// <param name="Backfill">CHG-233: what the pass did with recalculated (BACKFILL) sets; null when the archive is not installed.</param>
 public sealed record ArchivePassResult(bool Installed, int SetsArchived, int ArtifactsArchived, int MissingArtifacts, long PackBytes,
-    long SourceBytes, int Pending, int Lost, int Late, ArchiveRetentionResult? Retention);
+    long SourceBytes, int Pending, int Lost, int Late, ArchiveRetentionResult? Retention, BackfillArchiveResult? Backfill = null);
 
 /// <summary>A boundary set found among the live manifests.</summary>
 public sealed record BoundarySet(Guid SetId, string LoopId, string WindowKind, DateTime? WindowStart, DateTime WindowEnd, string? PlantTz,
@@ -29,8 +30,10 @@ public sealed record BoundarySet(Guid SetId, string LoopId, string WindowKind, D
 /// FINDING evidence (emission_reason FINDING or absent) is never archived. Reconstructions are never archived.
 /// Sets seen pending that vanish unarchived were lost to the sweep (health stat); a settled set still pending after
 /// two passes, or one older than the TRANSIENT lifetime minus an hour, logs "archiver behind".
+/// CHG-233: boundary artifacts a recalculation emitted (provenance purpose BACKFILL) never enter the live path; they are
+/// archived only by <see cref="EvidenceArchiveBackfillRule"/> (EvidenceArchiver.Backfill.cs).
 /// </summary>
-public sealed class EvidenceArchiver
+public sealed partial class EvidenceArchiver
 {
     private readonly NpgsqlDataSource _db;
     private readonly EvidenceArchiveOptions _opts;
@@ -59,7 +62,7 @@ public sealed class EvidenceArchiver
 
     private static string Ms(string key) => $"CASE WHEN m.provenance->>'{key}' ~ '^[0-9]+$' THEN (m.provenance->>'{key}')::bigint END";
 
-    private static readonly string PendingSql = $"""
+    internal static readonly string LivePendingSql = $"""
         SELECT {SetIdOf} AS set_id,
                min(m.provenance->>'loop_id') AS loop_id,
                min(COALESCE(m.provenance->>'window_kind', m.provenance->>'boundary_kind')) AS window_kind,
@@ -71,7 +74,7 @@ public sealed class EvidenceArchiver
                count(*)::int AS manifests,
                min(m.created_at) AS first_created
         FROM analytics.evidence_manifest m
-        WHERE {IsBoundary} AND {SetIdOf} IS NOT NULL
+        WHERE {IsBoundary} AND {SetIdOf} IS NOT NULL AND {EvidenceArchiveBackfillRule.NotBackfill}
           AND m.created_at > @since AND m.reconstruction_of IS NULL
           AND NOT EXISTS (SELECT 1 FROM analytics.evidence_archive_run r WHERE r.boundary_set_id = {SetIdOf})
         GROUP BY 1
@@ -79,19 +82,29 @@ public sealed class EvidenceArchiver
         ORDER BY max({Ms("window_end_ms")}) NULLS LAST
         """;
 
+    internal static readonly string LiveSetManifestsSql = $"""
+        SELECT {EvidenceManifestReader.ManifestColumns}
+        FROM analytics.evidence_manifest m
+        WHERE {IsBoundary} AND {SetIdOf} = @set AND m.reconstruction_of IS NULL AND {EvidenceArchiveBackfillRule.NotBackfill}
+        ORDER BY artifact_kind, role_or_path, evidence_id
+        """;
+
     /// <summary>The boundary sets among the live manifests that are not archived yet.</summary>
     public static async Task<List<BoundarySet>> PendingAsync(NpgsqlConnection conn, DateTime since, CancellationToken ct)
     {
-        var rows = await conn.QueryAsync(new CommandDefinition(PendingSql, new { since }, cancellationToken: ct, commandTimeout: 120));
-        return rows.Select(r =>
-        {
-            var created = (DateTime)r.first_created;
-            DateTime? start = r.start_ms is long s ? DateTimeOffset.FromUnixTimeMilliseconds(s).UtcDateTime : null;
-            // a set without a window end (outside the contract) is filed under its first arrival, never dropped
-            var end = r.end_ms is long e ? DateTimeOffset.FromUnixTimeMilliseconds(e).UtcDateTime : created;
-            return new BoundarySet((Guid)r.set_id, (string)r.loop_id, (string?)r.window_kind ?? "unknown", start, end,
-                (string?)r.plant_tz, (string?)r.boundary_kind, (string?)r.boundary_local_end, (int)r.manifests, created);
-        }).ToList();
+        var rows = await conn.QueryAsync(new CommandDefinition(LivePendingSql, new { since }, cancellationToken: ct, commandTimeout: 120));
+        return rows.Select(ToSet).ToList();
+    }
+
+    /// <summary>A pending-query row (LivePendingSql, BackfillPendingSql) as a set.</summary>
+    private static BoundarySet ToSet(dynamic r)
+    {
+        var created = (DateTime)r.first_created;
+        DateTime? start = r.start_ms is long s ? DateTimeOffset.FromUnixTimeMilliseconds(s).UtcDateTime : null;
+        // a set without a window end (outside the contract) is filed under its first arrival, never dropped
+        var end = r.end_ms is long e ? DateTimeOffset.FromUnixTimeMilliseconds(e).UtcDateTime : created;
+        return new BoundarySet((Guid)r.set_id, (string)r.loop_id, (string?)r.window_kind ?? "unknown", start, end,
+            (string?)r.plant_tz, (string?)r.boundary_kind, (string?)r.boundary_local_end, (int)r.manifests, created);
     }
 
     /// <summary>One pass: archive every settled set, then retention. Never throws for one bad set (logged, retried next pass).</summary>
@@ -149,6 +162,10 @@ public sealed class EvidenceArchiver
         }
         _pendingLastPass = stillPending;
         if (late > 0) _stats.OnLate(late);
+        // CHG-233: recalculated sets, inside the same per-pass pack budget (re-review NB1: only sets packed use it; the probes
+        // have their own cap); a boundary whose live set is still pending waits
+        var backfill = await ArchiveBackfillAsync(now, settle, pending.Select(p => p.SetId).ToHashSet(),
+            Math.Max(0, Math.Max(1, _opts.MaxSetsPerPass) - sets), ct);
         var behindAfter = now - settle - TimeSpan.FromMinutes(2 * Math.Max(1, _opts.IntervalMinutes));
         var atRisk = now.AddHours(-Math.Max(1, _opts.TransientHours - 1));
         var behind = pending.Where(p => stillPending.Contains(p.SetId) && (p.WindowEnd < behindAfter || p.FirstCreated < atRisk)).ToList();
@@ -171,25 +188,37 @@ public sealed class EvidenceArchiver
         }
         _lastPassUtc = now;
         _stats.LastPassUtc = DateTimeOffset.UtcNow;
-        return new ArchivePassResult(true, sets, artifacts, missing, packBytes, sourceBytes, stillPending.Count, lost, late, retention);
+        return new ArchivePassResult(true, sets, artifacts, missing, packBytes, sourceBytes, stillPending.Count, lost, late, retention, backfill);
     }
 
     private sealed record Packed(int Artifacts, int Missing, long PackBytes, long SourceBytes);
+
+    /// <summary>One set read and packed: the complete, verified artifacts (pack order), how many were not, the pack.</summary>
+    private sealed record PackedSet(List<ArchivedArtifact> Kept, int Missing, long SourceBytes, byte[]? Pack, string Codec)
+    {
+        public Packed Done => new(Kept.Count, Missing, Pack?.Length ?? 0, SourceBytes);
+    }
 
     /// <summary>Packs and writes one set; null when another pass archived it first (idempotent).</summary>
     private async Task<Packed?> ArchiveSetAsync(BoundarySet set, CancellationToken ct)
     {
         await using var conn = await _db.OpenConnectionAsync(ct);
+        var p = await ReadAndPackAsync(conn, set, LiveSetManifestsSql, new { set = set.SetId }, ct);
+        if (!await InsertSetAsync(conn, set, p, ct)) return null;
+        if (p.Missing > 0)
+            _log?.LogInformation("Evidence archive: set {Set} ({Loop} {Kind} {End:o}) archived with {Missing} artifact(s) not complete", set.SetId, set.LoopId, set.WindowKind, set.WindowEnd, p.Missing);
+        return p.Done;
+    }
+
+    /// <summary>Reads a set's manifests (<paramref name="manifestSql"/>) and chunks in one REPEATABLE READ snapshot and packs
+    /// the complete artifacts whose chunks verify (CHG-102 5b-2: raw-sample columns as historian references).</summary>
+    private async Task<PackedSet> ReadAndPackAsync(NpgsqlConnection conn, BoundarySet set, string manifestSql, object args, CancellationToken ct)
+    {
         List<dynamic> rows;
         List<(Guid evidence_id, int chunk_no, string sha256, byte[] payload)> chunks;
         await using (var snap = await conn.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct))
         {
-            rows = (await conn.QueryAsync($"""
-                SELECT {EvidenceManifestReader.ManifestColumns}
-                FROM analytics.evidence_manifest m
-                WHERE {IsBoundary} AND {SetIdOf} = @set AND m.reconstruction_of IS NULL
-                ORDER BY artifact_kind, role_or_path, evidence_id
-                """, new { set = set.SetId }, snap)).ToList();
+            rows = (await conn.QueryAsync(manifestSql, args, snap)).ToList();
             var ids = rows.Select(r => (Guid)r.evidence_id).ToArray();
             chunks = (await conn.QueryAsync<(Guid evidence_id, int chunk_no, string sha256, byte[] payload)>("""
                 SELECT evidence_id, chunk_no, sha256, payload FROM analytics.evidence_chunk
@@ -220,57 +249,69 @@ public sealed class EvidenceArchiver
             }
         }
         var pack = packed.Count > 0 ? EvidenceArchivePack.Pack(packed) : null;
-        var codec = EvidenceArchivePack.CodecFor(packed);
-        if (pack is not null) await EvidenceArchiveRetention.EnsureDayAsync(conn, EvidenceArchiveRetention.DayOf(set.WindowEnd), _opts.LockTimeoutSeconds, ct);
-
-        await using var tx = await conn.BeginTransactionAsync(ct);
-        var inserted = await conn.ExecuteAsync("""
-            INSERT INTO analytics.evidence_archive_run
-                (boundary_set_id, loop_id, window_kind, window_start, window_end, partition_day, plant_tz, boundary_kind, boundary_local_end,
-                 artifact_count, missing_count, payload_bytes, source_bytes, evidence_ids, method_run_ids, artifact_sha256)
-            VALUES (@setId, @loopId, @kind, @start, @end, @day::date, @tz, @bkind, @localEnd,
-                    @count, @missing, @bytes, @source, @evidence, @runs, @shas)
-            ON CONFLICT (boundary_set_id) DO NOTHING
-            """, new
-            {
-                setId = set.SetId, loopId = set.LoopId, kind = set.WindowKind, start = set.WindowStart, end = set.WindowEnd,
-                day = EvidenceArchiveRetention.Iso(EvidenceArchiveRetention.DayOf(set.WindowEnd)), tz = set.PlantTz, bkind = set.BoundaryKind,
-                localEnd = set.BoundaryLocalEnd, count = kept.Count, missing, bytes = (long)(pack?.Length ?? 0), source = sourceBytes,
-                evidence = kept.Select(a => a.Manifest.EvidenceId).ToArray(),
-                runs = kept.Select(a => a.Manifest.MethodRunId).Distinct().ToArray(),
-                shas = kept.Select(a => a.Manifest.Sha256).ToArray(),
-            }, tx);
-        if (inserted == 0) { await tx.RollbackAsync(ct); return null; }
-        if (pack is not null)
-        {
-            await using var cmd = new NpgsqlCommand("""
-                INSERT INTO analytics.evidence_archive (boundary_set_id, window_end, loop_id, window_kind, codec, artifact_count, payload_bytes, payload_sha256, payload)
-                VALUES (@setId, @end, @loopId, @kind, @codec, @count, @bytes, @sha, @payload)
-                ON CONFLICT DO NOTHING
-                """, conn, tx);
-            cmd.Parameters.AddWithValue("setId", set.SetId);
-            cmd.Parameters.AddWithValue("end", set.WindowEnd);
-            cmd.Parameters.AddWithValue("loopId", set.LoopId);
-            cmd.Parameters.AddWithValue("kind", set.WindowKind);
-            cmd.Parameters.AddWithValue("codec", codec);
-            cmd.Parameters.AddWithValue("count", kept.Count);
-            cmd.Parameters.AddWithValue("bytes", pack.Length);
-            cmd.Parameters.AddWithValue("sha", EvidenceArchivePack.Sha256Hex(pack));
-            cmd.Parameters.Add(new NpgsqlParameter("payload", NpgsqlDbType.Bytea) { Value = pack });
-            await cmd.ExecuteNonQueryAsync(ct);
-        }
-        await tx.CommitAsync(ct);
-        if (missing > 0)
-            _log?.LogInformation("Evidence archive: set {Set} ({Loop} {Kind} {End:o}) archived with {Missing} artifact(s) not complete", set.SetId, set.LoopId, set.WindowKind, set.WindowEnd, missing);
-        return new Packed(kept.Count, missing, pack?.Length ?? 0, sourceBytes);
+        return new PackedSet(kept, missing, sourceBytes, pack, EvidenceArchivePack.CodecFor(packed));
     }
 
-    /// <summary>Boundary artifacts that arrived after their set was archived (since the last pass).</summary>
+    private const string InsertRunSql = """
+        INSERT INTO analytics.evidence_archive_run
+            (boundary_set_id, loop_id, window_kind, window_start, window_end, partition_day, plant_tz, boundary_kind, boundary_local_end,
+             artifact_count, missing_count, payload_bytes, source_bytes, evidence_ids, method_run_ids, artifact_sha256)
+        VALUES (@setId, @loopId, @kind, @start, @end, @day::date, @tz, @bkind, @localEnd,
+                @count, @missing, @bytes, @source, @evidence, @runs, @shas)
+        ON CONFLICT (boundary_set_id) DO NOTHING
+        """;
+
+    /// <summary>The run-row parameters of a packed set (InsertRunSql, and the CHG-233 replacement).</summary>
+    private static object RunArgs(BoundarySet set, PackedSet p) => new
+    {
+        setId = set.SetId, loopId = set.LoopId, kind = set.WindowKind, start = set.WindowStart, end = set.WindowEnd,
+        day = EvidenceArchiveRetention.Iso(EvidenceArchiveRetention.DayOf(set.WindowEnd)), tz = set.PlantTz, bkind = set.BoundaryKind,
+        localEnd = set.BoundaryLocalEnd, count = p.Kept.Count, missing = p.Missing, bytes = (long)(p.Pack?.Length ?? 0), source = p.SourceBytes,
+        evidence = p.Kept.Select(a => a.Manifest.EvidenceId).ToArray(),
+        runs = p.Kept.Select(a => a.Manifest.MethodRunId).Distinct().ToArray(),
+        shas = p.Kept.Select(a => a.Manifest.Sha256).ToArray(),
+    };
+
+    /// <summary>The run row (ON CONFLICT (boundary_set_id) DO NOTHING - idempotent) and the pack in ONE transaction, into the
+    /// day partition of the window end; false when the boundary already has a run row (nothing written).</summary>
+    private async Task<bool> InsertSetAsync(NpgsqlConnection conn, BoundarySet set, PackedSet p, CancellationToken ct)
+    {
+        if (p.Pack is not null) await EvidenceArchiveRetention.EnsureDayAsync(conn, EvidenceArchiveRetention.DayOf(set.WindowEnd), _opts.LockTimeoutSeconds, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        if (await conn.ExecuteAsync(InsertRunSql, RunArgs(set, p), tx) == 0) { await tx.RollbackAsync(ct); return false; }
+        await InsertPackAsync(conn, tx, set, p, ct);
+        await tx.CommitAsync(ct);
+        return true;
+    }
+
+    private static async Task InsertPackAsync(NpgsqlConnection conn, NpgsqlTransaction tx, BoundarySet set, PackedSet p, CancellationToken ct)
+    {
+        if (p.Pack is not { } pack) return;
+        await using var cmd = new NpgsqlCommand("""
+            INSERT INTO analytics.evidence_archive (boundary_set_id, window_end, loop_id, window_kind, codec, artifact_count, payload_bytes, payload_sha256, payload)
+            VALUES (@setId, @end, @loopId, @kind, @codec, @count, @bytes, @sha, @payload)
+            ON CONFLICT DO NOTHING
+            """, conn, tx);
+        cmd.Parameters.AddWithValue("setId", set.SetId);
+        cmd.Parameters.AddWithValue("end", set.WindowEnd);
+        cmd.Parameters.AddWithValue("loopId", set.LoopId);
+        cmd.Parameters.AddWithValue("kind", set.WindowKind);
+        cmd.Parameters.AddWithValue("codec", p.Codec);
+        cmd.Parameters.AddWithValue("count", p.Kept.Count);
+        cmd.Parameters.AddWithValue("bytes", pack.Length);
+        cmd.Parameters.AddWithValue("sha", EvidenceArchivePack.Sha256Hex(pack));
+        cmd.Parameters.Add(new NpgsqlParameter("payload", NpgsqlDbType.Bytea) { Value = pack });
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    internal static readonly string LateArrivalsSql = $"""
+        SELECT count(*)::int FROM analytics.evidence_manifest m
+        JOIN analytics.evidence_archive_run r ON r.boundary_set_id = {SetIdOf}
+        WHERE {IsBoundary} AND m.created_at > @since AND m.created_at > r.archived_at
+          AND NOT (m.evidence_id = ANY (r.evidence_ids)) AND m.reconstruction_of IS NULL AND {EvidenceArchiveBackfillRule.NotBackfill}
+        """;
+
+    /// <summary>Boundary artifacts that arrived after their set was archived (since the last pass); recalculated ones are not late.</summary>
     private static async Task<int> LateArrivalsAsync(NpgsqlConnection conn, DateTime since, CancellationToken ct) =>
-        await conn.ExecuteScalarAsync<int>(new CommandDefinition($"""
-            SELECT count(*)::int FROM analytics.evidence_manifest m
-            JOIN analytics.evidence_archive_run r ON r.boundary_set_id = {SetIdOf}
-            WHERE {IsBoundary} AND m.created_at > @since AND m.created_at > r.archived_at
-              AND NOT (m.evidence_id = ANY (r.evidence_ids)) AND m.reconstruction_of IS NULL
-            """, new { since }, cancellationToken: ct));
+        await conn.ExecuteScalarAsync<int>(new CommandDefinition(LateArrivalsSql, new { since }, cancellationToken: ct));
 }
