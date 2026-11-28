@@ -22,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(1, os.path.dirname(HERE))
 import checks as ck  # noqa: E402
+import drill_profile as dp  # noqa: E402
 import labenv  # noqa: E402
 import results  # noqa: E402
 from ctx import Ctx, iso, parse_iso  # noqa: E402
@@ -36,7 +37,12 @@ ORDER = list(DRILL_NAMES)
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--drill", default="all", help="D0..D9, a comma list, or all")
+    p.add_argument("--drill", default="all", help="D0..D9, D2+, D3b, a comma list, or all (the profile's order)")
+    p.add_argument("--profile", choices=("full", "fast"), default="full",
+                   help="full: plant timings, long cuts (~8 h); fast: drill-fast.override.yml timings, short cuts (~3.5 h)")
+    p.add_argument("--d2-cut-min", type=float, help="default: full 90, fast 75")
+    p.add_argument("--d5-cut-min", type=float, help="default: full 90, fast 10")
+    p.add_argument("--d7-precut-min", type=float, help="D2+: the cut that makes D7's older range (default 10)")
     p.add_argument("--dry-run", action="store_true", help="print what would be done; touch nothing")
     p.add_argument("--loops-csv", help="the twin's loops CSV (D4 writes the missing OT part through the twin)")
     p.add_argument("--fcs-csv")
@@ -48,10 +54,10 @@ def parser() -> argparse.ArgumentParser:
                    help="D6: back-fill this range instead of a new 90-min cut (a longer load is easier to restart mid-way)")
     p.add_argument("--d8-range", nargs=2, metavar=("FROM", "TO"), help="D8 range (default: now-13h .. now-1h)")
     p.add_argument("--ns-source", help="D9: id of an OT data source with ns timestamps (else that case is skipped)")
-    p.add_argument("--cut-min", type=float, default=90)
-    p.add_argument("--d3-cut-min", type=float, default=60, help="D3 and D3b")
-    p.add_argument("--d4-cut-min", type=float, default=150)
-    p.add_argument("--d4-hole-min", type=float, default=90, help="the OT hole in the middle of the D4 cut")
+    p.add_argument("--cut-min", type=float, default=90, help="D6 / D7 alone (full profile)")
+    p.add_argument("--d3-cut-min", type=float, help="D3 and D3b (default: full 60, fast 10)")
+    p.add_argument("--d4-cut-min", type=float, help="default: full 150, fast 20")
+    p.add_argument("--d4-hole-min", type=float, help="the OT hole in the middle of the D4 cut (full 90, fast 10)")
     p.add_argument("--clean-since", help="D8: the twin ran with no cut since this time (ISO UTC)")
     p.add_argument("--past-skew-s", type=int, default=300, help="fallback for loop_ingest.past_skew_max_seconds")
     p.add_argument("--hole-min", type=float, default=30)
@@ -78,7 +84,14 @@ def parser() -> argparse.ArgumentParser:
 
 def config(a) -> SimpleNamespace:
     prefix = a.loop_prefix or labenv.lookup("LOOP_ROOT_PREFIX", a.env_file, "root.site1.cpm")[0]
+    cuts = dp.CUTS[a.profile]
+
+    def pick(value, key):
+        return value if value is not None else cuts[key]
     return SimpleNamespace(
+        profile=a.profile, d2_cut_min=pick(a.d2_cut_min, "d2"), d5_cut_min=pick(a.d5_cut_min, "d5"),
+        d7_precut_min=pick(a.d7_precut_min, "d7_precut"), gap_open_min=10.0, late_quiet_min=10.0,
+        services_profile="?", timing_summary="?",
         gateway=a.gateway.rstrip("/"), flink=a.flink.rstrip("/"), iotdb=a.iotdb.rstrip("/"), ds_rest_url=a.ds_rest_url,
         env_file=a.env_file, superadmin=a.superadmin, pg_container="ams-postgres", pg_user="ams_user",
         kafka_container="ams-kafka", kafka_bootstrap="kafka:9092", ingestion_container="traverse-ingestion-service",
@@ -87,31 +100,64 @@ def config(a) -> SimpleNamespace:
         live_topic=labenv.lookup("INGESTION_LOOP_SAMPLES_TOPIC", a.env_file, "traverse.cpa.loop.samples.v1")[0],
         downtime=tuple(parse_iso(x) for x in a.downtime) if a.downtime else None, d5_loop=a.d5_loop,
         d6_range=tuple(parse_iso(x) for x in a.d6_range) if a.d6_range else None,
-        d4_cut_min=a.d4_cut_min, d4_hole_min=a.d4_hole_min, past_skew_s=a.past_skew_s,
+        d4_cut_min=pick(a.d4_cut_min, "d4"), d4_hole_min=pick(a.d4_hole_min, "d4_hole"), past_skew_s=a.past_skew_s,
         clean_since=parse_iso(a.clean_since) if a.clean_since else None,
         d8_range=tuple(parse_iso(x) for x in a.d8_range) if a.d8_range else None, ns_source=a.ns_source,
-        cut_min=a.cut_min, d3_cut_min=a.d3_cut_min, hole_min=a.hole_min, flush_rate=a.flush_rate,
+        cut_min=a.cut_min, d3_cut_min=pick(a.d3_cut_min, "d3"), hole_min=a.hole_min, flush_rate=a.flush_rate,
         run_timeout_min=a.run_timeout_min, auto_wait_min=a.auto_wait_min, kpi_timeout_min=a.kpi_timeout_min,
         probe_records=a.probe_records, gate_probe_records=a.gate_probe_records, min_free_gb=a.min_free_gb,
         drives=["C:\\", "D:\\"] if os.name == "nt" else ["/"],
         dry_loops=["FIC10401", "PIC20101", "TIC20201", "LIC20301", "AIC30101"])
 
 
-def chosen(text: str) -> list:
+def chosen(text: str, profile: str = "full") -> list:
     if text.strip().lower() == "all":
-        return list(ORDER)
+        return list(dp.ORDER[profile])
     by = {n.upper(): n for n in ORDER}
     names = [x.strip().upper() for x in text.split(",") if x.strip()]
     bad = [n for n in names if n not in by]
     if bad:
         raise ValueError(f"unknown drill(s) {bad}; use {', '.join(ORDER)} or all")
+    if profile == "fast" and {"D2", "D6", "D7"} & set(names):
+        raise ValueError("in the fast profile D2, D6 and D7 run together as D2+")
     return [by[n] for n in names]
+
+
+def timing_gate(a, cfg, lab, names):
+    """Reads the timing values the running services use, prints them and records them for every row; refuses a fast
+    run on services without the fast timings, and D8 before 12 h of clean live twin. Returns the drills to run."""
+    values = dp.active(lambda container, env: lab.read_env(container, env))
+    cfg.timing, cfg.services_profile, cfg.timing_summary = values, dp.detect(values), dp.summary(values)
+    cfg.gap_open_min = dp.number(values, "Gaps:OpenAfterMinutes")
+    cfg.late_quiet_min = dp.number(values, "LateRouting:QuietMinutes")
+    print(f"service timings (the services run the {cfg.services_profile} profile):")
+    print(dp.table(values))
+    if a.profile == "fast" and cfg.services_profile != "fast" and not a.dry_run:
+        print("error: --profile fast needs the fast timings on ingestion-service and cplm-api: apply "
+              "scripts/otsim/drill-fast.override.yml (its header has the command), then ot_twin.py republish",
+              file=sys.stderr)
+        return None
+    if a.profile == "full" and cfg.services_profile != "full":
+        print(f"note: full drills on {cfg.services_profile} service timings (recorded in every row)")
+    if "D1" in names and values["Backfill:MaxSamplesPerSecond"] != "5000" and not a.dry_run:
+        print(f"D1 refused: the services load at {values['Backfill:MaxSamplesPerSecond']} samples/s (fast timings); "
+              "2 days x the drill loops would take about 2 h. Remove drill-fast.override.yml first", file=sys.stderr)
+        names = [n for n in names if n != "D1"]
+    if "D8" in names and not cfg.d8_range:
+        if not cfg.clean_since:
+            print("D8 refused: give --clean-since <the time the twin last ran with no cut>", file=sys.stderr)
+            names = [n for n in names if n != "D8"]
+        elif lab.now_ms() < dp.d8_earliest(cfg.clean_since):
+            print(f"D8 refused: it needs {dp.D8_CLEAN_HOURS} h of clean live twin; earliest start "
+                  f"{iso(dp.d8_earliest(cfg.clean_since))}", file=sys.stderr)
+            names = [n for n in names if n != "D8"]
+    return names or None
 
 
 def main(argv=None, lab_factory=Lab) -> int:
     a = parser().parse_args(argv)
     try:
-        names = chosen(a.drill)
+        names = chosen(a.drill, a.profile)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -125,19 +171,23 @@ def main(argv=None, lab_factory=Lab) -> int:
     except LabError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
+    names = timing_gate(a, cfg, lab, names)
+    if not names:
+        return 2
     failed = 0
     for name in names:
-        res = run_one(name, ctx)
-        line = results.row(res, iso)
-        verdict, _ = ck.verdict(res.checks, res.error, res.info)
-        failed += verdict not in ("PASS", "INFO")
-        print(f"{name}: {'DRY RUN (nothing checked)' if a.dry_run else verdict}")
-        for c in res.checks:
-            print(f"  [{'SKIP' if c.skipped else 'ok' if c.ok else 'FAIL'}] {c.name}: {c.evidence}{' -- ' + c.detail if c.detail and not c.ok else ''}")
-        if a.dry_run:
-            print(f"[dry-run] results row: {line}")
-        else:
-            results.append(a.results, line)
+        for res in run_one(name, ctx):
+            line = results.row(res, iso, dry=a.dry_run)
+            verdict, _ = ck.verdict(res.checks, res.error, res.info)
+            failed += verdict not in ("PASS", "INFO")
+            print(f"{res.drill}: {'DRY RUN (nothing checked)' if a.dry_run else verdict}")
+            for c in res.checks:
+                print(f"  [{'SKIP' if c.skipped else 'ok' if c.ok else 'FAIL'}] {c.name}: {c.evidence}"
+                      f"{' -- ' + c.detail if c.detail and not c.ok else ''}")
+            if a.dry_run:
+                print(f"[dry-run] results row: {line}")
+            else:
+                results.append(a.results, line)
     return 1 if failed else 0
 
 

@@ -21,7 +21,7 @@ import time
 from plant_layout import LoopSpec, device_path
 from process_models import DAY_MS, HOUR_MS
 from signal_api import RANK
-from twin_control import CONTROL, STATUS, LiveRouter, in_hole, read_json, write_json
+from twin_control import CONTROL, HISTORY, STATUS, LiveRouter, in_hole, read_json, write_json
 
 sys.path.insert(1, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sim"))
 from loop_step_sim import envelope  # noqa: E402  - reused by import (task 6.1c), the one envelope format
@@ -178,10 +178,19 @@ class Twin:
         self.applied = {"seq": ctl.get("seq", 0), "restore": ctl.get("restore", 0), "cut_at": None,
                         "republish": ctl.get("republish", 0)}
         self.config = config or {}
+        self.history_enabled = True
         self.stopped = False
         self._inject = self.snapshot(self.live_from, None)           # a gateway publishes current values on connect
         self._last_ot = self._last_log = start_ms
         self._sent_at_log = self._ot_at_log = 0
+
+    def record(self, now_ms: int, event: str, **detail) -> None:
+        """Appends one applied control event to the history file (D8 checks its --clean-since against it)."""
+        if not self.history_enabled:
+            return
+        os.makedirs(self.state_dir, exist_ok=True)
+        with open(os.path.join(self.state_dir, HISTORY), "a", encoding="utf-8") as f:
+            f.write(json.dumps(dict(detail, at_ms=now_ms, event=event)) + "\n")
 
     def snapshot(self, now_ms: int, loops) -> list:
         """Every signal's current value for the loops (None/'all' = every loop): an integrity publish, like a gateway on
@@ -203,6 +212,7 @@ class Twin:
         if ctl.get("restore", 0) != self.applied["restore"]:
             restored = self.router.restore(ctl.get("flush_rate", 500), ctl.get("replay", "first"))
             self.applied["restore"] = ctl.get("restore", 0)
+            self.record(now_ms, "restore", replay=ctl.get("replay", "first"))
             if restored is not None:
                 self._inject += self.snapshot(now_ms, restored)
                 self.log(f"restore: live output back for {restored if restored == 'all' else len(restored)} loop(s)"
@@ -211,15 +221,18 @@ class Twin:
         if cut and cut.get("at_ms") != self.applied["cut_at"]:
             self.router.cut(cut["loops"], cut.get("buffer", False))
             self.applied["cut_at"] = cut.get("at_ms")
+            self.record(now_ms, "cut", loops=cut["loops"], buffer=bool(cut.get("buffer")))
             self.log(f"cut: {cut['loops'] if cut['loops'] == 'all' else ','.join(cut['loops'])}"
                      f"{' (buffering)' if cut.get('buffer') else ''}")
         if ctl.get("republish", 0) != self.applied["republish"]:
             self.applied["republish"] = ctl.get("republish", 0)
             self._inject += self.snapshot(now_ms, None)
+            self.record(now_ms, "republish")
             self.log("republish: current values of every loop sent")
         hole = list(ctl.get("ot_hole") or [])
         if hole != self.ot_hole:
             self.ot_hole = hole
+            self.record(now_ms, "ot-hole", hole=hole)
             self.log(f"ot-hole: {','.join(hole) if hole else 'none'}")
         if ctl.get("stop"):
             self.stopped = True

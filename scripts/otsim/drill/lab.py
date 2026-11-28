@@ -269,6 +269,20 @@ class Lab:
         r = subprocess.run(["docker", "exec", container, "printenv", var], capture_output=True, text=True, timeout=60)
         return r.stdout.strip() if r.returncode == 0 else None
 
+    def read_env(self, container: str, var: str) -> str | None:
+        """One variable: its value, "" when the container runs without it, None when it cannot be read (the container
+        is down or docker failed) - recorded as UNKNOWN, never as the plant default."""
+        self._note(f"docker exec {container} printenv {var}")
+        if self.dry:
+            return ""
+        try:
+            r = subprocess.run(["docker", "exec", container, "printenv", var], capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if r.returncode == 0:
+            return r.stdout.strip()
+        return "" if r.returncode == 1 and not (r.stderr or "").strip() else None
+
     def restart(self, container: str) -> None:
         self._note(f"docker restart {container}")
         if not self.dry:

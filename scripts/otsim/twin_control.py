@@ -27,6 +27,7 @@ import time
 from collections import deque
 
 CONTROL, STATUS, STOP_FILE = "control.json", "status.json", "stop"
+HISTORY = "control-history.jsonl"     # every applied cut / restore / ot-hole / republish / start, one JSON line each
 REPLAY_MODES = ("first", "concurrent")
 DEFAULT_FLUSH_RATE = 500
 STALE_S = 10                       # a status older than this means the twin is not running
@@ -61,6 +62,15 @@ def write_json(path: str, data) -> None:
         except PermissionError:
             time.sleep(0.05 * (attempt + 1))
     os.replace(tmp, path)
+
+
+def read_history(path: str) -> list | None:
+    """The twin's control history (fast fix F2: D8 checks --clean-since against it); None when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+    except (OSError, ValueError):
+        return None
 
 
 def parse_loops(text: str):

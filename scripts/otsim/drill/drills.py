@@ -14,7 +14,8 @@ from plant_layout import safe_node
 
 MIN, HOUR = 60_000, 3_600_000
 INFO_DRILLS = {"D3B"}
-DRILL_NAMES = ["D0", "D1", "D2", "D3", "D3b", "D4", "D5", "D6", "D7", "D8", "D9"]
+DRILL_NAMES = ["D0", "D1", "D2", "D2+", "D3", "D3b", "D4", "D5", "D6", "D7", "D8", "D9"]
+COMBINED = {"D2+": ("D2", "D7", "D6")}                  # one run, one results row per drill
 AUTO_HINT = ("Gaps:AutoEnabled is off. For D2 (lab only) add an override file with\n"
              "  services:\n    traverse-ingestion-service:\n      environment:\n        Gaps__AutoEnabled: \"true\"\n"
              "and run: docker compose -p <project> --env-file D:/HMI_Project_Usama/AMS-open/infra/docker/.env "
@@ -65,6 +66,15 @@ def backfill_or_auto(ctx, res, since_ms, from_ms, to_ms, loops, auto):
 
 def hours_filled(ctx, res, loops, t0, t1, ot_holes=()):
     res.checks.extend(ctx.hour_check(loop, hour_floor(t0), hour_ceil(t1), ot_holes=ot_holes) for loop in loops)
+
+
+def filled(ctx, res, loops, t0, t1, ot_holes=(), end_info=False):
+    """The historian over a cut: per minute when the cut is shorter than 60 min (fast fix F3: an hourly 3 % tolerance
+    would let a 10-min cut miss 17 %), else per hour."""
+    if t1 - t0 < 60 * MIN:
+        res.checks.extend(ctx.minute_check(loop, t0, t1, ot_holes=ot_holes, end_info=end_info) for loop in loops)
+    else:
+        hours_filled(ctx, res, loops, t0, t1, ot_holes)
 
 
 def every_window(ctx, res, bid, loops, holes, name):
@@ -150,13 +160,13 @@ def d2(ctx, res):
         raise RuntimeError(AUTO_HINT)
     t0 = ctx.lab.now_ms()
     ctx.cut("all")
-    ctx.wait_until(t0 + 15 * MIN, "the gap opens after 10 quiet minutes")
+    ctx.wait_until(t0 + (ctx.cfg.gap_open_min + 5) * MIN, "the gap opens after Gaps:OpenAfterMinutes of silence")
     _, gaps = ctx.lab.api("GET", f"/api/ingestion/gaps?from={iso(t0 - 5 * MIN)}", dry_value=[])
     seen = [g for g in gaps or [] if (g.get("loopId") in loops or g.get("loopId") is None)
             and parse_iso(g["startUtc"]) >= t0 - 5 * MIN]
     res.checks.append(ck.Check("the gap appears on Pipeline Health", bool(seen),
                                f"{len(seen)} gap(s): {[(g.get('loopId'), g.get('state')) for g in seen][:5]}"))
-    ctx.wait_until(t0 + ctx.cfg.cut_min * MIN, "the live cut")
+    ctx.wait_until(t0 + ctx.cfg.d2_cut_min * MIN, "the live cut")
     t1 = ctx.lab.now_ms()
     ctx.restore()
     bid = backfill_or_auto(ctx, res, t1 - MIN, t0, t1, loops, auto=True)
@@ -173,35 +183,54 @@ def d2(ctx, res):
                                f"{len(kept)} revisions of Not enough data rows"))
 
 
-def run_one(name: str, ctx) -> DrillResult:
+def run_one(name: str, ctx) -> list:
+    """Runs one drill (D2+: three) and returns its result rows, each with the profile and the common checks."""
     from drills_cut import d3, d3b, d4, d5
+    from drills_fast import d2plus
     from drills_limits import limits
     from drills_more import d6, d7, d8
-    drills = {"D0": d0, "D1": d1, "D2": d2, "D3": d3, "D3B": d3b, "D4": d4, "D5": d5, "D6": d6, "D7": d7, "D8": d8,
-              "D9": limits}
-    res = DrillResult(name, ctx.lab.now_ms(), info=name.upper() in INFO_DRILLS)
-    ctx.marks = []
-    ctx.log(f"===== {name} start =====")
+    drills = {"D0": d0, "D1": d1, "D2": d2, "D2+": d2plus, "D3": d3, "D3B": d3b, "D4": d4, "D5": d5, "D6": d6,
+              "D7": d7, "D8": d8, "D9": limits}
+    key = name.upper()
+    start = ctx.lab.now_ms()
+    rows = [DrillResult(n, start, info=n.upper() in INFO_DRILLS) for n in COMBINED.get(key, (name,))]
+    ctx.marks, ctx.flink_window, ctx._grids = [], None, None     # the loop grids are read again per drill
+    ctx.log(f"===== {name} start ({ctx.cfg.profile} profile) =====")
     before = ctx.snapshot()
     try:
-        # an ingestion restart since the last drill (the D2 override up / down) loses the joiner's on-change values:
+        # an ingestion restart since the last drill (the override up / down) loses the joiner's on-change values:
         # wait for the subscriber, then send every loop's current values (fix round 2)
         if not ctx.ingestion_subscribed():
             raise RuntimeError("ingestion's MQTT subscriber is not connected")
         ctx.republish()
-        drills[name.upper()](ctx, res)
+        drills[key](ctx, rows if key in COMBINED else rows[0])
     except Exception as e:                                   # noqa: BLE001 - a drill failure is a result, not a crash
-        res.error = f"{type(e).__name__}: {e}"
-        ctx.log(f"{name} stopped: {res.error}")
-        try:
-            ctx.lab.twin("restore", check=False)             # never leave the twin cut for the next drill
+        for r in rows:
+            r.error = f"{type(e).__name__}: {e}"
+        ctx.log(f"{name} stopped: {rows[0].error}")
+        try:                                                 # never leave the twin cut or holed for the next drill
+            ctx.lab.twin("restore", "--replay", "concurrent", check=False)
+            ctx.lab.twin("ot-hole", "--loops", "all", "--off", check=False)
         except Exception:                                    # noqa: BLE001
             pass
-    if ctx.lab.dry:                                          # nothing was read: a dry run shows the steps, proves nothing
-        res.checks = [ck.Check(c.name, True, "dry run") for c in res.checks]
     try:
-        res.checks += ctx.common_checks(before, allow_flink_restart=(name.upper() == "D6"))
+        common = ctx.common_checks(before, allow_flink_restart=key in ("D6", "D2+"))
     except Exception as e:                                   # noqa: BLE001
-        res.checks.append(ck.Check("common checks", False, "", f"{type(e).__name__}: {e}"))
-    res.end_ms = ctx.lab.now_ms()
-    return res
+        common = [ck.Check("common checks", False, "", f"{type(e).__name__}: {e}")]
+    profile = (f"profile {ctx.cfg.profile} (services {getattr(ctx.cfg, 'services_profile', '?')}: "
+               f"{getattr(ctx.cfg, 'timing_summary', '?')})")
+    for r in rows:
+        if ctx.lab.dry:                                      # nothing was read: a dry run shows the steps, proves nothing
+            r.checks = [ck.Check(c.name, True, "dry run") for c in r.checks]
+        mine = [ck.Check(c.name, c.ok, c.evidence, c.detail, c.skipped) for c in common]
+        if key == "D2+" and r.drill != "D6":                 # fast fix F1: restarts are allowed on the D6 row only
+            import checks_fast as cf
+            outside = cf.flink_outside_window(before["jobs"], before["at"], ctx.flink_window,
+                                              getattr(ctx, "flink_final", {}))
+            if ctx.lab.dry:
+                outside = ck.Check(outside.name, True, "dry run")
+            mine = [outside if c.name == "Short and Response jobs unaffected" else c for c in mine]
+        r.checks += mine
+        r.evidence.insert(0, profile)
+        r.end_ms = ctx.lab.now_ms()
+    return rows

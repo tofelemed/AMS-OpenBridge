@@ -75,3 +75,65 @@ hole would not show.
 
 **Results** go to `docs/next-release/data-gap-backfill-test-results.md`: one row per drill, pass or fail, with
 evidence.
+
+## Fast profile (lab only, about 3.5 h)
+
+The drills above are the `full` profile (plant timings, about 8 h). The `fast` profile proves the same things in about
+3.5 h. It needs lab-only timing overrides: `scripts/otsim/drill-fast.override.yml`, applied to ingestion-service and
+cplm-api (its header has the command and every key). Then run `ot_twin.py republish`.
+
+The harness reads the values the running services use and prints them. Every results row records the profile and those
+values. `--profile fast` refuses to start on services without the fast timings.
+
+| Key | Plant | Fast | What it shortens |
+|---|---|---|---|
+| `Gaps:AutoEnabled` | false | true | automatic backfill (lab only) |
+| `Gaps:OpenAfterMinutes` | 10 | 2 | silence before a gap opens |
+| `Gaps:CheckEveryMinutes` | 15 | 1 | scheduler pass; OT ready = 95 % or unchanged over two checks |
+| `LateRouting:QuietMinutes` | 10 | 2 | late run loaded after the quiet time |
+| `LateRouting:FlushSeconds` | 60 | 10 | late samples published every N s |
+| `Backfill:VerifyPollSeconds` | 10 | 5 | historian re-read while verifying |
+| `Backfill:MaxSamplesPerSecond` | 5000 | 50 | slower loads, so D6 can restart ingestion mid-load |
+| `Cplm:Backfill:PollSeconds` | 30 | 10 | recalculation monitor reads Flink every N s |
+| `Cpm:KpiDaily:IntervalMinutes` | 60 | 5 | KPI daily pass |
+| `Cpm:KpiDaily:SettleMinutes` | 60 | 2 | re-stored KPI day wait |
+
+`Gaps:AutoStartShare` (0.95) and `Gaps:BackfillOpenGaps` (false) stay as they are. No setting changes these code
+constants:
+- a backfill range must end at least 10 minutes ago, for manual runs and for the automatic start of a closed gap, so
+  every drill waits 10 minutes after its restore;
+- the recalculation leaves a missing mark of the last 30 minutes to the live job;
+- the gate marks come every 15 minutes.
+
+**Fast drills:**
+
+| # | Fast form |
+|---|---|
+| D2+ | **D2, D7 and D6 in one run, three result rows.** |
+| | 1. A 10-min cut makes D7's older range. Its gaps are dismissed at once, so no automatic run can take that range: the scheduler joins only ready gaps of one source at most 1 h apart, and a dismissed gap is never ready. |
+| | 2. One 80-min cut for D2. 72 min is the minimum for both the 12 h window and the 24 h window to fall below 95 %; 80 min leaves 8 min of margin (12 h: 88.9 %, 24 h: 94.4 %). |
+| | 3. 40 min into that cut (every 12 h window over the cut is below 95 % by then), D7 backfills the older range by hand while the link is down. D6 restarts ingestion-service while that run loads, and the Flink TaskManager while it recalculates. Only the D6 row allows Flink restarts; D2 and D7 are judged against a fresh Flink baseline taken after D6's restart has settled. |
+| | 4. D7 and D6 are checked before the restore. After the restore, D2's automatic run must start at or after D7's range end, and every window over the gap must flip from "Not enough data" to a result. |
+| D3 | 10-min buffered cut, live resumes first. The cut's gaps are dismissed, so the late path alone loads it. |
+| D3b | 10-min buffered cut, in-order flush, observation only. |
+| D4 | 20-min cut with a 10-min OT hole in the middle. "Nothing invented" and "the second run completes" are proven from historian counts per minute, not from window completeness. |
+| | Every cut shorter than 60 min (D3, D4, D5, D7) is checked per minute: each minute must hold exactly the points ingestion's joiner makes from the OT samples stored for that minute (the newest sample at each 5-s grid boundary, a boundary with nothing new skipped). A twin 4-6 s PV gap therefore costs no false failure. One point either way is allowed only on the two edge minutes, where live and backfilled points meet. The grid is each loop's own, read from the data-source settings as ingestion reads it. Recorded but not judged: in D3 the minute holding restore minus the live door's skew (later samples went live), and a minute that starts within 1 s after the cut start. D5's other loops get live data only, so they must stay unchanged through the backfill. |
+| D5 | One loop, 10-min cut. |
+| D8 | Unchanged. It runs unattended once 12 h of clean live twin exist; the harness refuses an earlier start and prints the earliest start time. `--clean-since` is checked against the data: no backfill run, no gap of the drill loops and no twin cut, restore, OT hole or restart since then, else INCOMPLETE. It compares only windows that live wrote and no earlier backfill replaced. |
+
+**Order:** D9 and D1 (already running on the plant timings; the harness refuses D1 on the fast timings, where its load would take about 2 h), then apply the override, then
+D2+ → D3 → D3b → D4 → D5, then D8 when ready:
+`run-backfill-drill.ps1 --profile fast --drill all --clean-since <time>`.
+
+**Expected time:**
+
+| Drill | Time |
+|---|---|
+| D2+ | 110-115 min (10 + 1 + 80 min of cuts, then the 10-min end age and the automatic run) |
+| D3 | about 20 min |
+| D3b | about 16 min |
+| D4 | about 45 min |
+| D5 | about 27 min |
+| **Total** | **about 3.5 h** |
+
+The 10-min end age per drill (four times) and the 80-min D2 cut are the floor. A service value the harness cannot read is recorded as UNKNOWN, and `--profile fast` then refuses to start.

@@ -14,8 +14,10 @@ def cell(text: str, limit: int = 1500) -> str:
     return t if len(t) <= limit else t[:limit - 3] + "..."
 
 
-def row(result, iso) -> str:
+def row(result, iso, dry: bool = False) -> str:
     verdict, detail = ck.verdict(result.checks, result.error, getattr(result, "info", False))
+    if dry:
+        verdict, detail = "DRY RUN", "nothing was checked"
     evidence = "; ".join(result.evidence + [f"{c.name}: {c.evidence}" for c in result.checks if c.evidence])
     return (f"| {result.drill} | {iso(result.start_ms)} | {iso(result.end_ms)} | {verdict} | {cell(evidence)} | "
             f"{cell(detail)} |")

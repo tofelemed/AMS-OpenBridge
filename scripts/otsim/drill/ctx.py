@@ -40,6 +40,8 @@ class Ctx(Reads):
         self.ds_id: str | None = None
         self._ot_devices: dict | None = None
         self._status: dict = {}
+        self.flink_window: dict | None = None             # D6's planned TaskManager restart (fast fix F1)
+        self.flink_final: dict = {}
 
     def log(self, msg: str) -> None:
         self.out(f"{iso(self.lab.now_ms())} {msg}")
@@ -65,6 +67,10 @@ class Ctx(Reads):
             raise RuntimeError(f"the OT twin is not running: start it first (runbook step 2) {st.get('error') or ''}")
         self.loops = list(st.get("loops") or [])
         return self.loops
+
+    def twin_history(self) -> list | None:
+        from twin_control import HISTORY, read_history
+        return read_history(os.path.join(self.cfg.twin_state, HISTORY))
 
     def twin_args(self) -> list:
         """The twin's own run settings (status.json config), so an OT fill repeats exactly its values."""

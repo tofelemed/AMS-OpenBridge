@@ -37,36 +37,46 @@ def window_ms(kind: str) -> int:
     raise ValueError(f"unknown window kind {kind!r}")
 
 
-def hour_counts(ours: dict, ot: dict, hours: list, grid_s: int = 5, tol: float = 0.03, expect_ot_empty=(),
-                name: str = "historian per hour") -> Check:
-    """ours / ot: {hour_ms: PV count} for the bucket starts `hours`. Our historian holds one sample per grid step
-    (720/h at 5 s), the OT side about 2400/h. Expected ours = grid steps covered by OT = 720 x ot / (a full OT hour).
-    FAILS when: no hour was checked; the OT side is empty for an hour that is not an intended OT hole (no positive
-    control: the twin's OT writes or the OT path are broken); an hour is short; an hour holds more than the grid
-    (duplicates, e.g. misaligned backfill timestamps); an intended OT-hole hour holds points (something invented)."""
-    per_hour = 3600 // grid_s
-    full = max([c for c in ot.values() if c] or [0])
+def bucket_counts(ours: dict, ot: dict, buckets: list, bucket_ms: int, grid_s: int = 5, tol: float = 0.03,
+                  expect_ot_empty=(), name: str = "historian per bucket") -> Check:
+    """ours / ot: {bucket_start: PV count} for the bucket starts `buckets` (1 h or 1 min). Our historian holds one
+    sample per grid step (720/h, 12/min at 5 s), the OT side about 2400/h, 40/min. A bucket where the OT side is full
+    (>= 80 % of its median) must hold every grid step; a partial OT bucket a proportional share. FAILS when: no bucket
+    was checked; the OT side is empty in the range or in a bucket that is not an intended OT hole (no positive control:
+    the twin's OT writes or the OT path are broken); a bucket is short; a bucket holds more than the grid (duplicates);
+    an intended OT-hole bucket holds points (invented) or OT data (the hole is not there)."""
+    per = bucket_ms // 1000 // grid_s
+    nz = sorted(ot.get(b, 0) for b in buckets if ot.get(b, 0) and b not in expect_ot_empty)
+    full = nz[len(nz) // 2] if nz else 0
     problems = []
-    if not hours:
-        problems.append("no hour checked")
+    if not buckets:
+        problems.append("no bucket checked")
     elif not full:
         problems.append("the OT side has no data at all in the range")
-    for h in hours:
-        o, got = ot.get(h, 0), ours.get(h, 0)
-        if h in expect_ot_empty:
+    for b in buckets:
+        o, got = ot.get(b, 0), ours.get(b, 0)
+        if b in expect_ot_empty:
+            if o:
+                problems.append(f"{b}: the OT side holds {o} points inside the intended hole")
             if got:
-                problems.append(f"{h}: {got} points inside the OT hole")
+                problems.append(f"{b}: {got} points inside the OT hole (invented)")
             continue
         if not o:
-            problems.append(f"{h}: the OT side is empty")
+            problems.append(f"{b}: the OT side is empty")
             continue
-        want = min(per_hour, round(per_hour * o / full))
+        want = per if o >= 0.8 * full else min(per, round(per * o / full))
         if got < want * (1 - tol):
-            problems.append(f"{h}: {got}/{want}")
-        if got > per_hour:
-            problems.append(f"{h}: {got} > {per_hour} (duplicates)")
-    ev = f"{len(hours)} hours, ours {sum(ours.get(h, 0) for h in hours)} pts, OT {sum(ot.get(h, 0) for h in hours)} pts"
+            problems.append(f"{b}: {got}/{want}")
+        if got > per:
+            problems.append(f"{b}: {got} > {per} (duplicates)")
+    ev = (f"{len(buckets)} x {bucket_ms // 60_000} min, ours {sum(ours.get(b, 0) for b in buckets)} pts, "
+          f"OT {sum(ot.get(b, 0) for b in buckets)} pts, {len(expect_ot_empty)} hole bucket(s)")
     return Check(name, not problems, ev, "; ".join(problems[:6]))
+
+
+def hour_counts(ours: dict, ot: dict, hours: list, grid_s: int = 5, tol: float = 0.03, expect_ot_empty=(),
+                name: str = "historian per hour") -> Check:
+    return bucket_counts(ours, ot, hours, HOUR_MS, grid_s, tol, expect_ot_empty, name)
 
 
 def probe_ok(probe: dict | None, name: str) -> Check | None:

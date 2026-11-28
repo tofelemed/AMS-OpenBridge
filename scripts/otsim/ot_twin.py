@@ -209,6 +209,8 @@ def cmd_run(a) -> int:
                 live_from_ms=live_from, config=run_config(a))
     if not execute:
         twin.write_status = lambda *_: None              # a dry run leaves no state behind
+        twin.history_enabled = False
+    twin.record(start_ms, "start", loops=[s.loop_id for s in specs])
     ticks = run_loop(twin, max_ticks=a.dry_run_seconds if a.dry_run else None)
     ot.close()
     pub.close()

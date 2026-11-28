@@ -7,8 +7,10 @@ the LATE_LIVE run loaded them, and it recalculated. D3b only observes an in-orde
 from __future__ import annotations
 
 import checks as ck
+import checks_fast as cf
 from ctx import iso
-from drills import MIN, backfill_or_auto, cut_and_restore, every_window, hour_ceil, hour_floor, hours_filled
+from drills import MIN, backfill_or_auto, cut_and_restore, every_window, filled, hour_ceil, hour_floor, hours_filled
+from drills_fast import cut_wait, d4_fast
 
 
 def _overlapping_auto(ctx, since, t0, t1) -> list:
@@ -21,7 +23,8 @@ def d3(ctx, res):
     """Gateway replay: cut 60 min buffered; restore with live resuming first and the old messages flushed behind it."""
     loops = ctx.twin_loops()
     skew = ctx.past_skew_ms()
-    t0, t1 = cut_and_restore(ctx, "all", ctx.cfg.d3_cut_min, buffer=True, replay="concurrent")
+    t0, t1, dismissed = cut_wait(ctx, "all", ctx.cfg.d3_cut_min, True, "concurrent", dismiss=bool(ctx.auto_enabled()))
+    res.evidence.append(f"gaps of the cut dismissed (the late path alone loads it): {dismissed}")
     run = ctx.wait_new_run(t1 - MIN, "LATE_LIVE", 30, loops)
     if not run:
         raise RuntimeError("no LATE_LIVE run after the replay: the old messages did not take the late path")
@@ -37,7 +40,12 @@ def d3(ctx, res):
     autos = _overlapping_auto(ctx, t0, t0, t1)
     res.checks.append(ck.Check("no automatic backfill covered the cut (the load came from the late path)", not autos,
                                f"AUTO runs over the cut: {autos}", "switch Gaps:AutoEnabled off for D3" if autos else ""))
-    hours_filled(ctx, res, loops, t0, t1)
+    # the part older than the skew must come back through the late path; inside the skew the samples went live by
+    # design and the live joiner may stamp a burst once (observed, not judged)
+    filled(ctx, res, loops, t0, t1 - skew, end_info=True)      # N1: the minute holding restore - skew is INFO
+    if t1 - skew > t0:
+        res.evidence.append("inside the skew: " + "; ".join(
+            f"{loop} {ctx.minute_check(loop, t1 - skew, t1).evidence}" for loop in loops[:3]))
     chk, *_ = ctx.recalc_check((run or {}).get("backfillId"), loops, "it recalculated")
     res.checks.append(chk)
 
@@ -46,11 +54,11 @@ def d3b(ctx, res):
     """In-order replay, observation only (INFO): restore flushes the old messages first, in time order."""
     loops = ctx.twin_loops()
     before = ctx.lab.health("ingestion-service") or {}
-    t0, t1 = cut_and_restore(ctx, "all", ctx.cfg.d3_cut_min, buffer=True, replay="first")
+    t0, t1, dismissed = cut_wait(ctx, "all", ctx.cfg.d3_cut_min, True, "first", dismiss=bool(ctx.auto_enabled()))
     deadline = ctx.lab.now_ms() + 30 * MIN
     while ctx.twin_status().get("flushing") and ctx.lab.now_ms() < deadline and not ctx.lab.dry:
         ctx.lab.sleep(10)
-    ctx.wait_until(ctx.lab.now_ms() + 12 * MIN, "a late run would close after 10 quiet minutes")
+    ctx.wait_until(ctx.lab.now_ms() + (ctx.cfg.late_quiet_min + 2) * MIN, "a late run would close after its quiet time")
     after = ctx.lab.health("ingestion-service") or {}
     out_b = ((before.get("lateRouting") or {}).get("outcomes") or {})
     out_a = ((after.get("lateRouting") or {}).get("outcomes") or {})
@@ -86,6 +94,8 @@ def _in_cut(value, loops, t0, t1) -> bool:
 
 def d4(ctx, res):
     """OT side incomplete: cut 150 min with a 90-min ot-hole in the middle; backfill; write the missing part; again."""
+    if ctx.cfg.profile == "fast":
+        return d4_fast(ctx, res)
     loops = ctx.twin_loops()
     ctx.ot_source()
     auto = bool(ctx.auto_enabled())
@@ -124,12 +134,20 @@ def d5(ctx, res):
     ctx.ot_source()
     loop = ctx.cfg.d5_loop or loops[0]
     auto = bool(ctx.auto_enabled())
-    t0, t1 = cut_and_restore(ctx, [loop], ctx.cfg.cut_min)
+    t0, t1 = cut_and_restore(ctx, [loop], ctx.cfg.d5_cut_min)
+    others = [o for o in loops if o != loop][:2]
+    lo, hi = t0 - t0 % MIN, t1 - t1 % MIN                          # whole minutes of the cut window, all already past
+    ctx.wait_until(t1 + 30_000, "the live minutes of the other loops reach the historian")
+    before = {o: ctx.minute_counts_of(o, lo, hi) for o in others}
     bid = backfill_or_auto(ctx, res, t1 - MIN, t0, t1, [loop], auto)
     run = ctx.wait_run(bid, ctx.cfg.run_timeout_min)
     res.checks.append(ck.run_state(run, min_published=1))
-    res.checks.append(ctx.hour_check(loop, hour_floor(t0), hour_ceil(t1)))
-    res.checks += [ctx.hour_check(o, hour_floor(t0), hour_ceil(t1), f"{o} (not cut) unaffected") for o in loops if o != loop][:2]
+    filled(ctx, res, [loop], t0, t1)
+    # N2: the other loops' minutes are LIVE only: judged by staying unchanged through the backfill (no live-joiner model)
+    for o in others:
+        after, _ = ctx.minute_counts_of(o, lo, hi)
+        res.checks.append(cf.live_unchanged(before[o][0], after, before[o][1], list(range(lo, hi, MIN)),
+                                            f"{o} (not cut) unaffected"))
     chk, subs, ids, stamped, revs = ctx.recalc_check(bid, loops)
     res.checks.append(chk)
     res.checks.append(ck.only_loop(subs, {k[0] for k in stamped}, {r[0] for r in revs}, loop, loops))

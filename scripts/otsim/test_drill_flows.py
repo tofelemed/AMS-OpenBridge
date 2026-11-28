@@ -167,7 +167,8 @@ class FakeLab:
 def ctx_for(lab, **cfg):
     base = dict(ot_prefix="root.otsim.cpa", env_file="", run_timeout_min=5, ns_source=None, dry_loops=[], seed=42,
                 direct_percent=3.0, loops_csv="l.csv", fcs_csv=None, iotdb="http://i", loop_prefix="root.hdpev2.cpm",
-                probe_records=10, min_free_gb=10.0, past_skew_s=300, ingestion_container="ing")
+                probe_records=10, min_free_gb=10.0, past_skew_s=300, ingestion_container="ing", profile="full",
+                gap_open_min=10.0, late_quiet_min=10.0, d5_cut_min=90.0)
     base.update(cfg)
     return Ctx(lab, SimpleNamespace(**base), out=lambda *_: None)
 
@@ -228,12 +229,12 @@ def test_run_one_records_an_exception_and_d0_without_downtime_is_incomplete():
 
         def disk_free_gb(self):
             return {"C:": 50.0}
-    res = run_one("D5", ctx_for(Boom()))
+    res, = run_one("D5", ctx_for(Boom()))
     assert res.error and "twin gone" in res.error and ck.verdict(res.checks, res.error)[0] == "FAIL"
     lab = Boom()
     lab.twin = FakeLab.twin.__get__(lab)
     lab.iotdb = lambda sql: {"values": [[lab.t]]}
-    res = run_one("D0", ctx_for(lab, downtime=None, ds_rest_url="http://iotdb:8181"))
+    res, = run_one("D0", ctx_for(lab, downtime=None, ds_rest_url="http://iotdb:8181"))
     assert res.error is None and any(c.skipped for c in res.checks), res.error   # minor 10: no silent pass
 
 
@@ -270,7 +271,49 @@ def test_every_drill_republishes_first_and_restores_after_an_error():
     lab.disk_free_gb = lambda: {"C:": 50.0}
     c = ctx_for(lab, d5_loop=None, cut_min=0.0, flush_rate=500, auto_wait_min=0, ingestion_container="ing")
     c.ot_source = lambda create=True: (_ for _ in ()).throw(RuntimeError("source gone"))
-    res = run_one("D5", c)
+    res, = run_one("D5", c)
     names = [a[0] for a in lab.twin_calls]
     assert "republish" in names and names.index("republish") < names.index("restore")   # republish before the drill
+    assert ("restore", "--replay", "concurrent") in lab.twin_calls                     # flush behind live, never first
+    assert ("ot-hole", "--loops", "all", "--off") in lab.twin_calls                    # and no OT hole left on
     assert res.error and "source gone" in res.error
+
+
+def test_d8_refuses_an_untrue_clean_since_and_skips_recalculated_rows_f2(tmp_path):
+    import drills_more
+    import twin_control as tc
+    clean = 1_800_000_000_000 - 20 * 3_600_000
+    lab = FakeLab()
+    lab.health = lambda cluster: None
+    hist = tmp_path / tc.HISTORY
+    hist.write_text('{"event": "start", "at_ms": %d}\n{"event": "cut", "at_ms": %d}\n' % (clean - 1000, clean + 3_600_000))
+    c = ctx_for(lab, twin_state=str(tmp_path), clean_since=clean, d8_range=None)
+    problems = drills_more.clean_problems(c, ["FIC1"], clean)
+    assert any("twin cut" in p for p in problems)                             # a cut after --clean-since
+    res = DrillResult("D8", 0)
+    drills_more.d8(c, res)
+    assert res.checks and res.checks[0].skipped and "not clean" in res.checks[0].detail
+    hist.write_text('{"event": "start", "at_ms": %d}\n' % (clean - 1000))
+    assert drills_more.clean_problems(c, ["FIC1"], clean) == []
+    (tmp_path / tc.HISTORY).unlink()
+    assert any("cannot be read" in p for p in drills_more.clean_problems(c, ["FIC1"], clean))
+    import inspect
+    src = inspect.getsource(drills_more.d8)
+    assert "analysis_run_id IS NULL" in src and "old_payload->>'analysis_run_id'" in src
+
+
+def test_d2plus_rows_allow_flink_restarts_only_on_d6_f1():
+    start = {n: {"jid": "j", "state": "RUNNING", "numRestarts": 0, "restarting_ts": 0, "exceptions": []}
+             for n in ck.WATCHED_JOBS}
+    later = {n: dict(v, numRestarts=1) for n, v in start.items()}            # a failover during the drill
+    lab = FakeLab()
+    states = iter([start] + [later] * 10)
+    lab.flink_job_states = lambda names: next(states)
+    lab.health = lambda cluster: {"checks": {"subscriber": {"status": "Running"}}, "gaps": {"autoBackfillEnabled": False}}
+    lab.kafka_read = lambda *a, **k: {"records": [], "covered": True, "error": None}
+    lab.disk_free_gb = lambda: {"C:": 50.0}
+    rows = run_one("D2+", ctx_for(lab, timing_summary="x", services_profile="fast"))
+    flink = {r.drill: next(c for c in r.checks if c.name.startswith("Short and Response")) for r in rows}
+    assert [r.drill for r in rows] == ["D2", "D7", "D6"]
+    assert not flink["D2"].ok and not flink["D7"].ok and "outside D6" in flink["D2"].name
+    assert flink["D6"].ok                                                     # D6's own row allows its restarts

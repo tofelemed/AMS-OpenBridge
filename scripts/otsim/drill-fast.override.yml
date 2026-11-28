@@ -1,0 +1,48 @@
+# CHG-237 (task 6.1c) - LAB ONLY. Fast timings for the data-gap backfill drills (run_drill.py --profile fast).
+# NEVER at the plant. Written only: the lab operator applies it, the harness checks it.
+#
+# Apply (recreates ingestion-service and cplm-api with these values), then re-send the twin's current values:
+#   docker compose -p <project> --env-file D:/HMI_Project_Usama/AMS-open/infra/docker/.env \
+#     -f D:/HMI_Project_Usama/AMS-open-backfill/infra/docker/docker-compose.yml \
+#     -f D:/HMI_Project_Usama/AMS-open-backfill/scripts/otsim/drill-fast.override.yml \
+#     up -d traverse-ingestion-service cplm-api
+#   python scripts/otsim/ot_twin.py republish
+# Remove: the same "up -d" without this file (plant defaults again), then republish again.
+#
+# key                            env                              plant default  fast   what a drill waits for
+# Gaps:AutoEnabled               Gaps__AutoEnabled                false          true   automatic gap backfill (lab only)
+# Gaps:OpenAfterMinutes          Gaps__OpenAfterMinutes           10             2      silence before a gap opens
+# Gaps:CheckEveryMinutes         Gaps__CheckEveryMinutes          15             1      scheduler pass; OT ready = 95 % or
+#                                                                                         unchanged over two checks
+# Gaps:AutoStartShare            Gaps__AutoStartShare             0.95           0.95   unchanged
+# Gaps:BackfillOpenGaps          Gaps__BackfillOpenGaps           false          false  stays false: nothing loads during a cut
+# LateRouting:QuietMinutes       LateRouting__QuietMinutes        10             2      late run LOADED after N quiet minutes
+# LateRouting:FlushSeconds       LateRouting__FlushSeconds        60             10     late samples joined/published every N s
+# Backfill:VerifyPollSeconds     Backfill__VerifyPollSeconds      10             5      VERIFYING re-reads the historian every N s
+# Backfill:MaxSamplesPerSecond   Backfill__MaxSamplesPerSecond    5000           50     slower loads: D6 can restart mid-LOADING
+# Cplm:Backfill:PollSeconds      Cplm__Backfill__PollSeconds      30             10     recalculation monitor reads Flink every N s
+# Cpm:KpiDaily:IntervalMinutes   Cpm__KpiDaily__IntervalMinutes   60             5      KPI daily pass (5 = its minimum)
+# Cpm:KpiDaily:SettleMinutes     Cpm__KpiDaily__SettleMinutes     60             2      a re-stored KPI day waits N min
+#
+# Code constants no setting changes (the floor of every fast drill):
+# - Backfill MinEndAge 10 min (ingestion BackfillRequest.cs): a run's range ends >= 10 min ago, for a manual start and
+#   for the automatic start of a closed gap (AutoBackfillScheduler.cs) -> every drill waits 10 min after its restore;
+# - AutoBackfillScheduler first check 1 min after an ingestion start;
+# - cplm-api BackfillRecalcPlanner.LiveGraceMs 30 min; the gate marks every 15 min.
+services:
+  traverse-ingestion-service:
+    environment:
+      Gaps__AutoEnabled: "true"
+      Gaps__OpenAfterMinutes: "2"
+      Gaps__CheckEveryMinutes: "1"
+      Gaps__AutoStartShare: "0.95"
+      Gaps__BackfillOpenGaps: "false"
+      LateRouting__QuietMinutes: "2"
+      LateRouting__FlushSeconds: "10"
+      Backfill__VerifyPollSeconds: "5"
+      Backfill__MaxSamplesPerSecond: "50"
+  cplm-api:
+    environment:
+      Cplm__Backfill__PollSeconds: "10"
+      Cpm__KpiDaily__IntervalMinutes: "5"
+      Cpm__KpiDaily__SettleMinutes: "2"

@@ -12,10 +12,11 @@ import datetime as dt
 import json
 
 import checks as ck
+import checks_fast as cf
 from plant_layout import safe_node
 
 LIVE_TOPIC = "traverse.cpa.loop.samples.v1"                 # ingestion Kafka:LoopSamplesTopic
-HOUR = 3_600_000
+HOUR, MINUTE = 3_600_000, 60_000
 EPOCH = "floor(extract(epoch from {c}) * 1000)::bigint"
 
 
@@ -25,10 +26,6 @@ def iso(ms: int) -> str:
 
 def sql_list(items) -> str:
     return ",".join("'" + str(x).replace("'", "''") + "'" for x in items) or "''"
-
-
-def hours_in(from_ms: int, to_ms: int) -> list:
-    return list(range(from_ms, to_ms, HOUR))
 
 
 class Reads:
@@ -119,12 +116,56 @@ class Reads:
 
     def hour_check(self, loop: str, from_ms: int, to_ms: int, name: str | None = None, ot_holes=()) -> ck.Check:
         """Our historian per hour against the OT PV count; hours fully inside an intended OT hole must hold nothing."""
-        g = f"GROUP BY ([{from_ms}, {to_ms}), 1h)"
+        return self.bucket_check(loop, from_ms, to_ms, HOUR, name or f"{loop} historian per hour vs OT", ot_holes)
+
+    def minute_check(self, loop: str, from_ms: int, to_ms: int, name: str | None = None, ot_holes=(),
+                     min_hole_buckets: int = 0, end_info: bool = False) -> ck.Check:
+        """Per minute over a short cut (fast fix F3/F4): each minute must hold exactly the points the joiner makes from the
+        OT samples stored for it (checks_fast.grid_join, on the loop's own grid); one point either way only on the two
+        edge minutes. INFO only (not judged): with end_info the partial minute holding to_ms (D3: later samples went
+        live, N1); a minute that starts within 1 s after from_ms (the last live point may land there, N4)."""
+        f, t = from_ms - from_ms % MINUTE, to_ms - to_ms % MINUTE + (MINUTE if to_ms % MINUTE else 0)
+        info = set()
+        if end_info and to_ms % MINUTE:
+            info.add(to_ms - to_ms % MINUTE)
+        nxt = f + MINUTE
+        if from_ms % MINUTE and nxt - from_ms <= 1000 and nxt < t:
+            info.add(nxt)
+        ours = self._counts(f"SELECT count(pv) FROM {self.cfg.loop_prefix}.{safe_node(loop)} GROUP BY ([{f}, {t}), 1m)",
+                            missing_ok=True)
+        data = self.lab.iotdb(f"SELECT PV FROM {self.ot_device(loop)} WHERE time >= {f - MINUTE} AND time < {t}")
+        ot_ts = sorted(int(x) for x in data.get("timestamps") or [])
+        buckets = list(range(f, t, MINUTE))
+        empty = {b for b in buckets if any(a <= b and b + MINUTE <= e for a, e in ot_holes)}
+        edges = {from_ms - from_ms % MINUTE, (to_ms - 1) - (to_ms - 1) % MINUTE}
+        return cf.minute_counts(ours, ot_ts, buckets, edges - info, empty, min_hole_buckets, self.grid_seconds(loop),
+                                name or f"{loop} historian per minute vs OT", info)
+
+    def minute_counts_of(self, loop: str, f: int, t: int) -> tuple:
+        """(our count per minute, OT PV timestamps) of [f, t), minute aligned."""
+        ours = self._counts(f"SELECT count(pv) FROM {self.cfg.loop_prefix}.{safe_node(loop)} GROUP BY ([{f}, {t}), 1m)",
+                            missing_ok=True)
+        data = self.lab.iotdb(f"SELECT PV FROM {self.ot_device(loop)} WHERE time >= {f} AND time < {t}")
+        return ours, sorted(int(x) for x in data.get("timestamps") or [])
+
+    def grid_seconds(self, loop: str) -> int:
+        """N3: the loop's join grid, read from the data-source configs and ingestion.loop_state (read-only)."""
+        if getattr(self, "_grids", None) is None:
+            _, sources = self.lab.api("GET", "/api/ingestion/data-sources", dry_value=[])
+            rows = self.lab.sql("traverse_ingestion", "SELECT loop_id, config_id::text FROM ingestion.loop_state "
+                                f"WHERE loop_id IN ({sql_list(self.loops)})") if self.loops else []
+            self._grids = {lp: cf.loop_grid_seconds(lp, [tuple(r) for r in rows], sources or [], self.ds_id)
+                           for lp in self.loops}
+        return self._grids.get(loop) or 5
+
+    def bucket_check(self, loop, from_ms, to_ms, bucket_ms, name, ot_holes=()) -> ck.Check:
+        unit = "1h" if bucket_ms == HOUR else "1m"
+        g = f"GROUP BY ([{from_ms}, {to_ms}), {unit})"
         ours = self._counts(f"SELECT count(pv) FROM {self.cfg.loop_prefix}.{safe_node(loop)} {g}", missing_ok=True)
         ot = self._counts(f"SELECT count(PV) FROM {self.ot_device(loop)} {g}", missing_ok=False)
-        hours = hours_in(from_ms, to_ms)
-        empty = {h for h in hours if any(a <= h and h + HOUR <= b for a, b in ot_holes)}
-        return ck.hour_counts(ours, ot, hours, expect_ot_empty=empty, name=name or f"{loop} historian per hour vs OT")
+        buckets = list(range(from_ms, to_ms, bucket_ms))
+        empty = {b for b in buckets if any(a <= b and b + bucket_ms <= e for a, e in ot_holes)}
+        return ck.bucket_counts(ours, ot, buckets, bucket_ms, expect_ot_empty=empty, name=name)
 
     def ours_between(self, loop: str, from_ms: int, to_ms: int) -> int:
         data = self.lab.iotdb(f"SELECT count(pv) FROM {self.cfg.loop_prefix}.{safe_node(loop)} "
@@ -147,8 +188,9 @@ class Reads:
                                       (ta.get("ot_failures") or 0) > (tb.get("ot_failures") or 0)),
                                      (f"OT points dropped {ta.get('ot_dropped')}", (ta.get("ot_dropped") or 0) > (tb.get("ot_dropped") or 0)),
                                      (f"OT backlog {ta.get('ot_backlog')}", (ta.get("ot_backlog") or 0) > 10)) if bad]
+        self.flink_final = self.lab.flink_job_states(ck.WATCHED_JOBS)
         out = [ck.no_historical(probe),
-               ck.flink_unaffected(before["jobs"], self.lab.flink_job_states(ck.WATCHED_JOBS), since, allow_flink_restart),
+               ck.flink_unaffected(before["jobs"], self.flink_final, since, allow_flink_restart),
                ck.no_second_live_row([tuple(r) for r in self.lab.sql("traverse_cplm", f"""
                    SELECT loop_id, window_kind, window_end, count(*) FROM analytics.cplm_gate_results
                    WHERE purpose = 'LIVE' AND source = 'flink' AND loop_id IN ({sql_list(self.loops)})
