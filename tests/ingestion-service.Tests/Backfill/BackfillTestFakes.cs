@@ -326,10 +326,11 @@ internal sealed class FakeRunStore : IBackfillRunStore
     public Task<int> CountFailedForGapAsync(Guid gapId, CancellationToken ct) =>
         Task.FromResult(Rows.Count(r => r.State == BackfillStates.Failed && r.GapIds?.Contains(gapId) == true));
 
-    /// <summary>Final re-review N1: a FAILED run that published samples for these loops inside the range.</summary>
-    public Task<bool> FailedLoadOverlapsAsync(Guid exceptId, IReadOnlyList<string> loopIds, long fromMs, long toMs, CancellationToken ct) =>
-        Task.FromResult(Rows.Any(r => r.BackfillId != exceptId && r.State == BackfillStates.Failed && r.PublishedCount > 0
-                                      && r.FromMs < toMs && r.ToMs > fromMs && r.LoopIds.Intersect(loopIds).Any()));
+    /// <summary>Final re-review N1 / Task 1.2g: the loops a FAILED run published samples for inside the range.</summary>
+    public Task<IReadOnlyList<string>> FailedLoadSharedLoopsAsync(Guid exceptId, IReadOnlyList<string> loopIds, long fromMs, long toMs, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>>(Rows.Where(r => r.BackfillId != exceptId && r.State == BackfillStates.Failed
+                                                              && r.PublishedCount > 0 && r.FromMs < toMs && r.ToMs > fromMs)
+            .SelectMany(r => r.LoopIds).Intersect(loopIds).OrderBy(l => l, StringComparer.Ordinal).ToList());
 
     /// <summary>CHG-236 Task 5.2: the newest run whose gap_ids hold the gap.</summary>
     public Task<BackfillRunRow?> LatestForGapAsync(Guid gapId, CancellationToken ct) =>

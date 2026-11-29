@@ -19,9 +19,10 @@ public interface IBackfillRunStore
     /// <summary>CHG-236 Task 5.2: how many FAILED runs hold the gap in their gap_ids, whatever their trigger (the
     /// automatic attempt limit, Gaps:MaxAutoAttempts).</summary>
     Task<int> CountFailedForGapAsync(Guid gapId, CancellationToken ct);
-    /// <summary>CHG-228 final re-review N1: whether a FAILED run other than <paramref name="exceptId"/> published samples
-    /// for any of these loops inside [fromMs, toMs). Its data may be in our historian without a recalculation.</summary>
-    Task<bool> FailedLoadOverlapsAsync(Guid exceptId, IReadOnlyList<string> loopIds, long fromMs, long toMs, CancellationToken ct);
+    /// <summary>CHG-228 final re-review N1: the loops, among these, that a FAILED run other than <paramref name="exceptId"/>
+    /// published samples for inside [fromMs, toMs); empty when none. Its data may be in our historian without a
+    /// recalculation. CHG-228 Task 1.2g: an empty run announces exactly these loops.</summary>
+    Task<IReadOnlyList<string>> FailedLoadSharedLoopsAsync(Guid exceptId, IReadOnlyList<string> loopIds, long fromMs, long toMs, CancellationToken ct);
     Task<IReadOnlyList<BackfillRunRow>> ListAsync(int limit, CancellationToken ct);
     /// <summary>CHG-228 Task 1.7: the QUEUED, LOADING and VERIFYING runs of one trigger, oldest first (the late-sample
     /// router's recovery scan).</summary>
@@ -134,15 +135,16 @@ public sealed class BackfillRunStore : IBackfillRunStore
             new { gapId }, cancellationToken: ct));
     }
 
-    public async Task<bool> FailedLoadOverlapsAsync(Guid exceptId, IReadOnlyList<string> loopIds, long fromMs, long toMs,
-        CancellationToken ct)
+    public async Task<IReadOnlyList<string>> FailedLoadSharedLoopsAsync(Guid exceptId, IReadOnlyList<string> loopIds,
+        long fromMs, long toMs, CancellationToken ct)
     {
         await using var conn = await _db.OpenConnectionAsync(ct);
-        return await conn.ExecuteScalarAsync<bool>(new CommandDefinition("""
-            SELECT EXISTS (SELECT 1 FROM ingestion.backfill_run
-                           WHERE state = 'FAILED' AND published_count > 0 AND backfill_id <> @exceptId
-                             AND from_ms < @toMs AND to_ms > @fromMs AND loop_ids && CAST(@loopIds AS text[]))
-            """, new { exceptId, loopIds = loopIds.ToArray(), fromMs, toMs }, cancellationToken: ct));
+        return (await conn.QueryAsync<string>(new CommandDefinition("""
+            SELECT DISTINCT l.loop_id FROM ingestion.backfill_run r, unnest(r.loop_ids) AS l(loop_id)
+            WHERE r.state = 'FAILED' AND r.published_count > 0 AND r.backfill_id <> @exceptId
+              AND r.from_ms < @toMs AND r.to_ms > @fromMs AND l.loop_id = ANY(CAST(@loopIds AS text[]))
+            ORDER BY l.loop_id
+            """, new { exceptId, loopIds = loopIds.ToArray(), fromMs, toMs }, cancellationToken: ct))).ToList();
     }
 
     public async Task<string?> GetStateAsync(Guid id, CancellationToken ct)

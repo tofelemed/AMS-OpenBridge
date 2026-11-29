@@ -61,7 +61,7 @@ public sealed class BackfillVerifier
                 hours ??= await _store.ListHoursAsync(id, ct);
                 if (await ConfirmedAsync(hours, countFromMs, countToMs, ct))
                 {
-                    loopIds = await loopIdsAsync(ct);
+                    loopIds = await AnnouncedLoopsAsync(row, hours, await loopIdsAsync(ct), published, ct);
                     break;
                 }
                 if (await LeftAsync(id, ct)) return false;
@@ -111,6 +111,31 @@ public sealed class BackfillVerifier
         return false;
     }
 
+    /// <summary>CHG-228 Task 1.2g: the loops the LOADED event names. A MANUAL run names all of them (a person asked).
+    /// An AUTO or LATE_LIVE run names the union of (a) the loops that published a sample in the run (they have hour rows)
+    /// and (b) the loops it shares with a FAILED run that published in the range (<see cref="EndIfNothingLoadedAsync"/>:
+    /// that run's data may be in our historian with no recalculation), whatever the run's size. Loops whose samples we
+    /// already held are not named, by design. The register keeps the full list; only the event narrows. If the union
+    /// finds no loop (a register gap), all loops are named with a warning: a needless recalculation is safe, a missed
+    /// one is not.</summary>
+    private async Task<IReadOnlyList<string>> AnnouncedLoopsAsync(BackfillRunRow row, IReadOnlyList<BackfillRunHour> hours,
+        IReadOnlyList<string> loopIds, long published, CancellationToken ct)
+    {
+        if (row.Trigger is not (BackfillTriggers.Auto or BackfillTriggers.LateLive)) return loopIds;
+        var keep = hours.Where(h => h.Published > 0).Select(h => h.LoopId).ToHashSet(StringComparer.Ordinal);
+        keep.UnionWith(await _store.FailedLoadSharedLoopsAsync(row.BackfillId, row.LoopIds, row.FromMs, row.ToMs, ct));
+        var narrowed = loopIds.Where(keep.Contains).ToList();
+        if (narrowed.Count == 0)
+        {
+            _log.LogWarning("Backfill {Id} ({Trigger}): published {Published} but no loop could be matched to the run's loops; " +
+                            "all {InRun} loop(s) announced for recalculation", row.BackfillId, row.Trigger, published, loopIds.Count);
+            return loopIds;
+        }
+        _log.LogInformation("Backfill {Id} ({Trigger}): {InRun} loop(s) in the run, {Announced} announced for recalculation",
+            row.BackfillId, row.Trigger, loopIds.Count, narrowed.Count);
+        return narrowed;
+    }
+
     /// <summary>CHG-228 final review I2: an AUTO or LATE_LIVE run that published nothing ends DONE with the note
     /// <see cref="NothingToLoad"/> and announces nothing, so no recalculation follows (a gateway re-flush or a redelivery
     /// of samples we hold). A MANUAL run still announces LOADED: a person asked for the recalculation. Final re-review
@@ -119,7 +144,7 @@ public sealed class BackfillVerifier
     public async Task<bool> EndIfNothingLoadedAsync(BackfillRunRow row, long published, CancellationToken ct)
     {
         if (published > 0 || row.Trigger is not (BackfillTriggers.Auto or BackfillTriggers.LateLive)) return false;
-        if (await _store.FailedLoadOverlapsAsync(row.BackfillId, row.LoopIds, row.FromMs, row.ToMs, ct))
+        if ((await _store.FailedLoadSharedLoopsAsync(row.BackfillId, row.LoopIds, row.FromMs, row.ToMs, ct)).Count > 0)
         {
             _log.LogInformation("Backfill {Id} ({Trigger}) loaded nothing new, but an earlier failed run loaded part of its " +
                                 "range: announced so the recalculation follows", row.BackfillId, row.Trigger);

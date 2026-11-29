@@ -197,9 +197,9 @@ public sealed class BackfillRunStoreDbTests : IAsyncLifetime
         await _store.TryTransitionAsync(failed, BackfillStates.Queued, BackfillStates.Failed, "boom", default);
         var self = Guid.NewGuid();
 
-        (await _store.FailedLoadOverlapsAsync(self, new[] { "FIC101" }, from + 3_600_000, from + 9_000_000, default)).Should().BeTrue();
-        (await _store.FailedLoadOverlapsAsync(self, new[] { "PIC9" }, from, from + 7_200_000, default)).Should().BeFalse();
-        (await _store.FailedLoadOverlapsAsync(self, new[] { "FIC101" }, from + 7_200_000, from + 9_000_000, default)).Should().BeFalse();
-        (await _store.FailedLoadOverlapsAsync(failed, new[] { "FIC101" }, from, from + 7_200_000, default)).Should().BeFalse();
+        (await _store.FailedLoadSharedLoopsAsync(self, new[] { "FIC101" }, from + 3_600_000, from + 9_000_000, default)).Should().Equal("FIC101");
+        (await _store.FailedLoadSharedLoopsAsync(self, new[] { "PIC9" }, from, from + 7_200_000, default)).Should().BeEmpty();
+        (await _store.FailedLoadSharedLoopsAsync(self, new[] { "FIC101" }, from + 7_200_000, from + 9_000_000, default)).Should().BeEmpty();
+        (await _store.FailedLoadSharedLoopsAsync(failed, new[] { "FIC101" }, from, from + 7_200_000, default)).Should().BeEmpty();
     }
 }

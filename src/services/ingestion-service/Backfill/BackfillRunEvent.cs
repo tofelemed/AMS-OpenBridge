@@ -5,7 +5,9 @@ namespace Traverse.IngestionService.Backfill;
 /// <summary>
 /// CHG-228: one state change of a backfill run on traverse.cpa.backfill.runs.v1 (key = backfill id).
 /// Origin is "ingestion" or "cplm-api"; each service ignores its own events. ResultsUpdated / DaysUpdated are
-/// sent by cplm-api on DONE only and are null otherwise.
+/// sent by cplm-api on DONE only and are null otherwise. LoopIds of ingestion's LOADED event (Task 1.2g): all the run's
+/// loops for a MANUAL run; for an AUTO or LATE_LIVE run only the loops that published a sample in it (or, for an empty
+/// run that overlaps a FAILED run which published, the loops shared with that run). cplm-api recalculates exactly these.
 /// </summary>
 public sealed record BackfillRunEvent(
     Guid BackfillId, string State, IReadOnlyList<string> LoopIds, long FromMs, long ToMs, string Mode,
