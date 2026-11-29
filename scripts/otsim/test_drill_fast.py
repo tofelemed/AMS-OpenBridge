@@ -51,7 +51,7 @@ def test_profile_detection_from_the_running_values():
 
 
 def test_fast_drill_list_and_names():
-    assert run_drill.chosen("all", "fast") == ["D2+", "D3", "D3b", "D4", "D5", "D8"]
+    assert run_drill.chosen("all", "fast") == ["D2+", "D3", "D3b", "D4", "D5", "D11", "D8"]
     assert run_drill.chosen("d2+,d3b", "fast") == ["D2+", "D3b"]
     for name in ("D2", "D6", "D7"):
         with pytest.raises(ValueError):

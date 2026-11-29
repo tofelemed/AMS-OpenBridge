@@ -17,7 +17,9 @@ from __future__ import annotations
 import checks as ck
 from ctx_data import sql_list
 
-CUTTING = {"D2", "D2+", "D3", "D3B", "D4", "D5", "D6", "D7"}      # drills that cut the live output
+CUTTING = {"D2", "D2+", "D3", "D3B", "D4", "D5", "D6", "D7", "D11"}      # drills that cut the live output
+SOURCE_WIDE_SHARE = 0.9                                        # Gaps:SourceWideShare (a cut of this share of the live loops is source-wide)
+SENDING_WINDOW_MS = 5 * 60_000                                 # a loop "sends data" when it emitted within the last 5 min
 ACTIVE_STATES = ("OPEN", "WAITING", "LOADING")
 DISMISS = "POST /api/ingestion/gaps/{id}/dismiss"
 NAME = "precondition: gap register is clean for the drill loops"
@@ -96,3 +98,55 @@ def gap_register_check(ctx, loops) -> ck.Check | None:
         return None
     rows = "; ".join(f"{k} ({v})" for k, v in found)
     return ck.skipped(NAME, f"{rows}. Nothing was started. To clear a row after you reviewed it: {DISMISS}")
+
+
+POP_NAME = "precondition: the planned cut is a per-loop gap, not a source-wide one"
+POP_NAME_D11 = "precondition: the planned cut is source-wide (90 % or more of the live loops)"
+
+
+def cut_share(sending, cut, gapped=()) -> tuple:
+    """(share, loops cut, loops counted): GapDetector.MergeWhenMostAreSilent counts every active loop without a split gap, and a
+    silent loop holding an ordinary gap counts as active AND gapped. `gapped` = those silent loops: added to both sides."""
+    send, gap = set(sending), set(gapped) - set(sending)
+    hit = len(set(cut) & send) + len(gap)
+    n = len(send) + len(gap)
+    return (hit / n if n else 0.0), hit, n
+
+
+def sending_loops(ctx, loops) -> tuple:
+    """The live source's loops that send data and hold no gap of their own: ingestion.loop_state rows of the drill loops'
+    sources emitted in the last 5 min (a silent loop holding a split gap never emits), plus the silent loops holding an active gap row (returned apart: the detector counts them on both sides; a SPLIT gap, a
+    loop that never came back, would not count, and the API cannot tell: dismiss old rows of dead loops to be exact)."""
+    ids = sorted(live_source_ids(ctx, loops))
+    now = ctx.lab.now_ms()
+    rows = ctx.lab.sql("traverse_ingestion", "SELECT loop_id FROM ingestion.loop_state WHERE config_id::text IN "
+                       f"({sql_list(ids)}) AND last_emitted_ts_ms > {now - SENDING_WINDOW_MS}") if ids else []
+    _, gaps = ctx.lab.api("GET", f"/api/ingestion/gaps?state={','.join(ACTIVE_STATES)}", dry_value=[])
+    held = {g.get("loopId") for g in gaps or [] if g.get("loopId")}
+    send = {r[0] for r in rows}
+    return sorted(send), sorted(held - send)
+
+
+def population_check(ctx, key: str, share_limit: float = SOURCE_WIDE_SHARE) -> ck.Check | None:
+    """Task 6.1i: a source-wide gap opens when 90 % of the source's loops go silent together, so a per-loop drill needs the
+    live source to have enough other loops (the twin's --extra-live-loops). None when the planned cut is what the drill needs,
+    else a skipped (INCOMPLETE) check, before any cut. D11 wants the opposite: its cut must reach the share."""
+    key = key.upper()
+    planned = list(ctx.loops) + (list(ctx.extras) if key == "D11" else [])
+    sending, gapped = sending_loops(ctx, ctx.loops)
+    if ctx.lab.dry:
+        return None
+    share, hit, n = cut_share(sending, planned, gapped)
+    if not sending:
+        return ck.skipped(POP_NAME_D11 if key == "D11" else POP_NAME,
+                          "no loop of the live source emitted in the last 5 min (is the twin publishing?); nothing was started")
+    if key == "D11":
+        if share >= share_limit:
+            return None
+        return ck.skipped(POP_NAME_D11, f"cutting {hit} of the {n} sending loops is {share:.0%}, under {share_limit:.0%}: no "
+                                        "source-wide gap would open. Nothing was started")
+    if share < share_limit:
+        return None
+    return ck.skipped(POP_NAME, f"cutting {hit} of the {n} loops that send data is {share:.0%}, {share_limit:.0%} or more: "
+                                "that opens a source-wide gap, not the per-loop gap this drill tests (a plant has about 161 "
+                                "loops). Restart the twin with --extra-live-loops (40 extras) first. Nothing was started")

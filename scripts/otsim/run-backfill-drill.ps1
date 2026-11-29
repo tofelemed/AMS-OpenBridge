@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  CHG-237 (task 6.1c) - runs the data-gap backfill lab drills D0-D9 (LAB ONLY, never shipped).
+  CHG-237 (task 6.1c) - runs the data-gap backfill lab drills D0-D11 (LAB ONLY, never shipped).
 
 .DESCRIPTION
   Thin wrapper over scripts/otsim/drill/run_drill.py; every argument is passed through unchanged.

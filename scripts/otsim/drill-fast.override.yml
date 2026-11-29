@@ -10,7 +10,7 @@
 # Remove: the same "up -d" without this file (plant defaults again), then republish again.
 #
 # key                            env                              plant default  fast   what a drill waits for
-# Gaps:AutoEnabled               Gaps__AutoEnabled                false          true   automatic gap backfill (lab only)
+# Gaps:AutoEnabled               Gaps__AutoEnabled                true           true   automatic gap backfill (on at the plant, A14)
 # Gaps:OpenAfterMinutes          Gaps__OpenAfterMinutes           10             2      silence before a gap opens
 # Gaps:CheckEveryMinutes         Gaps__CheckEveryMinutes          15             1      scheduler pass; OT ready = 95 % or
 #                                                                                         unchanged over two checks

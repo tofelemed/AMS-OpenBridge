@@ -42,7 +42,7 @@ These are the plant settings. Only the address and the root differ.
 |---|---|---|---|
 | D0 | Start the twin live for the drill loops. Write the OT history for the lab's own 2-day downtime. | Live values flow; the OT DB holds the downtime | setup |
 | D1 | **Past gap.** Manual backfill of the 2-day downtime from the Backfill panel | Historian filled hour by hour to the OT count; 12 h / 24 h windows of those days recalculated; 2 plant days of KPIs stored again; run DONE | S3, S4 |
-| D2 | **Live cut.** Cut all drill loops for 90 min, then restore | The gap appears on Pipeline Health; the automatic backfill (lab only) loads it once the OT side is ready; windows that showed "Not enough data" now show a real result, with a revision kept; gate dialog says "Recalculated" | S1, S17 |
+| D2 | **Live cut.** Cut all drill loops for 90 min, then restore | The gap appears on Pipeline Health; the automatic backfill loads it once the OT side is ready; windows that showed "Not enough data" now show a real result, with a revision kept; gate dialog says "Recalculated" | S1, S17 |
 | D3 | **Gateway replay.** Cut for 60 min in `buffer` mode, then restore with live resuming first and the old messages flushed behind it | The old messages go to the backfill path, never the live topic; the late run loads after 10 quiet minutes and recalculates | S16 |
 | D3b | **In-order replay** (observation only). Cut 60 min in `buffer` mode; on restore flush the old messages first, in time order, before live resumes | Recorded, not pass/fail: an in-order flush passes the per-signal late check and goes live (the deferred case in prod_decision rule 9); note whether Flink keeps or drops them | S16 |
 | D4 | **OT side incomplete.** Cut 150 min with a 90-min `ot-hole` in the middle; backfill; then write the missing 90 min to the OT DB and backfill again | First run: nothing invented, windows under 95 % stay "Not enough data". Second run: complete | S9, S10 |
@@ -51,6 +51,8 @@ These are the plant settings. Only the address and the root differ.
 | D7 | **Link still down.** Start a backfill of an older range while a cut is still active | Historian and recalculation fill; no live marks fire from backfill data | S21 |
 | D8 | **Equality** (after ≥ 12 h of clean live twin, best overnight). RECALCULATE_ALL over a period live processed completely | Every recalculated window equals the live one; a second run changes nothing | golden check on lab data |
 | D9 | **Limits** (API, fast). Manual range > 7 days, > 13 days old, > 90 days, overlap with data we hold, ns timestamps, a bundle deployed inside the range | Manual > 7 days refused 400 (only automatic gaps split into queued runs) / historian only "too old" / refused 400 / only missing points / right times / two segments | S5, S6, S7, S11, S14, S15 |
+| D10 | **Plant scale** (plant timings only). One manual RECALCULATE_ALL run of about 160 other loops over about 3 days, the plant-wide-outage case: one job holds every loop (Marun has no bundles) | Run DONE; no recalculation part cancelled by `Cplm:Backfill:JobTimeoutMinutes` (180); historian at least 99 % of the grid; gate rows stamped = loops x marks x 2; no live Flink job restarts or suspends; free disk above 10 GB. The row gives the measured minutes per part, the per-loop cost and the 161-loop extrapolation | release risk (task 6.1i) |
+| D11 | **The whole live source goes down** (fast profile, after D5). Cut ALL twin loops (drill loops and extras) for 20 min; one other loop keeps flowing | One source-wide row (loop_id NULL) opens in place of per-loop rows, closes on the restore; ONE automatic run covers every member; historian complete per minute; gate rows stamped for the marks over the gap | task 1.2f (source-wide gap) |
 
 **Every drill also checks:**
 - nothing marked historical on the live topic;
@@ -88,6 +90,41 @@ These are the plant settings. Only the address and the root differ.
 - **Drill loops** are only loops whose OT device node equals the loop id (`safe_node(loop) == loop`: no `DEMO-*`). The twin
   warns at start for each loop it writes under another node name ("ingestion cannot find it on the OT side").
 
+**D10 plant scale (task 6.1i).**
+- **Inputs.** `--scale-loops-csv <file>`: about 160 alnum loops that are not drill loops (every loop in the file is used;
+  write it with `scripts/otsim/export-loops.sql`, minus the drill loops). They are the same loops the twin publishes live as
+  extras (`--extra-live-loops` with every plain-id non-drill loop, about 179). `--range FROM TO`: about 3 days, ending at least
+  10 min ago and BEFORE the twin restart that started the extras (their live data begins at the restart).
+- **Refused, nothing written (INCOMPLETE):** the fast profile or fast load rate; a loop whose OT device node differs from the
+  loop id; a scale loop that is a drill loop; a range over days already backfilled for the drill loops; a historian that holds
+  1 % of the grid or more for any scale loop in the range; a CLOSED / WAITING / LOADING gap row of a scale loop (or of the whole
+  source) overlapping the range (the automatic scheduler could start its own run for it: dismiss it first).
+- **Steps.** OT history per loop-day with the twin's writer (the IoTDB old gen is read between batches: pause above 2.0 GB,
+  INCOMPLETE above 2.5 GB; free disk at least 10 GB); a positive control on 10 loops (at least 95 % of the expected PV per
+  hour; measured 2,370-2,393 against a limit of 2,160); the preview (`onOt`, `toLoad` recorded; a preview timeout gives INCOMPLETE); one MANUAL RECALCULATE_ALL run; a sample a minute into a CSV (run state,
+  parts, TaskManager heap and GC, container memory, IoTDB old gen, disk, live-job restarts).
+- **Stops (INCOMPLETE, the run is never cancelled):** IoTDB old gen above 2.5 GB, free disk under 10 GB, or the run still going
+  after `--d10-run-timeout-min`.
+- **Early projection.** Every 5 min the harness projects the running job's finish from the Flink sink records against the
+  part's expected rows (loops x marks x 2). Past `Cplm:Backfill:JobTimeoutMinutes` it prints a warning with the number. It
+  cancels nothing.
+- **Timing.** History write about 1-2 h; the run 1.5-5.4 h (the open question D10 answers). Use `--dry-run` for the plan.
+
+**D11 whole-source outage (fast profile, task 6.1i).** `Gaps:SourceWideShare` (0.9) of the source's loops silent within 5 min
+makes a source-wide gap. The lab's live source has only the twin loops plus one other, so the per-loop drills (D2+, D3, D3b, D4,
+D5) cut only the drill loops and need the twin's live extras: `ot_twin.py run ... --extra-live-loops 40` (40 more alnum loops of
+the loops CSV, never drill loops, MQTT and OT as usual; the drill set and every check stay on the 10 drill loops). Before any
+cut the harness counts the live source's loops that send data and hold no gap of their own; a planned cut of 90 % or more of
+them gives INCOMPLETE. D11 wants the opposite (its cut must reach the share) and checks the per-minute historian of the drill
+loops, the per-minute totals of the extras (at least the OT-derived count, one fewer on the two edge minutes), the gate rows
+stamped for every member over the gap, and prints the run's loop list and gap ids. About 20 min of cut plus the 10-min end age
+and the run. The source-wide run covers every loadable active loop of the source (OT device present), about 190 loops, so it
+recalculates like D10: the harness waits up to a ceiling computed from the newest D10 row (per-loop minutes x loops x parts x 1.5 +
+30 min), else 4 h, and prints elapsed against it every 5 min. Precondition: at least 95 % of the loadable loops hold OT data in a
+window as long as the cut (else INCOMPLETE: readiness samples 10 loops and an empty sample never becomes ready). An all-empty
+sample at the check gives INCOMPLETE "readiness sample held no OT data", not FAIL. The check is "the detector's members are a
+subset of the run's loops". D11 takes 1-5 h with the whole source in the run.
+
 **Why a 90-minute cut:** a window is "complete" at 95 % coverage. A 90-minute hole leaves a 12 h window at 87.5 % and a
 24 h window at 93.75 %, so both visibly change from "Not enough data" to a result after the backfill. A 30-minute
 hole would not show.
@@ -97,9 +134,11 @@ hole would not show.
 - D2-D7: about 1.5-2 h each, real time. They run one after another, about 8 h in all.
 - D8: overnight.
 - D9: minutes.
+- D10: about 3-7 h (history write, then one recalculation of 160 loops), plant timings.
+- D11: about 1 h, fast profile.
 
 **Lab-only settings:**
-- automatic gap backfill switched on for D2 (at the plant it stays off until you sign decision A14);
+- automatic gap backfill: on at the plant since owner decision A14 (`Gaps__AutoEnabled: ${GAPS_AUTO_ENABLED:-true}` in the release compose), so the plant timings and the fast override both run with it on;
 - the twin's loops replace the old loop simulator while the drill runs.
 
 **Results** go to `docs/next-release/data-gap-backfill-test-results.md`: one row per drill, pass or fail, with
@@ -116,7 +155,7 @@ values. `--profile fast` refuses to start on services without the fast timings.
 
 | Key | Plant | Fast | What it shortens |
 |---|---|---|---|
-| `Gaps:AutoEnabled` | false | true | automatic backfill (lab only) |
+| `Gaps:AutoEnabled` | true | true | automatic backfill (on at the plant since A14; the override keeps it on) |
 | `Gaps:OpenAfterMinutes` | 10 | 2 | silence before a gap opens |
 | `Gaps:CheckEveryMinutes` | 15 | 1 | scheduler pass; OT ready = 95 % or unchanged over two checks |
 | `LateRouting:QuietMinutes` | 10 | 2 | late run loaded after the quiet time |
@@ -150,10 +189,15 @@ constants:
 | D5 | One loop, 10-min cut. |
 | D8 | Unchanged. It runs unattended once 12 h of clean live twin exist; the harness refuses an earlier start and prints the earliest start time. `--clean-since` is checked against the data: no backfill run, no gap of the drill loops and no twin cut, restore, OT hole or restart since then, else INCOMPLETE. It compares only windows that live wrote and no earlier backfill replaced. |
 
-**Order:** D1 first (on the plant timings; the harness refuses D1 on the fast timings, where its load would take about 2 h),
-then D9 (D9 after D1, or at any time once our historian holds a 3-h window at 98 %), then apply the override, then
-D2+ → D3 → D3b → D4 → D5, then D8 when ready:
-`run-backfill-drill.ps1 --profile fast --drill all --clean-since <time>`.
+**Order:**
+0. Restart the twin ONCE with every plain-id non-drill loop as an extra (`--extra-live-loops 500`; about 179 loops, 3 min of
+   start-up): every loadable loop then has live OT data, like the plant. D10's range must end before this restart.
+1. D1 `--recheck` and D10, on the plant timings (the harness refuses D1 and D10 on the fast timings: D1's load would take about
+   2 h, D10's days). The D10 scale loops are the extras. D9 after D1, or once our historian holds a 3-h window at 98 %.
+2. Then the fast override.
+3. Then D2+ → D3 → D3b → D4 → D5 → D11. (These cut only the drill loops; D11 cuts all twin loops.)
+4. Remove the override.
+5. D8, once 12 h are clean: `run-backfill-drill.ps1 --profile fast --drill all --clean-since <time>` runs steps 3 and 5 in one go.
 
 **Expected time:**
 
@@ -164,6 +208,7 @@ D2+ → D3 → D3b → D4 → D5, then D8 when ready:
 | D3b | about 16 min |
 | D4 | about 45 min |
 | D5 | about 27 min |
-| **Total** | **about 3.5 h** |
+| D11 | about 45-60 min (20-min cut, the 10-min end age, the run) |
+| **Total** | **about 4.5 h** (3.5 h without D11) |
 
 The 10-min end age per drill (four times) and the 80-min D2 cut are the floor. A service value the harness cannot read is recorded as UNKNOWN, and `--profile fast` then refuses to start.

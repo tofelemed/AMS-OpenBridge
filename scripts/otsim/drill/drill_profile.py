@@ -12,7 +12,7 @@ from __future__ import annotations
 
 ING, CPLM = "traverse-ingestion-service", "traverse-cplm-api"
 TIMING = (
-    ("Gaps:AutoEnabled", ING, "false", "true", "automatic gap backfill (lab only)"),
+    ("Gaps:AutoEnabled", ING, "true", "true", "automatic gap backfill (on at the plant since owner decision A14)"),
     ("Gaps:OpenAfterMinutes", ING, "10", "2", "silence before a gap opens (GapWiring.cs)"),
     ("Gaps:CheckEveryMinutes", ING, "15", "1", "scheduler pass: OT readiness = 95 % or unchanged over two checks"),
     ("Gaps:AutoStartShare", ING, "0.95", "0.95", "unchanged"),
@@ -39,7 +39,7 @@ CUTS = {
 }
 ORDER = {
     "full": ["D0", "D1", "D2", "D3", "D3b", "D4", "D5", "D6", "D7", "D8", "D9"],
-    "fast": ["D2+", "D3", "D3b", "D4", "D5", "D8"],
+    "fast": ["D2+", "D3", "D3b", "D4", "D5", "D11", "D8"],
 }
 D8_CLEAN_HOURS = 12                     # the drill doc: after 12 h of clean live twin
 D8_EXTRA_MIN = 75                       # + one hour of marks and the 10-min end age, so the range is not empty
@@ -71,11 +71,12 @@ def number(values: dict, key: str) -> float:
 
 
 def detect(values: dict) -> str:
-    """'unknown' when a value could not be read, 'fast' when every key has its fast value, 'full' when every key but the
-    auto switch has its plant default, else 'mixed'."""
+    """'unknown' when a value could not be read, 'fast' when every key but the auto switch has its fast value, 'full' when
+    every key but the auto switch has its plant default, else 'mixed'. The auto switch is on at the plant (decision A14) and
+    in the fast profile, so it tells the two apart nothing (task 6.1i)."""
     if UNKNOWN in values.values():
         return "unknown"
-    if all(values.get(k) == fast for k, _c, _d, fast, _w in TIMING):
+    if all(values.get(k) == fast for k, _c, _d, fast, _w in TIMING if k != "Gaps:AutoEnabled"):
         return "fast"
     if all(values.get(k) == d for k, _c, d, _f, _w in TIMING if k != "Gaps:AutoEnabled"):
         return "full"

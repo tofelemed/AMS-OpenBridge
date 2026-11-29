@@ -36,6 +36,7 @@ class Ctx(Reads):
     def __init__(self, lab, cfg, out=print):
         self.lab, self.cfg, self.out = lab, cfg, out
         self.loops: list = []
+        self.extras: list = []                                # live-only extra loops of the twin (never drill loops)
         self.notes: list = []                                 # evidence lines the drill steps add (fallbacks)
         self.marks: list = []                                 # extra live-topic probe points (restores, backfill starts)
         self.ds_id: str | None = None
@@ -67,6 +68,7 @@ class Ctx(Reads):
         if not st.get("running"):
             raise RuntimeError(f"the OT twin is not running: start it first (runbook step 2) {st.get('error') or ''}")
         self.loops = list(st.get("loops") or [])
+        self.extras = list(st.get("extra_loops") or [])      # status.json "extra_loops": absent on a twin without extras
         return self.loops
 
     def twin_history(self) -> list | None:
@@ -107,8 +109,11 @@ class Ctx(Reads):
                 return cmd_ms
             self.lab.sleep(0.5)
 
-    def cut(self, loops, buffer: bool = False) -> int:
-        """Cuts the live output; returns the time the twin applied it."""
+    def cut(self, loops, buffer: bool = False, everything: bool = False) -> int:
+        """Cuts the live output; returns the time the twin applied it. "all" means the drill loops: a twin that also
+        publishes live extras keeps them flowing (a per-loop cut like the plant's), unless everything=True (D11)."""
+        if loops == "all" and self.extras and not everything:
+            loops = list(self.loops or self.twin_loops())
         cmd = self.lab.now_ms()
         self.lab.twin("cut", "--loops", loops if isinstance(loops, str) else ",".join(loops), *(["--buffer"] if buffer else []))
         return self.applied_at("cut", cmd)

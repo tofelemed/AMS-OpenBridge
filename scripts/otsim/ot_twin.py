@@ -9,6 +9,8 @@ the shared generator (signal_api / process_models: the same values the seeder wr
 
   python ot_twin.py run --loops-csv loops.csv [--fcs-csv fcs.csv] [--loops drill|all|L1,L2] --i-am-on-the-lab
          [--history-from 2026-11-26T00:00:00Z --history-to 2026-11-28T09:00:00Z]   (write D0 first, then go live)
+         [--extra-live-loops [N]]   (N more alnum loops live, default 40; status.json lists them as "extra_loops", "loops" stays
+                                     the drill set; a twin restart is a control event)
   python ot_twin.py cut --loops all|L1,L2 [--buffer]   stop the live output (OT continues); --buffer keeps it
   python ot_twin.py restore [--flush-rate 500] [--replay first|concurrent]
   python ot_twin.py ot-hole --loops ... --on|--off     the OT output skips those loops while on
@@ -66,13 +68,27 @@ def renamed_loops(specs) -> list:
     return [s.loop_id for s in specs if safe_node(s.loop_id) != s.loop_id]
 
 
-def load_specs(a):
+def choose_extra_loops(specs, drill_ids, n: int, seed: int = 42):
+    """Task 6.1i: n extra loops the twin publishes live (MQTT and OT) next to the drill set, so the live source has a plant-like
+    population: alnum loop ids whose OT device node is the id itself, never a drill loop, ranked by a hash of the seed (the same
+    CSV, seed and n always give the same loops)."""
+    drill = set(drill_ids)
+    pool = [s for s in specs if s.loop_id not in drill and s.loop_id.isalnum() and safe_node(s.loop_id) == s.loop_id]
+    pool.sort(key=lambda s: (stable_int(seed, "extra", s.loop_id), s.loop_id))
+    return sorted(pool[:max(0, n)], key=lambda s: s.loop_id)
+
+
+def all_specs(a):
     from seed_otsim import load_csv_map
     rows = load_loops(a.loops_csv)
     if a.fcs_csv:
         fm = load_csv_map(a.fcs_csv)
         rows = [(r[0], r[1], r[2], fm.get(r[0], r[3]), r[4]) for r in rows]
-    specs = build_specs(rows, a.seed, a.direct_percent, parse_pairs(a.behavior_map))
+    return build_specs(rows, a.seed, a.direct_percent, parse_pairs(a.behavior_map))
+
+
+def load_specs(a):
+    specs = all_specs(a)
     choice = (a.loops or "drill").strip()
     if choice.lower() == "drill":
         return choose_drill_set(specs, a.drill_size, a.seed)
@@ -131,7 +147,8 @@ def run_config(a) -> dict:
     absolute = (lambda p: os.path.abspath(p) if p else None)
     return {"loops_csv": absolute(a.loops_csv), "fcs_csv": absolute(a.fcs_csv), "seed": a.seed,
             "direct_percent": a.direct_percent, "behavior_map": a.behavior_map, "mode_map": absolute(a.mode_map),
-            "ot_prefix": a.ot_prefix, "rest_url": a.rest_url, "ot_user": a.ot_user}
+            "ot_prefix": a.ot_prefix, "rest_url": a.rest_url, "ot_user": a.ot_user,
+            "extra_live_loops": getattr(a, "extra_live_loops", 0)}
 
 
 def mqtt_credentials(a) -> tuple:
@@ -183,6 +200,15 @@ def cmd_run(a) -> int:
         print("--ot-prefix must be at or below root.otsim", file=sys.stderr)
         return 2
     specs, codes = load_specs(a), mode_codes(a)
+    extras = []
+    if a.extra_live_loops:
+        if (a.loops or "drill").strip().lower() != "drill":
+            print("--extra-live-loops adds to the drill set: use it with --loops drill", file=sys.stderr)
+            return 2
+        extras = choose_extra_loops(all_specs(a), [s.loop_id for s in specs], a.extra_live_loops, a.seed)
+        if len(extras) < a.extra_live_loops:
+            print(f"warning: the loops CSV holds only {len(extras)} eligible extra loop(s) (alnum, not drill), "
+                  f"{a.extra_live_loops} asked", file=sys.stderr)
     for loop in renamed_loops(specs):
         print(f"warning: loop {loop} is written as OT device node {safe_node(loop)}: ingestion cannot find it on the OT side",
               file=sys.stderr)
@@ -199,6 +225,8 @@ def cmd_run(a) -> int:
         n = write_history(specs, a.seed, codes, h0, h1, hw, a.ot_prefix)
         print(f"history {iso_ms(h0)} .. {iso_ms(h1)}: {'wrote' if execute else 'would write'} {n} OT points")
         start_ms = h1 if not a.history_to else int(time.time() * 1000)   # OT continues from the history's end
+    drill_count = len(specs)
+    specs = specs + extras                               # the extras go live and to OT like the drill loops, no history
     cache = DayCache(a.seed, codes)
     for spec in specs:                                   # simulate today before the first tick (0.5-1 s per loop)
         cache.day(spec, start_ms - start_ms % DAY_MS)
@@ -216,11 +244,11 @@ def cmd_run(a) -> int:
         pub = DryPublisher()
     ot = OtSink(ot_writer(a, execute, threads=1), a.ot_prefix)
     twin = Twin(specs, cache, pub, ot, a.state_dir, start_ms, a.ot_every, a.retain, control=ctl,
-                live_from_ms=live_from, config=run_config(a))
+                live_from_ms=live_from, config=run_config(a), extra_loops=[s.loop_id for s in extras])
     if not execute:
         twin.write_status = lambda *_: None              # a dry run leaves no state behind
         twin.history_enabled = False
-    twin.record(start_ms, "start", loops=[s.loop_id for s in specs])
+    twin.record(start_ms, "start", loops=[s.loop_id for s in specs[:drill_count]], extra_loops=[s.loop_id for s in extras])
     ticks = run_loop(twin, max_ticks=a.dry_run_seconds if a.dry_run else None)
     ot.close()
     pub.close()
@@ -324,6 +352,9 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--retain", action="store_true",
                    help="retain live messages (default off, as loop_step_sim; flushed messages are never retained)")
     r.add_argument("--ot-every", type=float, default=1.0, help="seconds between OT write batches (10 for --loops all)")
+    r.add_argument("--extra-live-loops", nargs="?", type=int, const=40, default=0, metavar="N",
+                   help="also publish N more alnum loops of the CSV live (default 40 when given without a number; never drill "
+                        "loops): a plant-like live population for the per-loop drills and D11; the OT history stays drill-only")
     r.add_argument("--history-from", help="write the OT history from here before going live (D0)")
     r.add_argument("--history-to", help="... up to here (default: the start of the live run)")
     r.add_argument("--dry-run-seconds", type=int, default=3)

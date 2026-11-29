@@ -4,6 +4,8 @@
   python scripts/otsim/drill/run_drill.py --drill D2 --loops-csv loops.csv --downtime FROM TO
   python scripts/otsim/drill/run_drill.py --drill all ...          (D0..D9 in order; D8 needs --clean-since, 25 h clean)
   python scripts/otsim/drill/run_drill.py --drill D9 --dry-run      (prints every action, touches nothing)
+  python scripts/otsim/drill/run_drill.py --drill D10 --scale-loops-csv scale.csv --range FROM TO   (plant timings only)
+  python scripts/otsim/drill/run_drill.py --drill D11 --profile fast ...   (the whole live source goes down, after D5)
 
 The OT twin must be running (scripts/otsim/ot_twin.py run ...). Each drill appends one row to
 docs/next-release/data-gap-backfill-test-results.md (not in a dry run). Credentials (never printed) come from the
@@ -37,7 +39,7 @@ ORDER = list(DRILL_NAMES)
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--drill", default="all", help="D0..D9, D2+, D3b, a comma list, or all (the profile's order)")
+    p.add_argument("--drill", default="all", help="D0..D11, D2+, D3b, a comma list, or all (the profile's order; D10 needs its own inputs and is never in all)")
     p.add_argument("--profile", choices=("full", "fast"), default="full",
                    help="full: plant timings, long cuts (~8 h); fast: drill-fast.override.yml timings, short cuts (~3.5 h)")
     p.add_argument("--d2-cut-min", type=float, help="default: full 90, fast 75")
@@ -58,6 +60,14 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--d3-cut-min", type=float, help="D3 and D3b (default: full 60, fast 10)")
     p.add_argument("--d4-cut-min", type=float, help="default: full 150, fast 20")
     p.add_argument("--d4-hole-min", type=float, help="the OT hole in the middle of the D4 cut (full 90, fast 10)")
+    p.add_argument("--scale-loops-csv", help="D10: the scale loops (loop_id,fcs,cls,unit,type; about 160 alnum loops that are "
+                   "not drill loops; every loop in it is used)")
+    p.add_argument("--range", nargs=2, metavar=("FROM", "TO"), help="D10: about 3 days, ending at least 10 min ago and before "
+                   "the live extras' twin restart")
+    p.add_argument("--d10-run-timeout-min", type=float, default=480, help="D10: stop watching the run after this long (it goes on)")
+    p.add_argument("--d10-out-dir", help="D10: where the per-minute CSV goes (default: the system temp folder; give the scratchpad)")
+    p.add_argument("--iotdb-metrics", default="http://127.0.0.1:9091/metrics", help="D10: the lab IoTDB Prometheus page (old gen)")
+    p.add_argument("--d11-cut-min", type=float, default=20, help="D11: the cut of every twin loop")
     p.add_argument("--clean-since", help="D8: the twin ran with no cut since this time (ISO UTC)")
     p.add_argument("--past-skew-s", type=int, default=300, help="fallback for loop_ingest.past_skew_max_seconds")
     p.add_argument("--hole-min", type=float, default=30)
@@ -108,7 +118,9 @@ def config(a) -> SimpleNamespace:
         d8_range=tuple(parse_iso(x) for x in a.d8_range) if a.d8_range else None, ns_source=a.ns_source,
         cut_min=a.cut_min, d3_cut_min=pick(a.d3_cut_min, "d3"), hole_min=a.hole_min, flush_rate=a.flush_rate,
         run_timeout_min=a.run_timeout_min, auto_wait_min=a.auto_wait_min, kpi_timeout_min=a.kpi_timeout_min,
-        timing={},
+        timing={}, scale_loops_csv=a.scale_loops_csv, d10_range=tuple(parse_iso(x) for x in a.range) if a.range else None,
+        d10_run_timeout_min=a.d10_run_timeout_min, d10_out_dir=a.d10_out_dir, iotdb_metrics=a.iotdb_metrics,
+        d11_cut_min=a.d11_cut_min, results_path=a.results,
         probe_records=a.probe_records, gate_probe_records=a.gate_probe_records, min_free_gb=a.min_free_gb,
         drives=["C:\\", "D:\\"] if os.name == "nt" else ["/"],
         dry_loops=["FIC10401", "PIC20101", "TIC20201", "LIC20301", "AIC30101"])
@@ -124,6 +136,8 @@ def chosen(text: str, profile: str = "full") -> list:
         raise ValueError(f"unknown drill(s) {bad}; use {', '.join(ORDER)} or all")
     if profile == "fast" and {"D2", "D6", "D7"} & set(names):
         raise ValueError("in the fast profile D2, D6 and D7 run together as D2+")
+    if profile == "fast" and "D10" in names:
+        raise ValueError("D10 runs on the plant timings only (--profile full): the fast profile loads at 50 samples/s")
     return [by[n] for n in names]
 
 
@@ -147,6 +161,11 @@ def timing_gate(a, cfg, lab, names):
         print(f"D1 refused: the services load at {values['Backfill:MaxSamplesPerSecond']} samples/s (fast timings); "
               "2 days x the drill loops would take about 2 h. Remove drill-fast.override.yml first", file=sys.stderr)
         names = [n for n in names if n != "D1"]
+    rate = values["Backfill:MaxSamplesPerSecond"]
+    if "D10" in names and rate != "5000" and not a.dry_run:
+        print(f"D10 refused: the services load at {rate} samples/s (fast timings); 160 loops x 3 days would take days. "
+              "Remove drill-fast.override.yml first", file=sys.stderr)
+        names = [n for n in names if n != "D10"]
     if "D8" in names and not cfg.d8_range:
         if not cfg.clean_since:
             print("D8 refused: give --clean-since <the time the twin last ran with no cut>", file=sys.stderr)

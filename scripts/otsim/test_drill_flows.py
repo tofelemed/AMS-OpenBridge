@@ -111,6 +111,9 @@ class FakeLab:
         self.p7, self.published, self.deploy, self.segments, self.devices = p7, published, deploy, segments, devices
         self.seeds, self.held = seeds, held                  # OT SP / MODE points before the hour; tuples per 10 min
 
+    def _note(self, what):
+        pass
+
     def now_ms(self):
         self.t += 1000
         return self.t
@@ -153,6 +156,8 @@ class FakeLab:
         return 0, json.dumps({"running": True, "mqtt_connected": True, "loops": ["FIC1", "LIC2"], "config": {}})
 
     def sql(self, db, query):
+        if "last_emitted_ts_ms" in query:                                     # the live population (task 6.1i): 32 sending loops
+            return [[f"L{i}"] for i in range(30)] + [["FIC1"], ["LIC2"]]
         if "cpm.config_deployment" in query:
             return [[str(self.deploy)]] if self.deploy else []
         if "analysis_run" in query and "'b-dep'" in query:
@@ -271,7 +276,7 @@ def test_run_drill_dry_run_writes_nothing_and_says_so(tmp_path, capsys):
     assert not os.path.exists(path) and "DRY RUN (nothing checked)" in out and ": PASS" not in out
     assert "ot_twin.py restore --replay concurrent" in out and "ot_twin.py restore --replay first" in out
     assert "--group" not in out and "group.id" not in out
-    assert run_drill.main(["--drill", "D11", "--dry-run"]) == 2
+    assert run_drill.main(["--drill", "D12", "--dry-run"]) == 2
 
 
 def test_every_drill_republishes_first_and_restores_after_an_error():

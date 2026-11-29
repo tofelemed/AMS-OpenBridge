@@ -166,8 +166,9 @@ class Twin:
 
     def __init__(self, specs, cache, publisher, ot: OtSink, state_dir: str, start_ms: int, ot_every_s: float = 1.0,
                  retain: bool = False, log=print, log_every_s: float = 60.0, control: dict | None = None,
-                 live_from_ms: int | None = None, config: dict | None = None):
+                 live_from_ms: int | None = None, config: dict | None = None, extra_loops=()):
         self.specs, self.by_id = specs, {s.loop_id: s for s in specs}
+        self.extra_loops = list(extra_loops)                    # live-only loops next to the drill set (task 6.1i)
         self.cache, self.pub, self.ot, self.state_dir = cache, publisher, ot, state_dir
         self.router = LiveRouter()
         self.ot_hole: list = []
@@ -271,7 +272,8 @@ class Twin:
 
     def status(self, now_ms: int, state: str) -> dict:
         st = {"state": state, "pid": os.getpid(), "started_ms": self.start_ms, "tick_ms": now_ms,
-              "loops": [s.loop_id for s in self.specs], "applied_seq": self.applied["seq"], "ot_hole": self.ot_hole,
+              "loops": [s.loop_id for s in self.specs if s.loop_id not in self.extra_loops],
+              "extra_loops": self.extra_loops, "applied_seq": self.applied["seq"], "ot_hole": self.ot_hole,
               "sent": self.pub.sent, "mqtt_connected": self.pub.connected, "ot_points": self.ot.points,
               "ot_failures": self.ot.failures, "ot_last_error": self.ot.last_error, "ot_backlog": self.ot.backlog(),
               "ot_dropped": self.ot.dropped, "config": self.config}

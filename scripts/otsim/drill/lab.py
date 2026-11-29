@@ -101,7 +101,7 @@ class Lab:
             raise LabError(f"login as {user} failed ({status})")
         self.token = body["token"]
 
-    def api(self, method: str, path: str, body=None, dry_value=None):
+    def api(self, method: str, path: str, body=None, dry_value=None, timeout: float = 30.0):
         """(status, json) of a gateway call. Writes (POST/PUT/DELETE) are printed in a dry run and never sent."""
         url = f"{self.cfg.gateway}{path}"
         self._note(f"{method} {url}" + (f" {json.dumps(redact(body))}" if body is not None else ""))
@@ -109,10 +109,10 @@ class Lab:
             return 200, dry_value
         if not self.token:
             self.login()
-        status, data = self._http(method, url, body, {"Authorization": f"Bearer {self.token}"})
+        status, data = self._http(method, url, body, {"Authorization": f"Bearer {self.token}"}, timeout=timeout)
         if status == 401:                                      # the access token expired: log in again once
             self.login()
-            status, data = self._http(method, url, body, {"Authorization": f"Bearer {self.token}"})
+            status, data = self._http(method, url, body, {"Authorization": f"Bearer {self.token}"}, timeout=timeout)
         return status, data
 
     def health_status(self, cluster: str) -> tuple:

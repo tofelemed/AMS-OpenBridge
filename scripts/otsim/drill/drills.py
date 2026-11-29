@@ -15,7 +15,7 @@ from plant_layout import safe_node
 
 MIN, HOUR = 60_000, 3_600_000
 INFO_DRILLS = {"D3B"}
-DRILL_NAMES = ["D0", "D1", "D2", "D2+", "D3", "D3b", "D4", "D5", "D6", "D7", "D8", "D9"]
+DRILL_NAMES = ["D0", "D1", "D2", "D2+", "D3", "D3b", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11"]
 COMBINED = {"D2+": ("D2", "D7", "D6")}                  # one run, one results row per drill
 AUTO_HINT = ("Gaps:AutoEnabled is off. For D2 (lab only) add an override file with\n"
              "  services:\n    traverse-ingestion-service:\n      environment:\n        Gaps__AutoEnabled: \"true\"\n"
@@ -152,11 +152,13 @@ def run_one(name: str, ctx) -> list:
     """Runs one drill (D2+: three) and returns its result rows, each with the profile and the common checks."""
     from drills_cut import d3, d3b, d4, d5
     from drills_d1 import d1
+    from drills_d10 import d10
+    from drills_d11 import d11
     from drills_fast import d2plus
     from drills_limits import limits
     from drills_more import d6, d7, d8
     drills = {"D0": d0, "D1": d1, "D2": d2, "D2+": d2plus, "D3": d3, "D3B": d3b, "D4": d4, "D5": d5, "D6": d6,
-              "D7": d7, "D8": d8, "D9": limits}
+              "D7": d7, "D8": d8, "D9": limits, "D10": d10, "D11": d11}
     key = name.upper()
     start = ctx.lab.now_ms()
     rows = [DrillResult(n, start, info=n.upper() in INFO_DRILLS) for n in COMBINED.get(key, (name,))]
@@ -170,6 +172,8 @@ def run_one(name: str, ctx) -> list:
             raise RuntimeError("ingestion's MQTT subscriber is not connected")
         ctx.republish()
         blocked = pre.gap_register_check(ctx, ctx.twin_loops()) if key in pre.CUTTING else None
+        cuts = key in pre.CUTTING and not (key == "D6" and getattr(ctx.cfg, "d6_range", None))   # D6 --d6-range cuts nothing
+        blocked = blocked or (pre.population_check(ctx, key) if cuts else None)   # task 6.1i
         if blocked:                                          # task 6.1h fix 7: INCOMPLETE, nothing started, no common checks
             for r in rows:
                 r.checks, r.end_ms = [blocked], ctx.lab.now_ms()
