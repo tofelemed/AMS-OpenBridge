@@ -151,9 +151,16 @@ public sealed class IotDbRestQueryClient
             : col.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList();
     }
 
-    public async Task NonQueryAsync(string sql, CancellationToken ct)
+    /// <summary>row_limit of a SELECT ... INTO: the answer is one row per source/target pair with its written count
+    /// (never the data), so 8 columns answer 8 rows; 64 leaves room and stays far below the 708 refusal.</summary>
+    public const int IntoRowLimit = 64;
+
+    /// <summary>CHG-228 Task 1.2i: runs a <c>SELECT ... INTO</c>. IoTDB 1.3.2 executes it only on <c>/rest/v2/query</c>
+    /// (the statement is a query; /nonQuery answers 301 EXECUTE_STATEMENT_ERROR to every query-type statement). A
+    /// success answers the written counts, an error answers <c>{"code":n,...}</c>; any code other than 200 throws.</summary>
+    public async Task SelectIntoAsync(string sql, CancellationToken ct)
     {
-        var json = await PostAsync("nonQuery", sql, ct);
+        var json = await PostAsync("query", sql, ct, IntoRowLimit);
         ThrowIfError(json);
     }
 
@@ -187,7 +194,7 @@ public sealed class IotDbRestQueryClient
         JsonElement root;
         try { root = JsonDocument.Parse(json).RootElement; }
         catch (JsonException) { throw new IotDbException("unparseable IoTDB reply: " + Trim(json)); }
-        // A successful nonQuery answers {"code":200,"message":"SUCCESS_STATUS"}.
+        // A successful SELECT INTO answers its written counts (no code); an error answers {"code":n,...}.
         if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("code", out var code)
             && code.ValueKind == JsonValueKind.Number && code.GetInt32() != 200)
             throw new IotDbException($"IoTDB {code}: {Message(root) ?? Trim(json)}", code: CodeOf(root));

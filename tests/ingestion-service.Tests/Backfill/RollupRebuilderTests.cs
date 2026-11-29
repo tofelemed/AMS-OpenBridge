@@ -27,12 +27,16 @@ public class RollupRebuilderTests
     {
         public readonly List<string> Sqls = new();
         public readonly List<string> Paths = new();
+        public readonly List<int?> RowLimits = new();
+        public string Reply = "{\"code\":200,\"message\":\"success\"}";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Paths.Add(request.RequestUri!.AbsolutePath);
-            Sqls.Add(JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)).RootElement.GetProperty("sql").GetString()!);
+            var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)).RootElement;
+            Sqls.Add(body.GetProperty("sql").GetString()!);
+            RowLimits.Add(body.TryGetProperty("row_limit", out var rl) ? rl.GetInt32() : null);
             return new HttpResponseMessage(HttpStatusCode.OK)
-            { Content = new StringContent("{\"code\":200,\"message\":\"success\"}", Encoding.UTF8, "application/json") };
+            { Content = new StringContent(Reply, Encoding.UTF8, "application/json") };
         }
     }
 
@@ -46,7 +50,8 @@ public class RollupRebuilderTests
         var h = new FakeHandler();
         await Make(h, true).RebuildAsync("FIC-101", From, To, CancellationToken.None);
 
-        h.Paths.Should().Equal("/rest/v2/nonQuery");
+        h.Paths.Should().Equal("/rest/v2/query");   // IoTDB 1.3.2 answers 301 to a SELECT ... INTO on /nonQuery
+        h.RowLimits.Should().ContainSingle().Which.Should().BeInRange(9, 100);   // one count row per written column
         var sql = h.Sqls.Should().ContainSingle().Subject;
         var fromWhole = From - From % Min;
         var toWhole = To % Min == 0 ? To : To - To % Min + Min;
@@ -55,6 +60,28 @@ public class RollupRebuilderTests
         sql.Should().Contain("FROM root.hdpev2.cpm.FIC_101");
         sql.Should().Contain("min_value(pv), max_value(pv), min_value(op), max_value(op), avg(pv), avg(op), avg(sp), avg(vp)");
         sql.Should().NotContain("ALIGN BY DEVICE");
+    }
+
+    [Fact]
+    public async Task A_301_answer_is_a_failure_and_the_safe_wrapper_lets_the_run_continue()
+    {
+        var h = new FakeHandler { Reply = "{\"code\":301,\"message\":\"EXECUTE_STATEMENT_ERROR\"}" };
+        var rebuilder = Make(h, true);
+        var act = () => rebuilder.RebuildAsync("FIC101", From, To, CancellationToken.None);
+        (await act.Should().ThrowAsync<IotDbException>()).Which.Message.Should().Contain("301");
+        var failures = 0;
+        await new SafeRollupRebuilder(rebuilder, NullLogger.Instance, () => failures++).RebuildAsync("FIC101", From, To, CancellationToken.None);
+        failures.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_200_answer_with_the_written_counts_is_a_success()
+    {
+        var h = new FakeHandler { Reply = "{\"column_names\":[\"source column name\",\"target timeseries\",\"written\"],\"timestamps\":[],\"values\":[[\"a\"],[\"b\"],[60]]}" };
+        var failures = 0;
+        await new SafeRollupRebuilder(Make(h, true), NullLogger.Instance, () => failures++).RebuildAsync("FIC101", From, To, CancellationToken.None);
+        failures.Should().Be(0);
+        h.Sqls.Should().ContainSingle();
     }
 
     [Fact]

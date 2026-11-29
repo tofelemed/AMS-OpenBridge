@@ -6,7 +6,7 @@ namespace Traverse.IngestionService.Backfill;
 /// CHG-228 Task 1.5b: re-aggregates our 1-minute rollup ({KpiDb}.m1.&lt;loop&gt;) over a backfilled range. The plant's
 /// continuous query cq_cpm_raw_1m (infra/docker/iotdb-layout-v2.sh) looks back only 5 minutes, so backfilled
 /// hours never reach the 1-minute tree on their own. This runs the same select with an explicit range
-/// (GROUP BY ([from, to), 1m), widened to whole minutes) through the nonQuery endpoint of OUR IoTDB.
+/// (GROUP BY ([from, to), 1m), widened to whole minutes) through the query endpoint of OUR IoTDB (a SELECT ... INTO is a query statement: /nonQuery refuses it with 301).
 /// Runs only when Backfill:Rollup1m is true AND Backfill:IotDbLayout is "v2": the m1 tree and its continuous query
 /// exist only on layout v2 (IOTDB_LAYOUT, default v1), so on v1 the rebuild is skipped, logged once.
 /// </summary>
@@ -63,7 +63,7 @@ public sealed class RollupRebuilder : IRollupRebuilder
         var from = fromMs - Mod(fromMs, Minute);
         var to = Mod(toMs, Minute) == 0 ? toMs : toMs - Mod(toMs, Minute) + Minute;
         var node = HistorianPresence.SafeNode(loopId);
-        await _client.NonQueryAsync(
+        await _client.SelectIntoAsync(
             "SELECT min_value(pv), max_value(pv), min_value(op), max_value(op), avg(pv), avg(op), avg(sp), avg(vp) " +
             $"INTO {_kpiDb}.m1.{node}(pv_min, pv_max, op_min, op_max, pv_avg, op_avg, sp_avg, vp_avg) " +
             $"FROM {_loopPrefix}.{node} GROUP BY ([{from}, {to}), 1m)", ct);
