@@ -9,7 +9,7 @@ public sealed partial class OtLoopSubscriber
     /// <summary>Restore last-known values saved by a previous run. Best-effort by
     /// design: a state store that is empty, unreachable or stale must degrade to
     /// today's behaviour (wait for the wire) and never block ingestion from starting.</summary>
-    private async Task SeedFromStateStoreAsync(CancellationToken ct)
+    internal async Task SeedFromStateStoreAsync(CancellationToken ct)
     {
         if (_stateRepo is null) return;
         try
@@ -17,19 +17,19 @@ public sealed partial class OtLoopSubscriber
             var rows = await _stateRepo.LoadAsync(_row.ConfigId, ct);
             if (rows.Count == 0) return;
             var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var seeded = 0;
+            _restoredTotal = rows.Count;
+            var loaded = RegistryLoaded;
             foreach (var row in rows)
             {
-                // Only for loops still registered and active: a retired loop must not be
-                // resurrected from the store.
-                if (!_registry.TryResolve(row.LoopId, out var loop)) continue;
-                _joiner.Seed(loop, row.SourceFcs,
-                    row.Members.ToDictionary(kv => kv.Key, kv => (kv.Value.V, kv.Value.Ts, kv.Value.Good)),
-                    row.Extras.ToDictionary(kv => kv.Key, kv => (kv.Value.V, kv.Value.Ts, kv.Value.Good)),
-                    row.ModeToken, row.ModeTsMs ?? 0, row.LastEmittedTsMs, _settings, nowMs);
-                _gaps?.Seed(loop.LoopId, row.LastEmittedTsMs);   // CHG-236: the STARTUP comparison
-                seeded++;
+                // Only for loops still registered and active: a retired loop must not be resurrected from the store.
+                if (_registry.TryResolve(row.LoopId, out var loop)) SeedRow(loop, row, nowMs);
+                // CHG-236 fix: a registry that never loaded knows nothing yet; the loop waits instead of being skipped.
+                else if (!loaded) _pendingSeed[row.LoopId] = row;
             }
+            var seeded = _seededTotal;
+            if (_pendingSeed.Count > 0)
+                _logger.LogWarning("[{Name}] registry not loaded yet, {Pending} loops waiting to seed", Name, _pendingSeed.Count);
+            _status.PendingSeedLoops = _pendingSeed.Count;
             _logger.LogInformation(
                 "[{Name}] restored last-known values for {Seeded} loop(s) from the state store " +
                 "({Stored} stored) - signals that have not changed since are available immediately",
@@ -39,6 +39,16 @@ public sealed partial class OtLoopSubscriber
         {
             _logger.LogWarning(ex, "[{Name}] could not restore loop state - starting from the wire only", Name);
         }
+    }
+
+    private void SeedRow(RegistryLoop loop, LoopStateRow row, long nowMs)
+    {
+        _joiner.Seed(loop, row.SourceFcs,
+            row.Members.ToDictionary(kv => kv.Key, kv => (kv.Value.V, kv.Value.Ts, kv.Value.Good)),
+            row.Extras.ToDictionary(kv => kv.Key, kv => (kv.Value.V, kv.Value.Ts, kv.Value.Good)),
+            row.ModeToken, row.ModeTsMs ?? 0, row.LastEmittedTsMs, _settings, nowMs);
+        _gaps?.Seed(loop.LoopId, row.LastEmittedTsMs);   // CHG-236: the STARTUP comparison
+        Interlocked.Increment(ref _seededTotal);
     }
 
     /// <summary>Persist what we have learned. Failures are logged and retried on the next

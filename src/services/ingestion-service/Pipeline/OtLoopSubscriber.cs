@@ -49,7 +49,7 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
     private long _lastTouchMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); // first stamp ≥30 s after start
     private long _lastSkipped;
     private long _lastHealthMs;
-    private readonly LoopStateRepository? _stateRepo;
+    private readonly ILoopStateStore? _stateRepo;
     private long _lastStateSaveMs;
     /// <summary>Persist cadence. Slow on purpose: the value of the store is surviving a
     /// restart, not being current to the second, and a write storm would cost more than
@@ -67,7 +67,7 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
         IReadOnlyList<string> topics, int qos, CplmRegistryClient registryClient,
         ILoopSampleSink sink, UnknownSourceInventory inventory, UnknownSourceRepository unknownRepo,
         DataSourceRepository configRepo, SubscriberStatus status, ILogger logger,
-        LoopRegistryCache? registry = null, LoopStateRepository? stateRepo = null, ILateSampleRouter? lateRouter = null,
+        LoopRegistryCache? registry = null, ILoopStateStore? stateRepo = null, ILateSampleRouter? lateRouter = null,
         Backfill.Gaps.GapDetectorFactory? gaps = null)
     {
         _stateRepo = stateRepo;
@@ -87,9 +87,7 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
 
         // First registry pull before subscribing — a failure still starts the subscriber
         // (everything parks, visibly) and the refresh loop keeps retrying.
-        await _registry.RefreshAsync(_registryClient, _logger, hostCt);
-        _status.RegistryLoops = _registry.Count;
-        _status.RegistryRefreshedAt = _registry.LastRefreshed;
+        await RefreshRegistryAsync(hostCt, runStartup: false);
 
         var mqtt = ProfileConfig.FromJson(_row.ProfileConfig).Mqtt;
         var clientId = DataSourceDto.DeriveClientId(_row.ConfigId, mqtt);
@@ -147,7 +145,7 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
             Name, string.Join(", ", _topics), (int)_qos, _registry.Count);
 
         await SeedFromStateStoreAsync(ct);
-        if (_gaps is not null) await _gaps.AdoptOpenAsync(ct);   // open rows of the previous run, after the seed
+        await RunStartupAsync(ct);   // registry loaded: take over the open rows after the seed; otherwise the first load does it
 
         _workers.Add(Task.Run(() => ConsumeLoopAsync(ct), ct));
         _workers.Add(Task.Run(() => GridLoopAsync(ct), ct));
@@ -212,6 +210,8 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
             await DeadLetterAsync(DlqReasons.LoopNotRegistered, topic, body, null, key: sourceKey, ct);
             return;
         }
+        // CHG-236 fix: the startup step (seed, take-over, source-wide check) has run before anything of this sample is accepted.
+        if (!_startupDone) await RunStartupAsync(ct);
 
         if (!LoopParameterMapper.TryMap(id.Parameter, payload, _settings, out var mapped, out reason))
         {
@@ -371,17 +371,6 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
     }
 
     // ── registry refresh: new loops flow without redeploy ───────────────────
-    private async Task RegistryLoopAsync(CancellationToken ct)
-    {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(_settings.RegistryRefreshSeconds));
-        while (await timer.WaitForNextTickAsync(ct))
-        {
-            await _registry.RefreshAsync(_registryClient, _logger, ct);
-            _status.RegistryLoops = _registry.Count;
-            _status.RegistryRefreshedAt = _registry.LastRefreshed;
-        }
-    }
-
     // ── parking inventory flush ─────────────────────────────────────────────
     private async Task FlushLoopAsync(CancellationToken ct)
     {

@@ -29,7 +29,14 @@ public sealed record LoopStateRow(
 /// timestamps. A restored member carries its original ts/quality and is therefore
 /// treated exactly as one that arrived while the process was running.
 /// </summary>
-public sealed class LoopStateRepository
+/// <summary>The part of the store the subscriber uses (a seam for tests).</summary>
+public interface ILoopStateStore
+{
+    Task<IReadOnlyList<LoopStateRow>> LoadAsync(Guid configId, CancellationToken ct);
+    Task SaveAsync(Guid configId, IEnumerable<LoopStateRow> rows, CancellationToken ct);
+}
+
+public sealed class LoopStateRepository : ILoopStateStore
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = null };
     private readonly NpgsqlDataSource _db;

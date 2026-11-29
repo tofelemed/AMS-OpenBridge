@@ -235,6 +235,12 @@ public sealed class GapDetector : IAsyncDisposable
         lock (_gate) OpenStartupSourceWide(_clock());
     }
 
+    /// <summary>The source-wide STARTUP check after loops were seeded late (the registry loaded after the start).</summary>
+    public void OpenStartupSourceWide()
+    {
+        lock (_gate) OpenStartupSourceWide(_clock());
+    }
+
     private void OpenStartupSourceWide(long nowMs)
     {
         if (_sw is not null) return;
@@ -259,6 +265,7 @@ public sealed class GapDetector : IAsyncDisposable
         lock (_gate)
         {
             DataGap? sourceWide = null;
+            var taken = 0;
             foreach (var group in open.GroupBy(g => g.LoopId ?? "", StringComparer.OrdinalIgnoreCase))
             {
                 var rows = group.OrderBy(g => g.StartMs).ToList();
@@ -271,6 +278,7 @@ public sealed class GapDetector : IAsyncDisposable
                     _loops[row.LoopId] = t = new Track { NewestMs = row.StartMs, LastWallMs = now };
                 // The earlier process decided about this row (possibly a split gap): it never merges into a new source-wide row.
                 t.Gap = new Gap(row.GapId, row.StartMs, row.Origin, OpenedAt(row, now)) { Written = true, Split = true };
+                taken++;
             }
             if (sourceWide is not null)
             {
@@ -280,9 +288,10 @@ public sealed class GapDetector : IAsyncDisposable
                     if (t.Gap is null && Active(loopId)) sw.Members.Add(loopId);
                 sw.Threshold = Need(sw.Members.Count);
                 _sw = sw;
+                taken++;
             }
-            if (open.Count > 0)
-                _log.LogInformation("[{Source}] took over {Count} open data gap(s) left by the previous run", _source, open.Count);
+            if (taken > 0)
+                _log.LogInformation("[{Source}] took over {Count} open data gap(s) left by the previous run", _source, taken);
         }
     }
 

@@ -23,6 +23,8 @@ public sealed class SubscriberStatus
     public long HealthConflicts;
     public int ActiveLoops;
     public int RegistryLoops;
+    /// <summary>Restored loops waiting for the registry to load before they can be seeded (cold start).</summary>
+    public volatile int PendingSeedLoops;
     public DateTimeOffset? RegistryRefreshedAt;
     public DateTimeOffset? LastMessageAt;
     /// <summary>The parameter→role map this subscriber actually runs (built-ins +
@@ -48,6 +50,7 @@ public sealed class SubscriberStatus
         kafkaFailures = Interlocked.Read(ref KafkaFailures),
         activeLoops = ActiveLoops,
         registryLoops = RegistryLoops,
+        pendingSeedLoops = PendingSeedLoops,
         registryRefreshedAt = RegistryRefreshedAt,
         lastMessageAt = LastMessageAt,
         paramRoles = ParamRoles?
