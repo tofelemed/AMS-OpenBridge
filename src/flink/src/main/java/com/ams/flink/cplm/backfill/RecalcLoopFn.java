@@ -46,6 +46,10 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
     private final List<String> parameterUpdates;
     private final EvaluationSources.Historian historian;
     private transient CplmDynamicsParameterSetSupport.MapLookup lookup;
+    /** CHG-239 (3.6): the decoded series of the current component's loops, and the component's loop-to-component map. */
+    private transient RecalcSeriesCache cache;
+    private transient Map<String, String> componentOf;
+    private transient String component;
 
     /** {@code parameterUpdates}: the registry's metadata records, read once by the driver (CplmParameterUpdateReader). */
     public RecalcLoopFn(RecalcPlan plan, List<String> parameterUpdates, EvaluationSources.Historian historian) {
@@ -57,6 +61,21 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
     @Override
     public void open(Configuration parameters) {
         lookup = CplmParameterUpdateReader.lookupFrom(parameterUpdates);
+        cache = new RecalcSeriesCache(plan.seriesCache);
+        componentOf = RecalcGrouping.components(plan, lookup);
+        component = null;
+    }
+
+    /** CHG-239: a new component shares no series with the last one - its held series are dropped. */
+    private void enterComponent(String loopId) {
+        String c = componentOf.get(loopId);
+        if (c != null && !c.equals(component)) cache.clear();
+        component = c;
+    }
+
+    /** CHG-239 test seam: the series cache of this operator instance. */
+    RecalcSeriesCache cache() {
+        return cache;
     }
 
     @Override
@@ -81,15 +100,23 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
     public void recalculate(String loopId, Consumer<String> rows, Consumer<String> evidence, Consumer<String> responses,
                             Consumer<String> conditions) throws Exception {
         long started = System.currentTimeMillis();
-        RecalcWalk.Inputs in = inputs(plan, lookup, parameterUpdates.size(), historian, loopId);
+        long t0 = System.nanoTime();
+        long hits0 = cache.hits(), misses0 = cache.misses();
+        enterComponent(loopId);
+        RecalcWalk.Inputs in = inputs(plan, lookup, parameterUpdates.size(), historian, loopId, cache);
+        long readNs = System.nanoTime() - t0;
+        long[] evidenceNs = {0};
         int[] emitted = {0, 0, 0, 0, 0};                      // rows, evidence sets, evidence records, condition events, assumed rows
+        long walkStart = System.nanoTime();
         List<CplmNormalizedSample> replayed = RecalcWalk.run(plan, in, new RecalcWalk.Listener() {
             @Override
             public void step(long mark, String kind, List<String> prior, CplmLongDiagnosticsResult longResult, CplmGateResult result,
                              boolean emit, boolean qualityAssumed) throws Exception {
                 if (!emit) return;
                 if (RecalcEvidence.due(plan, loopId, kind, mark)) {
+                    long e0 = System.nanoTime();
                     emitted[2] += RecalcEvidence.emit(plan, longResult, result, mark, evidence);
+                    evidenceNs[0] += System.nanoTime() - e0;
                     emitted[1]++;
                 }
                 // final review C-I3 (ruling (b)): a window over historian rows without a stored quality says so
@@ -105,12 +132,20 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
                 emitted[3]++;
             }
         });
+        long walkNs = System.nanoTime() - walkStart - evidenceNs[0];     // walk_ms: the walk without the evidence's own time
+        long w0 = System.nanoTime();
         List<CplmNormalizedSample> warmup = responsePrefix(plan, historian, loopId, in.gridSeconds);
+        readNs += System.nanoTime() - w0;                               // the response warm-up read is a read
+        long r0 = System.nanoTime();
         int responseEvents = RecalcResponse.replay(plan, loopId, warmup, replayed, in.profile.get(), responses, (event, result, emit) -> { });
+        long responseNs = System.nanoTime() - r0;
         System.out.println("CPLM_BACKFILL_RECALC_LOOP run=" + plan.analysisRunId + " loop=" + loopId + " samples=" + in.own.size()
                 + " peers=" + in.peers.size() + " emitted=" + emitted[0] + " quality_assumed=" + emitted[4] + " evidence_sets=" + emitted[1]
                 + " evidence_records=" + emitted[2] + " condition_events=" + emitted[3] + " response_warmup_samples=" + warmup.size()
-                + " response_events=" + responseEvents + " ms=" + (System.currentTimeMillis() - started));
+                + " response_events=" + responseEvents + " ms=" + (System.currentTimeMillis() - started)
+                + " read_ms=" + readNs / 1_000_000L + " walk_ms=" + walkNs / 1_000_000L + " evidence_ms=" + evidenceNs[0] / 1_000_000L
+                + " response_ms=" + responseNs / 1_000_000L + " cache_hits=" + (cache.hits() - hits0)
+                + " cache_misses=" + (cache.misses() - misses0));
     }
 
     /**
@@ -128,7 +163,7 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
 
     /** One loop's inputs, the registry read from {@code updates} (the test seam of {@link #recalculate}). */
     static RecalcWalk.Inputs inputs(RecalcPlan plan, List<String> updates, EvaluationSources.Historian historian, String loopId) throws Exception {
-        return inputs(plan, CplmParameterUpdateReader.lookupFrom(updates), updates.size(), historian, loopId);
+        return inputs(plan, CplmParameterUpdateReader.lookupFrom(updates), updates.size(), historian, loopId, new RecalcSeriesCache(0));
     }
 
     /**
@@ -137,13 +172,15 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
      * live fan-out's counter counts (it reads the gate-config topic too, so the numbers differ; G13 only reports it).
      */
     private static RecalcWalk.Inputs inputs(RecalcPlan plan, CplmDynamicsParameterSetSupport.MapLookup lookup, long revision,
-                                            EvaluationSources.Historian historian, String loopId) throws Exception {
+                                            EvaluationSources.Historian historian, String loopId, RecalcSeriesCache cache) throws Exception {
         RecalcPlan.Loop loop = plan.loop(loopId);
         if (loop == null) throw new IllegalArgumentException("loop " + loopId + " is not in --loops-b64");
-        List<CplmNormalizedSample> own = read(historian, plan, loopId);
+        List<CplmNormalizedSample> own = cache.get(loopId, () -> read(historian, plan, loopId));
         List<String> peers = CplmPeerFanoutSupport.peersOf(loopId, lookup);
         Map<String, List<CplmNormalizedSample>> peerSamples = new LinkedHashMap<>();
-        for (String peer : peers) peerSamples.put(peer, read(historian, plan, peer));
+        for (String peer : peers) {
+            peerSamples.put(peer, cache.get(peer, () -> read(historian, plan, peer)));
+        }
         String evidence = lookup.get(loopId + ":" + CplmParameterSetBroadcastSupport.ATTR_LOOP_EVIDENCE);
         return new RecalcWalk.Inputs(loopId, own, peerSamples, peers, revision, loop.site, loop.assetUuid, loop.gridSeconds,
                 () -> profileFor(loop, lookup, plan.bundle), evidence);

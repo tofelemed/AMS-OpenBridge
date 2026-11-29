@@ -66,7 +66,8 @@ public final class CplmBackfillRecalcJob {
         System.out.println("CPLM_BACKFILL_RECALC_START run=" + plan.analysisRunId + " loops=" + plan.loops.size()
                 + " read_from=" + plan.readFromMs + " first_mark=" + plan.firstMarkMs + " last_mark=" + plan.lastMarkMs
                 + " bundle=" + (plan.bundle == null ? "none" : plan.bundle.hash) + " registry_records=" + updates.size()
-                + " row_limit=" + plan.rowLimit());
+                + " row_limit=" + plan.rowLimit()
+                + " series_cache=" + plan.seriesCache);
         if (plan.evidenceOffReason != null) {
             System.out.println("CPLM_BACKFILL_EVIDENCE_OFF run=" + plan.analysisRunId + " reason=" + plan.evidenceOffReason);
         } else {
@@ -120,10 +121,15 @@ public final class CplmBackfillRecalcJob {
                                                            EvaluationSources.Historian historian) {
         env.setRuntimeMode(RuntimeExecutionMode.BATCH);
         env.setParallelism(plan.parallelism);
-        return env.fromCollection(plan.loopIds(), Types.STRING)
+        DataStream<String> loops = env.fromCollection(plan.loopIds(), Types.STRING)
                 .name("cplm-backfill-loops")
-                .uid("cplm-backfill-loops")
-                .rebalance()
+                .uid("cplm-backfill-loops");
+        // CHG-239 (3.6): with a series cache, linked loops share a subtask (one component per key, processed one after
+        // another in BATCH) so a peer's series is read once; --series-cache 0 keeps the plain spread of before
+        DataStream<String> routed = plan.seriesCache > 0
+                ? loops.keyBy(new RecalcGrouping.Key(RecalcGrouping.components(plan, CplmParameterUpdateReader.lookupFrom(parameterUpdates))))
+                : loops.rebalance();
+        return routed
                 .process(new RecalcLoopFn(plan, parameterUpdates, historian))
                 .returns(Types.STRING)
                 .name("cplm-backfill-recalculate")

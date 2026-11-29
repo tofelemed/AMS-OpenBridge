@@ -189,7 +189,7 @@ final class GoldenDay {
                 envelope(FIC_ASSET, "cplm.dynamics.override", "{\"class\":\"FIC\",\"opDeadbandPct\":0.5}"));
     }
 
-    private static String envelope(String key, String name, String value) {
+    static String envelope(String key, String name, String value) {
         ObjectNode n = M.createObjectNode();
         n.put("calcInstanceId", key);
         ObjectNode p = n.putArray("parameters").addObject();

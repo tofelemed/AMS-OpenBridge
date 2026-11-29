@@ -122,6 +122,12 @@ public final class RecalcPlan implements Serializable {
      * any bundle allows (prod_decision).
      */
     public final long responseWarmupMs;
+    /**
+     * CHG-239 (Task 3.6): {@code --series-cache}, how many decoded historian series one subtask keeps (LRU) so a loop that is
+     * also another loop's peer is read once; 0 = off, every read goes to the historian and the loops are rebalanced
+     * (the behaviour before 3.6). Default 4. See {@link RecalcSeriesCache}, {@link RecalcGrouping}.
+     */
+    public final int seriesCache;
     /** loop|kind -> [from, to] mark ranges; null = every mark. */
     private final Map<String, List<long[]>> targets;
     private final String rootPrefixFallback;
@@ -137,6 +143,7 @@ public final class RecalcPlan implements Serializable {
         targets = p.has("targets-b64") ? parseTargets(decode(p.get("targets-b64"), "--targets-b64")) : null;
         bundle = BoundedBundle.fromArgs(p.get("bundle-hash", null), p.get("bundle-properties-b64", null));
         parallelism = Math.max(1, p.getInt("parallelism", 2));
+        seriesCache = Math.max(0, p.getInt("series-cache", 4));
         fuseKinds = fuseKinds(p.get("fuse-window-kinds", "12h,24h"));
         iotdbHost = p.get("iotdb-host", env.getOrDefault("IOTDB_HOST", "ams-iotdb"));
         iotdbPort = p.getInt("iotdb-port", 6667);
