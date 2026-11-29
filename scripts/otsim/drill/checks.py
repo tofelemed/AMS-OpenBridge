@@ -5,12 +5,14 @@ found); an empty input FAILS. A case that could not run is SKIPPED, which makes 
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 from dataclasses import dataclass
 
 INCOMPLETE = "INSUFFICIENT_DATA"             # cplm-api BackfillGateRule.Incomplete ("Not enough data")
 COMPLETE_SHARE = 0.95                        # a window is complete at 95 % coverage (plan, drill doc)
 HOUR_MS = 3_600_000
+JUNCTION_MERGE_MS = 15_000                   # task 6.3: one live/backfill meeting point, seen by the twin, ingestion, the run
 FUSED_KINDS = ("12h", "24h")                 # Cplm:Backfill:WindowKinds (BackfillRecalcPlanner)
 WATCHED_JOBS = ("AMS - CPLM Short Feature Engine", "AMS - CPLM Response Engine")   # infra/docker/flink-submit-cplm.sh
 
@@ -47,14 +49,34 @@ def window_ms(kind: str) -> int:
     raise ValueError(f"unknown window kind {kind!r}")
 
 
+def iso_ms(ms: int) -> str:
+    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def merge_junctions(events, within_ms: int = JUNCTION_MERGE_MS) -> list:
+    """Task 6.3 fix 1: [(ms, label)] of the session (cuts, restores, run range edges) -> [(first_ms, last_ms, labels)].
+    An event within within_ms of the previous one is the same meeting point of backfilled and live points (the twin's
+    cut, ingestion's gap start and the run's from lie seconds apart), so it is one junction, not two."""
+    out: list = []
+    for t, label in sorted(events):
+        if out and t - out[-1][1] <= within_ms:
+            lo, _, labels = out[-1]
+            out[-1] = (lo, t, labels if label in labels.split(", ") else f"{labels}, {label}")
+        else:
+            out.append((t, t, label))
+    return out
+
+
 def bucket_counts(ours: dict, ot: dict, buckets: list, bucket_ms: int, grid_s: int = 5, tol: float = 0.03,
-                  expect_ot_empty=(), name: str = "historian per bucket") -> Check:
+                  expect_ot_empty=(), name: str = "historian per bucket", junctions=()) -> Check:
     """ours / ot: {bucket_start: PV count} for the bucket starts `buckets` (1 h or 1 min). Our historian holds one
     sample per grid step (720/h, 12/min at 5 s), the OT side about 2400/h, 40/min. A bucket where the OT side is full
     (>= 80 % of its median) must hold every grid step; a partial OT bucket a proportional share. FAILS when: no bucket
     was checked; the OT side is empty in the range or in a bucket that is not an intended OT hole (no positive control:
     the twin's OT writes or the OT path are broken); a bucket is short; a bucket holds more than the grid (duplicates);
-    an intended OT-hole bucket holds points (invented) or OT data (the hole is not there)."""
+    an intended OT-hole bucket holds points (invented) or OT data (the hole is not there). Task 6.3 fix 1: a bucket may
+    hold one point more per junction inside it (merge_junctions), where backfilled points (exact grid) meet live points
+    (arrival jitter, off the grid); anything above still fails and names the junctions it allowed."""
     per = bucket_ms // 1000 // grid_s
     nz = sorted(ot.get(b, 0) for b in buckets if ot.get(b, 0) and b not in expect_ot_empty)
     full = nz[len(nz) // 2] if nz else 0
@@ -77,30 +99,48 @@ def bucket_counts(ours: dict, ot: dict, buckets: list, bucket_ms: int, grid_s: i
         want = per if o >= 0.8 * full else min(per, round(per * o / full))
         if got < want * (1 - tol):
             problems.append(f"{b}: {got}/{want}")
-        if got > per:
-            problems.append(f"{b}: {got} > {per} (duplicates)")
+        mine = [j for j in junctions if j[0] < b + bucket_ms and j[1] >= b]
+        if got > per + len(mine):
+            problems.append(f"{b}: {got} > {per + len(mine)} (duplicates" + (
+                f"; {len(mine)} junction(s) allowed: " + ", ".join(f"{iso_ms(j[0])} {j[2]}" for j in mine) if mine else "")
+                + ")")
+    used = [j for j in junctions if any(j[0] < b + bucket_ms and j[1] >= b for b in buckets)]
     ev = (f"{len(buckets)} x {bucket_ms // 60_000} min, ours {sum(ours.get(b, 0) for b in buckets)} pts, "
-          f"OT {sum(ot.get(b, 0) for b in buckets)} pts, {len(expect_ot_empty)} hole bucket(s)")
+          f"OT {sum(ot.get(b, 0) for b in buckets)} pts, {len(expect_ot_empty)} hole bucket(s)"
+          + (f", {len(used)} junction(s) +1 each" if used else ""))
     return Check(name, not problems, ev, "; ".join(problems[:6]))
 
 
 def hour_counts(ours: dict, ot: dict, hours: list, grid_s: int = 5, tol: float = 0.03, expect_ot_empty=(),
-                name: str = "historian per hour") -> Check:
-    return bucket_counts(ours, ot, hours, HOUR_MS, grid_s, tol, expect_ot_empty, name)
+                name: str = "historian per hour", junctions=()) -> Check:
+    return bucket_counts(ours, ot, hours, HOUR_MS, grid_s, tol, expect_ot_empty, name, junctions)
 
 
-def probe_ok(probe: dict | None, name: str) -> Check | None:
-    """A failing Kafka probe as a FAIL check, else None (C1: never an empty pass)."""
+def probe_ok(probe: dict | None, name: str, partial: bool = False) -> Check | None:
+    """A failing Kafka probe as a FAIL check, else None (C1: never an empty pass). Task 6.3 fix 6: partitions whose read
+    timed out twice are no finding: INCOMPLETE naming them; with partial the caller judges the records read first (a hit
+    there still fails) and then asks probe_timeouts."""
     if not probe or probe.get("error"):
         return Check(name, False, "", f"Kafka probe failed: {(probe or {}).get('error', 'no probe')}")
     if not probe.get("covered"):
         return Check(name, False, f"{len(probe.get('records') or [])} records", f"probe incomplete: {probe.get('detail')}")
-    return None
+    return None if partial else probe_timeouts(probe, name)
+
+
+def probe_timeouts(probe: dict, name: str, read_note: str = "") -> Check | None:
+    """INCOMPLETE (skipped) when a read timed out twice (lab.kafka_read timed_out: partition numbers, or the topic when
+    kafka-get-offsets did), else None."""
+    parts = probe.get("timed_out") or []
+    if not parts:
+        return None
+    what = ", ".join(f"partition {p}" if isinstance(p, int) else str(p) for p in parts)
+    return skipped(name, f"Kafka probe timed out twice on {what}, not read ({probe.get('timeout_detail') or 'timeout'})"
+                         f"{read_note}")
 
 
 def no_historical(probe: dict, name: str = "live topic carries no historical sample") -> Check:
     """probe: lab.kafka_read() of the live samples topic. A backfill sample carries "historical": true."""
-    bad = probe_ok(probe, name)
+    bad = probe_ok(probe, name, partial=True)
     if bad:
         return bad
     read = hist = 0
@@ -110,8 +150,9 @@ def no_historical(probe: dict, name: str = "live topic carries no historical sam
             hist += json.loads(v).get("historical") is True
         except (ValueError, AttributeError):
             continue
-    return Check(name, read > 0 and hist == 0, f"{read} live records read, {hist} historical",
-                 "" if read else "no live record read (is the live feed running?)")
+    late = None if hist else probe_timeouts(probe, name, f"; the other partitions: {read} records, 0 historical")
+    return late or Check(name, read > 0 and hist == 0, f"{read} live records read, {hist} historical",
+                         "" if read else "no live record read (is the live feed running?)")
 
 
 def no_flushed_live(probe: dict, loops, cut_from: int, cut_to: int, skew_ms: int) -> tuple[Check, str]:
@@ -119,7 +160,7 @@ def no_flushed_live(probe: dict, loops, cut_from: int, cut_to: int, skew_ms: int
     restore - past_skew_max_seconds (those old messages must take the backfill path). Positive control: live tuples
     of the drill loops after the restore were read. Returns the check and an observation (tuples inside the skew)."""
     name = "no flushed sample on the live topic"
-    bad = probe_ok(probe, name)
+    bad = probe_ok(probe, name, partial=True)
     if bad:
         return bad, ""
     leaked = inside = fresh = 0
@@ -138,9 +179,10 @@ def no_flushed_live(probe: dict, loops, cut_from: int, cut_to: int, skew_ms: int
         elif t >= cut_to:
             fresh += 1
     ok = fresh > 0 and leaked == 0
-    return (Check(name, ok, f"{leaked} old tuples live, {fresh} fresh tuples after the restore",
-                  "" if fresh else "no live tuple of the drill loops after the restore"),
-            f"{inside} tuples inside the {skew_ms // 1000} s skew went live (by design)")
+    observed = f"{inside} tuples inside the {skew_ms // 1000} s skew went live (by design)"
+    late = None if leaked else probe_timeouts(probe, name, f"; the other partitions: {leaked} old, {fresh} fresh tuples")
+    return (late or Check(name, ok, f"{leaked} old tuples live, {fresh} fresh tuples after the restore",
+                          "" if fresh else "no live tuple of the drill loops after the restore"), observed)
 
 
 def no_second_live_row(dupes: list, name: str = "no second live row for any window") -> Check:
@@ -368,10 +410,14 @@ def kpi_restored(before: dict, after: dict, run_start_ms: int, days_updated, pen
 
 
 def at_most_one_revision(counts: list) -> Check:
+    """D6. Task 6.3 fix 4: 0 windows revised (the recalculation replaced no earlier row) leaves nothing to compare: no
+    positive control, so INCOMPLETE with that reason, never PASS and never FAIL."""
+    name = "repeated recalculation gives the same result"
+    if not counts:
+        return skipped(name, "no revision to compare: 0 windows revised (the recalculation replaced no earlier row)")
     bad = [c for c in counts if c[3] > 1]
-    return Check("repeated recalculation gives the same result", bool(counts) and not bad,
-                 f"{len(counts)} windows revised, {len(bad)} more than once",
-                 "; ".join(str(b) for b in bad[:5]) or ("" if counts else "no revision to compare"))
+    return Check(name, not bad, f"{len(counts)} windows revised, {len(bad)} more than once",
+                 "; ".join(str(b) for b in bad[:5]))
 
 
 def verdict(checks: list, error: str | None = None, info: bool = False) -> tuple[str, str]:

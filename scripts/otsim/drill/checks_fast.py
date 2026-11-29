@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from bisect import bisect_right
 
-from checks import Check, flink_unaffected
+from checks import Check, flink_unaffected, iso_ms
+from checks_session import unplanned_times
 
 MINUTE = 60_000
 
@@ -115,14 +116,20 @@ def loop_grid_seconds(loop: str, state_rows: list, sources: list, ot_source_id: 
 
 
 def flink_outside_window(start: dict, start_at: int, window: dict | None, final: dict) -> Check:
-    """D2 / D7 rows of D2+: no Short or Response restart outside D6's planned TaskManager restart. window = {pre,
-    pre_at, post, post_at}: the job states just before that restart and after it settled. Without a window (D6 never
-    restarted) any restart since the start FAILS."""
+    """Every row of a session with a planned TaskManager restart (D2+: D2, D7 and D6; D6 alone; task 6.3 fix 5): no
+    Short or Response restart outside the planned window. window = {pre, pre_at, post, post_at}: the job states at the
+    restart command and 2 min after the jobs were RUNNING again (drills_more.settle_flink). Without a window (the
+    restart never happened) any restart since the start FAILS. A failure lists the unplanned restart times."""
     name = "Short and Response jobs unaffected (outside D6's planned restart)"
     if not window:
         c = flink_unaffected(start, final, start_at, allow_restart=False)
-        return Check(name, c.ok, c.evidence, c.detail)
+        times = [] if c.ok else unplanned_times((final,), start_at, None)
+        return Check(name, c.ok, c.evidence, c.detail + (f"; restart time(s) {', '.join(times[:8])}" if times else ""))
     pre = flink_unaffected(start, window["pre"], start_at, allow_restart=False)
     post = flink_unaffected(window["post"], final, window["post_at"], allow_restart=False)
-    return Check(name, pre.ok and post.ok, f"before it: {pre.evidence}; after it: {post.evidence}",
-                 "; ".join(f"{w}: {c.detail}" for w, c in (("before", pre), ("after", post)) if c.detail))
+    ok = pre.ok and post.ok
+    times = [] if ok else unplanned_times((window["pre"], window["post"], final), start_at, window)
+    span = f"planned window {iso_ms(window['pre_at'])} .. {iso_ms(window['post_at'])}"
+    return Check(name, ok, f"{span}; before it: {pre.evidence}; after it: {post.evidence}",
+                 "; ".join(f"{w}: {c.detail}" for w, c in (("before", pre), ("after", post)) if c.detail)
+                 + (f"; unplanned restart time(s) {', '.join(times[:8])}" if times else ""))

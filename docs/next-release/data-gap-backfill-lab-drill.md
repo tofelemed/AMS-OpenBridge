@@ -90,6 +90,14 @@ These are the plant settings. Only the address and the root differ.
 - **Drill loops** are only loops whose OT device node equals the loop id (`safe_node(loop) == loop`: no `DEMO-*`). The twin
   warns at start for each loop it writes under another node name ("ingestion cannot find it on the OT side").
 
+**Harness rules from D2+ and D9 on 29 Nov (task 6.3):**
+- **Historian per hour.** An hour may hold 720 + J points, J = the junctions inside it (this session's cut and restore times and run range edges; events within 15 s are one junction), where backfilled grid points meet jittered live points; more fails and names the junctions.
+- **Gap state after the run (D2).** The gap rows are polled until all are RECALCULATED (ingestion moves them on its next scheduler pass, not at DONE), for up to 4 x `Gaps:CheckEveryMinutes`, at least 120 s; the time it took is printed.
+- **No live marks from backfill data (D7).** A live row counts only when its window ends at or after the cut start (D2+: D7's range start); an older one is INFO ("refinement of an older mark", the upsert bumps `created_at`).
+- **Repeated recalculation (D6).** 0 windows revised is INCOMPLETE ("no revision to compare"), not FAIL.
+- **Short and Response jobs (D2+, D6).** On every row of the session, D6's too, restarts inside the planned TaskManager restart's window (command until the jobs are RUNNING again, plus 2 min) do not count; any other restart fails with its time.
+- **Kafka probe timeout.** A partition read or a `kafka-get-offsets` call that times out is run once more; a second timeout is INCOMPLETE naming the partition or topic, never FAIL; a historical sample read on another partition still fails.
+
 **D10 plant scale (task 6.1i).**
 - **Inputs.** `--scale-loops-csv <file>`: about 160 alnum loops that are not drill loops (every loop in the file is used;
   write it with `scripts/otsim/export-loops.sql`, minus the drill loops). They are the same loops the twin publishes live as
@@ -190,7 +198,7 @@ constants:
 | D2+ | **D2, D7 and D6 in one run, three result rows.** |
 | | 1. A 10-min cut makes D7's older range. Its gaps are dismissed at once, so no automatic run can take that range: the scheduler joins only ready gaps of one source at most 1 h apart, and a dismissed gap is never ready. |
 | | 2. One 80-min cut for D2. 72 min is the minimum for both the 12 h window and the 24 h window to fall below 95 %; 80 min leaves 8 min of margin (12 h: 88.9 %, 24 h: 94.4 %). |
-| | 3. 40 min into that cut (every 12 h window over the cut is below 95 % by then), D7 backfills the older range by hand while the link is down. D6 restarts ingestion-service while that run loads, and the Flink TaskManager while it recalculates. Only the D6 row allows Flink restarts; D2 and D7 are judged against a fresh Flink baseline taken after D6's restart has settled. |
+| | 3. 40 min into that cut (every 12 h window over the cut is below 95 % by then), D7 backfills the older range by hand while the link is down. D6 restarts ingestion-service while that run loads, and the Flink TaskManager while it recalculates. All three rows exclude only the restarts inside that planned restart's window (task 6.3 rule above). |
 | | 4. D7 and D6 are checked before the restore. After the restore, D2's automatic run must start at or after D7's range end, and every window over the gap must flip from "Not enough data" to a result. |
 | D3 | 10-min buffered cut, live resumes first. The cut's gaps are dismissed, so the late path alone loads it. |
 | D3b | 10-min buffered cut, in-order flush, observation only. |

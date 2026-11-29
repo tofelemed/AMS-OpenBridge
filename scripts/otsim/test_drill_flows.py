@@ -66,13 +66,15 @@ def test_kafka_probe_fails_on_short_read_broker_down_and_timeout_r1(monkeypatch)
     assert not ck.no_historical(labmod.Lab(KCFG).kafka_read("t", 5, 1001)).ok
     fake_kafka(monkeypatch, ends="")                                           # no end offsets: broker down
     assert "no partition" in labmod.Lab(KCFG).kafka_read("t", 5, 1001)["error"]
-    fake_kafka(monkeypatch, consumer_rc=124)                                   # killed by the in-container timeout
-    assert "exit 124" in labmod.Lab(KCFG).kafka_read("t", 5, 1001)["error"]
+    calls = fake_kafka(monkeypatch, consumer_rc=124)                           # killed by the in-container timeout, twice
+    p = labmod.Lab(KCFG).kafka_read("t", 5, 1001)                               # task 6.3 fix 6: no finding, INCOMPLETE
+    assert p["error"] is None and p["timed_out"] == [0] and "exit 124" in p["timeout_detail"]
+    assert sum("kafka-console-consumer" in c for c in calls) == 2 and ck.no_historical(p).skipped
     fake_kafka(monkeypatch, consumer_rc=1)
     assert labmod.Lab(KCFG).kafka_read("t", 5, 1001)["error"]
-    fake_kafka(monkeypatch, hang=True)                                         # the docker client never returns
+    fake_kafka(monkeypatch, hang=True)                                         # the docker client never returns, twice
     p = labmod.Lab(KCFG).kafka_read("t", 5, 1001)
-    assert "no answer" in p["error"] and not ck.no_historical(p).ok
+    assert "no answer" in p["timeout_detail"] and ck.verdict([ck.no_historical(p)])[0] == "INCOMPLETE"
 
 
 def test_flink_job_states_read_restarts_and_exceptions(monkeypatch):
@@ -318,7 +320,7 @@ def test_d8_refuses_an_untrue_clean_since_and_skips_recalculated_rows_f2(tmp_pat
     assert "analysis_run_id IS NULL" in src and "old_payload->>'analysis_run_id'" in src
 
 
-def test_d2plus_rows_allow_flink_restarts_only_on_d6_f1():
+def test_d2plus_rows_count_flink_restarts_outside_a_planned_window_f1():
     start = {n: {"jid": "j", "state": "RUNNING", "numRestarts": 0, "restarting_ts": 0, "exceptions": []}
              for n in ck.WATCHED_JOBS}
     later = {n: dict(v, numRestarts=1) for n, v in start.items()}            # a failover during the drill
@@ -332,4 +334,5 @@ def test_d2plus_rows_allow_flink_restarts_only_on_d6_f1():
     flink = {r.drill: next(c for c in r.checks if c.name.startswith("Short and Response")) for r in rows}
     assert [r.drill for r in rows] == ["D2", "D7", "D6"]
     assert not flink["D2"].ok and not flink["D7"].ok and "outside D6" in flink["D2"].name
-    assert flink["D6"].ok                                                     # D6's own row allows its restarts
+    # task 6.3 fix 5: one rule for every row, D6's too; the drill stopped before D6's restart, so nothing was planned
+    assert not flink["D6"].ok and "outside D6" in flink["D6"].name

@@ -233,17 +233,17 @@ def d10(ctx, res):
             f"gate rows ({len(loops)} x ~{est_marks} marks x 2 kinds, plus the marks after the range up to the live grace)")
     ctx.log("D10 plan: " + plan + (f" [{note}]" if note else ""))
     res.evidence.append(f"loops {len(loops)}, range {iso(f)} .. {iso(t)}; plan: {plan}")
-    metrics = getattr(cfg, "iotdb_metrics", "http://127.0.0.1:9091/metrics")
-    if not ctx.lab.dry and dl.old_gen_gb(ctx.lab, metrics) is None:
-        res.checks.append(ck.skipped("precondition: the IoTDB old-gen probe", f"{metrics} gives no old-generation series; "
-                                     "nothing was written (--iotdb-metrics)"))
-        return
-    taken = open_gap_rows(ctx, loops, f, t)
+    taken = open_gap_rows(ctx, loops, f, t)   # task 6.3 fix round 1: the API precondition before the metrics-page probe
     if taken:
         res.checks.append(ck.skipped("precondition: no waiting gap row of a scale loop overlaps the range",
                                      f"{len(taken)} row(s): {'; '.join(taken[:4])}. The automatic scheduler could start its own "
                                      "run for them while D10 runs; dismiss them (POST /api/ingestion/gaps/{id}/dismiss) or "
                                      "use a range older than Gaps:AutoMaxAgeHours. Nothing was written"))
+        return
+    metrics = getattr(cfg, "iotdb_metrics", "http://127.0.0.1:9091/metrics")
+    if not ctx.lab.dry and dl.old_gen_gb(ctx.lab, metrics) is None:
+        res.checks.append(ck.skipped("precondition: the IoTDB old-gen probe", f"{metrics} gives no old-generation series; "
+                                     "nothing was written (--iotdb-metrics)"))
         return
     t_hist = ctx.lab.now_ms()
     stopped = write_history(ctx, loops, f, t, metrics)

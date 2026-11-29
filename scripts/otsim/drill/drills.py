@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import checks as ck
+import checks_session as cs
 import preconditions as pre
 from ctx import iso, parse_iso
 from plant_layout import safe_node
@@ -86,6 +87,25 @@ def every_window(ctx, res, bid, loops, holes, name):
     return subs, ids, revs
 
 
+def gaps_recalculated(ctx, bid, since_ms, done_ms, poll_s: float = 10):
+    """Task 6.3 fix 2: the gap rows of run `bid` (gaps from since_ms) go RECALCULATED on ingestion's next scheduler pass
+    after the run is DONE (AutoBackfillScheduler.FollowRunsAsync), not at DONE: poll until every row is RECALCULATED or
+    4 passes (at least 120 s) went by, then judge. done_ms: when the run was seen DONE (the time printed is from it)."""
+    timeout_s = cs.follow_timeout_s(getattr(ctx.cfg, "timing", None))
+    start = ctx.lab.now_ms()
+    while True:
+        _, gaps = ctx.lab.api("GET", f"/api/ingestion/gaps?from={iso(since_ms)}", dry_value=[])
+        mine = [g for g in gaps or [] if g.get("backfillId") == bid]
+        done = bool(mine) and all(g.get("state") == cs.RECALCULATED for g in mine)
+        if done or ctx.lab.dry or ctx.lab.now_ms() - start >= timeout_s * 1000:
+            break
+        ctx.lab.sleep(min(poll_s, max(1.0, (start + timeout_s * 1000 - ctx.lab.now_ms()) / 1000)))
+    waited = (ctx.lab.now_ms() - done_ms) / 1000
+    ctx.log(f"gap rows of run {bid}: {'all RECALCULATED' if done else 'not all RECALCULATED'} {waited:.0f} s after the "
+            f"run ended (limit {timeout_s:.0f} s)")
+    return cs.gaps_recalculated(mine, waited, timeout_s)
+
+
 # ---- D0-D2 -------------------------------------------------------------------------------------------------------
 def d0(ctx, res):
     """Twin live for the drill loops; OT history of the lab's 2-day downtime written (runbook step 2)."""
@@ -131,12 +151,10 @@ def d2(ctx, res):
     t1 = ctx.restore()
     bid = backfill_or_auto(ctx, res, t1 - MIN, t0, t1, loops, auto=True)
     run = ctx.wait_run(bid, ctx.cfg.run_timeout_min)
+    done_at = ctx.lab.now_ms()
     res.checks.append(ck.run_state(run, min_published=1))
     hours_filled(ctx, res, loops, t0, t1)
-    _, gaps = ctx.lab.api("GET", f"/api/ingestion/gaps?from={iso(t0 - 5 * MIN)}", dry_value=[])
-    mine = [g for g in gaps or [] if g.get("backfillId") == bid]
-    res.checks.append(ck.Check("the gap is RECALCULATED by that run", bool(mine) and all(
-        g.get("state") == "RECALCULATED" for g in mine), f"{[(g.get('gapId'), g.get('state')) for g in mine]}"))
+    res.checks.append(gaps_recalculated(ctx, bid, t0 - 5 * MIN, done_at))
     _, _, revs = every_window(ctx, res, bid, loops, [(t0, t1)], "every window over the gap: Not enough data -> result")
     kept = [r for r in revs if r[3] == ck.INCOMPLETE]
     res.checks.append(ck.Check("a revision kept for the replaced windows", bool(kept),
@@ -163,6 +181,7 @@ def run_one(name: str, ctx) -> list:
     start = ctx.lab.now_ms()
     rows = [DrillResult(n, start, info=n.upper() in INFO_DRILLS) for n in COMBINED.get(key, (name,))]
     ctx.marks, ctx.flink_window, ctx._grids, ctx.notes = [], None, None, []   # the loop grids are read again per drill
+    ctx.junctions = []                                       # task 6.3 fix 1: the junctions of this session's drills
     ctx.log(f"===== {name} start ({ctx.cfg.profile} profile) =====")
     before = ctx.snapshot()
     try:
@@ -199,8 +218,8 @@ def run_one(name: str, ctx) -> list:
         if ctx.lab.dry:                                      # nothing was read: a dry run shows the steps, proves nothing
             r.checks = [ck.copy_of(c, dry=True) for c in r.checks]
         mine = [ck.copy_of(c) for c in common]
-        if key == "D2+" and r.drill != "D6":                 # fast fix F1: restarts are allowed on the D6 row only
-            import checks_fast as cf
+        if key in ("D2+", "D6"):                             # task 6.3 fix 5: one rule for every row of the session:
+            import checks_fast as cf                         # restarts inside the planned window only, D6's row too
             outside = cf.flink_outside_window(before["jobs"], before["at"], ctx.flink_window,
                                               getattr(ctx, "flink_final", {}))
             if ctx.lab.dry:

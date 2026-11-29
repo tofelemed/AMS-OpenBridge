@@ -44,12 +44,20 @@ class Ctx(Reads):
         self._status: dict = {}
         self.flink_window: dict | None = None             # D6's planned TaskManager restart (fast fix F1)
         self.flink_final: dict = {}
+        self.junctions: list = []                             # (ms, label) of this session (task 6.3 fix 1); run_one resets
 
     def log(self, msg: str) -> None:
         self.out(f"{iso(self.lab.now_ms())} {msg}")
 
     def mark(self, at_ms: int) -> None:
         self.marks.append(at_ms)
+
+    def junction(self, at_ms, label: str) -> None:
+        """Task 6.3 fix 1: a point where backfilled points (exact grid) may meet live points (arrival jitter): a cut or a
+        restore the twin applied (ingestion's gap rows start and end there) and a run's range edge. The hour checks allow
+        one point more per junction (checks.merge_junctions joins the same point seen several times)."""
+        if at_ms:
+            self.junctions.append((int(at_ms), label))
 
     # ---- twin --------------------------------------------------------------------------------------------------
     def twin_status(self) -> dict:
@@ -116,14 +124,18 @@ class Ctx(Reads):
             loops = list(self.loops or self.twin_loops())
         cmd = self.lab.now_ms()
         self.lab.twin("cut", "--loops", loops if isinstance(loops, str) else ",".join(loops), *(["--buffer"] if buffer else []))
-        return self.applied_at("cut", cmd)
+        t = self.applied_at("cut", cmd)
+        self.junction(t, "cut")
+        return t
 
     def restore(self, replay: str = "first", rate: int = 500) -> int:
         """Restores the live output; returns the time the twin applied it (the end of the cut)."""
         cmd = self.lab.now_ms()
         self.lab.twin("restore", "--replay", replay, "--flush-rate", str(rate))
         self.mark(self.lab.now_ms())
-        return self.applied_at("restore", cmd)
+        t = self.applied_at("restore", cmd)
+        self.junction(t, "restore")
+        return t
 
     def republish(self) -> None:
         self.lab.twin("republish")
@@ -209,6 +221,8 @@ class Ctx(Reads):
             if status in (200, 202):
                 bid = (data or {}).get("backfillId")
                 self.mark(self.lab.now_ms())
+                self.junction(from_ms, "run from")
+                self.junction(to_ms, "run to")
                 self.log(f"backfill {bid} started for {len(list(loops))} loop(s) {iso(from_ms)} .. {iso(to_ms)}")
                 return bid
             if status != 409 or self.lab.now_ms() > deadline:
@@ -234,6 +248,11 @@ class Ctx(Reads):
                 last = r.get("state")
                 self.log(f"backfill {bid}: {last} (read {r.get('readCount')}, published {r.get('publishedCount')})")
             if last in until or self.lab.dry:
+                for key, label in (("fromUtc", "run from"), ("toUtc", "run to")):   # an AUTO run's range (fix 1)
+                    try:
+                        self.junction(parse_iso(r[key]) if r.get(key) else 0, label)
+                    except ValueError:
+                        pass
                 return r
             if self.lab.now_ms() > deadline:
                 raise RuntimeError(f"backfill {bid} still {last} after {timeout_min} min")

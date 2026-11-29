@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 import checks as ck
+import checks_session as cs
 from ctx import END_STATES, GATE_TOPIC, iso, sql_list
 from ctx_data import EPOCH
 from drills import HOUR, MIN, backfill_or_auto, cut_and_restore, hours_filled
@@ -25,24 +26,37 @@ def restart_during(ctx, res, bid):
             if stage == "LOADING":                           # the joiner restarts empty: send it every current value
                 ctx.ingestion_subscribed()
                 ctx.republish()
-            else:                                            # fast fix F1: a fresh Flink baseline after the restart
-                ctx.flink_window = dict(settle_flink(ctx), pre=pre, pre_at=pre_at)
+            else:                                            # task 6.3 fix 5: the planned restart's window
+                ctx.flink_window = dict(settle_flink(ctx, pre, pre_at), pre=pre, pre_at=pre_at)
         res.checks.append(ck.Check(f"{label} restarted while {stage}", hit, f"run was {(r or {}).get('state')}",
                                    "" if hit else "the run left that state before the restart (use --d6-range)"))
 
 
-def settle_flink(ctx, timeout_min: float = 10) -> dict:
-    """After the planned TaskManager restart: wait until the watched jobs run with a restart count unchanged over two
-    reads 15 s apart, then that is the new baseline {post, post_at}."""
-    deadline, last = ctx.lab.now_ms() + timeout_min * MIN, None
+def settle_flink(ctx, pre: dict, pre_at: int, timeout_min: float = 10, seen_min: float = 5) -> dict:
+    """Task 6.3 fix 5: the planned TaskManager restart's window runs from the command (pre_at) until the watched jobs
+    are RUNNING again, plus 2 min. First wait (up to seen_min) until every watched job shows the restart: the JobManager
+    notices a lost TaskManager only after its heartbeat, and a baseline read before that (6.1o: RESTARTING 15 s after
+    the command) counted D6's own restarts against D2 and D7. Then wait until every job is RUNNING, then 2 min. The job
+    states then are the new baseline {post, post_at, running_at}; a fallback is said in the evidence (ctx.notes)."""
+    if ctx.lab.dry:
+        return {"post": {}, "post_at": ctx.lab.now_ms(), "running_at": ctx.lab.now_ms()}
+    deadline, seen = pre_at + timeout_min * MIN, False
     while True:
-        states = ctx.lab.flink_job_states(ck.WATCHED_JOBS)
-        counts = {n: (s.get("state"), s.get("numRestarts")) for n, s in states.items()}
-        steady = len(states) == len(ck.WATCHED_JOBS) and all(v[0] == "RUNNING" for v in counts.values())
-        if ctx.lab.dry or (steady and counts == last) or ctx.lab.now_ms() > deadline:
-            return {"post": states, "post_at": ctx.lab.now_ms()}
-        last = counts if steady else None
-        ctx.lab.sleep(15)
+        states, now = ctx.lab.flink_job_states(ck.WATCHED_JOBS), ctx.lab.now_ms()
+        if not seen and (cs.restart_seen(pre, states, pre_at) or now - pre_at >= seen_min * MIN):
+            seen = True
+            if not cs.restart_seen(pre, states, pre_at):
+                ctx.notes.append(f"the planned TaskManager restart did not show on every watched job within {seen_min:g} "
+                                 "min; the window ends 2 min after that")
+        if seen and cs.all_running(states):
+            break
+        if now > deadline:
+            ctx.notes.append(f"the watched jobs were not RUNNING again {timeout_min:g} min after the planned restart")
+            break
+        ctx.lab.sleep(5)
+    running_at = now
+    ctx.wait_until(running_at + cs.PLANNED_GRACE_MS, "2 min after the planned restart, before the new Flink baseline")
+    return {"post": ctx.lab.flink_job_states(ck.WATCHED_JOBS), "post_at": ctx.lab.now_ms(), "running_at": running_at}
 
 
 def clean_problems(ctx, loops, clean: int) -> list:
@@ -132,8 +146,10 @@ def d7(ctx, res):
     chk, subs, ids, stamped, revs = ctx.recalc_check(bid, loops, "historian and recalculation fill")
     res.checks.append(chk)
     in_cut = [k for k in stamped if t0 < k[2] <= t1 + 86_400_000]
-    rows = live_rows_written(ctx, loops, b0, t1, end_from=t0 + 15 * MIN, end_to=t1)
-    res.checks.append(ck.no_live_marks(rows, len(in_cut)))
+    # task 6.3 fix 3: every row written in the cut is read; judged when its window ends at or after the cut start t0,
+    # an older one is INFO (a refinement of an older mark: created_at is bumped by the upsert)
+    rows = live_rows_written(ctx, loops, b0, t1, end_to=t1)
+    res.checks += cs.live_marks(rows, len(in_cut), t0)
 
 
 def d8(ctx, res):

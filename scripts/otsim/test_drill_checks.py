@@ -163,7 +163,8 @@ def test_small_checks_need_input():
     assert ck.no_second_live_row([]).ok and not ck.no_second_live_row([("A", "12h", "t", "2")]).ok
     assert ck.disk_free({"C:": 25.0}).ok and not ck.disk_free({"C:": 25.0, "D:": 4.0}).ok and not ck.disk_free({}).ok
     assert ck.at_most_one_revision([("A", "12h", "t", 1)]).ok
-    assert not ck.at_most_one_revision([("A", "12h", "t", 2)]).ok and not ck.at_most_one_revision([]).ok
+    assert not ck.at_most_one_revision([("A", "12h", "t", 2)]).ok
+    assert ck.at_most_one_revision([]).skipped                                         # task 6.3 fix 4: INCOMPLETE, never PASS
     run = {"backfillId": "b", "state": "DONE", "error": "results too old to recalculate", "publishedCount": 0}
     assert ck.run_state(run).ok and not ck.run_state(run, min_published=1).ok           # nothing loaded
     assert not ck.run_state(dict(run, error=None), note="results too old to recalculate").ok

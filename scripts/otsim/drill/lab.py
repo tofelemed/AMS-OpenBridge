@@ -30,10 +30,15 @@ sys.path.insert(0, os.path.dirname(HERE))
 import labenv  # noqa: E402
 
 READ_ONLY = ("select", "show", "with")
+TIMEOUT_EXITS = (124, 137)          # GNU `timeout`: 124 after its TERM, 128 + 9 after the KILL of `-k` (task 6.3 fix 6)
 
 
 class LabError(RuntimeError):
     pass
+
+
+class LabTimeout(LabError):
+    """A Kafka read that timed out twice under load (task 6.3): no finding, the probe is INCOMPLETE."""
 
 
 def parse_console(stdout: str) -> list:
@@ -175,17 +180,25 @@ class Lab:
     # ---- Kafka (read-only) ------------------------------------------------------------------------------------
     def kafka_offsets(self, topic: str, at_ms: int) -> dict:
         """{partition: offset}: at_ms >= 0 -> the first record at or after it (-1 or absent = none yet); at_ms = -1 ->
-        each partition's END offset (kafka-get-offsets --time -1). Killed inside the container after 90 s (`timeout -k 10`: KILL 10 s later if a hung JVM ignores TERM)."""
+        each partition's END offset (kafka-get-offsets --time -1). Killed inside the container after 90 s (`timeout -k 10`: KILL 10 s later if a hung JVM ignores TERM).
+        Task 6.3 fix round 1: a timeout (exit 124 / 137, or no answer) is run once more; a second one raises LabTimeout."""
         cmd = ["docker", "exec", self.cfg.kafka_container, "timeout", "-k", "10", "90",
                "kafka-get-offsets", "--bootstrap-server",
                self.cfg.kafka_bootstrap, "--topic", topic, "--time", str(at_ms)]
         self._note(" ".join(cmd))
         if self.dry:
             return {}
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=150)
-        except subprocess.TimeoutExpired as e:
-            raise LabError(f"kafka-get-offsets {topic}: no answer in {e.timeout:.0f} s") from e
+        for attempt in (1, 2):
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=150)
+                slow = f"exit {r.returncode}: {(r.stderr or '').strip()[:200]}" if r.returncode in TIMEOUT_EXITS else None
+            except subprocess.TimeoutExpired as e:
+                slow = f"no answer in {e.timeout:.0f} s"
+            if not slow:
+                break
+            if attempt == 2:
+                raise LabTimeout(f"kafka-get-offsets {topic} --time {at_ms}: {slow}")
+            self._note(f"kafka-get-offsets {topic} timed out ({slow}); running it once more")
         if r.returncode != 0:
             raise LabError(f"kafka-get-offsets {topic}: exit {r.returncode} {(r.stderr or '').strip()[:300]}")
         out = {}
@@ -203,12 +216,17 @@ class Lab:
         even on a topic that never goes quiet; wrapped in the container's own `timeout`, so a stuck read is killed
         INSIDE ams-kafka (no consumer JVM is left behind). Exit 0 only, and exactly end - start records, else an error
         (cp-kafka 7.5.3 exits 0 on an idle timeout and on an unreachable broker: the count catches both).
-        Returns {records: [(create_ts, value)], covered, detail, error}; covered is False when a partition holds more
-        than max_per_partition records since since_ms."""
-        out = {"records": [], "covered": True, "detail": "", "error": None}
+        Returns {records: [(create_ts, value)], covered, detail, error, timed_out, timeout_detail}; covered is False when a
+        partition holds more than max_per_partition records since since_ms. Task 6.3 fix 6: a partition read that times
+        out (lab load; D9 29 Nov "partition 1: exit 124") is read once more; a second timeout lists the partition in
+        timed_out (no error) and the other partitions are still read, so a historical sample found there still fails.
+        Fix round 1: kafka-get-offsets timing out twice leaves the whole topic unread: timed_out names the topic."""
+        out = {"records": [], "covered": True, "detail": "", "error": None, "timed_out": [], "timeout_detail": ""}
         try:
             starts = self.kafka_offsets(topic, since_ms)
             ends = self.kafka_offsets(topic, -1)
+        except LabTimeout as e:
+            return dict(out, timed_out=[f"topic {topic} (kafka-get-offsets)"], timeout_detail=str(e))
         except LabError as e:
             return dict(out, covered=False, error=str(e))
         if self.dry:
@@ -229,11 +247,15 @@ class Lab:
                    "--offset", str(start), "--max-messages", str(want), "--timeout-ms", "30000",
                    "--property", "print.timestamp=true"]
             self._note(" ".join(cmd))
-            try:
-                r = subprocess.run(cmd, capture_output=True, text=True, timeout=limit + 60)
-            except subprocess.TimeoutExpired:
-                return dict(out, covered=False, error=f"partition {part}: no answer in {limit + 60} s")
-            if r.returncode != 0:                              # 124 = killed by the in-container timeout
+            r, slow = self._consume(cmd, limit)
+            if slow:                                           # a timeout under load is no finding: read it once more
+                self._note(f"partition {part} timed out ({slow}); reading it once more")
+                r, slow = self._consume(cmd, limit)
+            if slow:
+                out["timed_out"].append(part)
+                out["timeout_detail"] = "; ".join(filter(None, [out["timeout_detail"], f"partition {part}: {slow}"]))
+                continue
+            if r.returncode != 0:
                 return dict(out, covered=False, error=f"partition {part}: exit {r.returncode}: {(r.stderr or '').strip()[:200]}")
             rows = parse_console(r.stdout)
             if len(rows) < want:
@@ -243,6 +265,18 @@ class Lab:
         if capped:
             out.update(covered=False, detail=f"{'; '.join(capped)}: raise --probe-records (cap {max_per_partition})")
         return out
+
+    @staticmethod
+    def _consume(cmd: list, limit: int):
+        """One partition read: (CompletedProcess, None), or (None, why) when it timed out: the container's `timeout`
+        killed it (exit 124 / 137), or the docker client gave no answer 60 s after that limit."""
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=limit + 60)
+        except subprocess.TimeoutExpired:
+            return None, f"no answer in {limit + 60} s"
+        if r.returncode in TIMEOUT_EXITS:
+            return None, f"exit {r.returncode}: {(r.stderr or '').strip()[:200]}"
+        return r, None
 
     def flink_job_states(self, names) -> dict:
         """{name: {jid, state, numRestarts, restarting_ts, exceptions}} of the RUNNING job of each name (Flink REST:

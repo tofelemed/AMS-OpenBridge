@@ -70,7 +70,7 @@ def d3b(ctx, res):
                                ctx.lab.now_ms(), ctx.cfg.probe_records)
     old = sum(1 for _, v in probe.get("records") or [] if _in_cut(v, loops, t0, t1))
     res.evidence.append(f"live tuples with an event time inside the cut: {old} (probe covered {probe.get('covered')},"
-                        f" error {probe.get('error')})")
+                        f" error {probe.get('error')}, partitions timed out {probe.get('timed_out') or []})")
     for loop in loops[:3]:
         c = ctx.hour_check(loop, hour_floor(t0), hour_ceil(t1))
         res.evidence.append(f"{loop} historian over the cut: {c.evidence} ({'filled' if c.ok else c.detail})")

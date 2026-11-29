@@ -165,7 +165,8 @@ class Reads:
         ot = self._counts(f"SELECT count(PV) FROM {self.ot_device(loop)} {g}", missing_ok=False)
         buckets = list(range(from_ms, to_ms, bucket_ms))
         empty = {b for b in buckets if any(a <= b and b + bucket_ms <= e for a, e in ot_holes)}
-        return ck.bucket_counts(ours, ot, buckets, bucket_ms, expect_ot_empty=empty, name=name)
+        junctions = ck.merge_junctions(getattr(self, "junctions", None) or [])      # task 6.3 fix 1: this session's
+        return ck.bucket_counts(ours, ot, buckets, bucket_ms, expect_ot_empty=empty, name=name, junctions=junctions)
 
     def ours_between(self, loop: str, from_ms: int, to_ms: int) -> int:
         try:

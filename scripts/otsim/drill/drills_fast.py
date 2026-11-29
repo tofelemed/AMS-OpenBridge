@@ -13,8 +13,9 @@ D2+ = D2, D7 and D6 in one 75-min cut (three result rows):
 from __future__ import annotations
 
 import checks as ck
+import checks_session as cs
 from ctx import END_STATES, iso, parse_iso
-from drills import AUTO_HINT, MIN, backfill_or_auto, every_window, hours_filled
+from drills import AUTO_HINT, MIN, backfill_or_auto, every_window, gaps_recalculated, hours_filled
 from drills_more import live_rows_written, restart_during, resumed_without_duplicates
 
 TAKEN = ("DISMISSED", "RECALCULATED")
@@ -94,7 +95,8 @@ def d2plus(ctx, rows):
     r7.checks += [ctx.minute_check(loop, ta, tb) for loop in loops]
     chk, subs, ids7, stamped, revs = ctx.recalc_check(bid7, loops, "historian and recalculation fill")
     r7.checks.append(chk)
-    r7.checks.append(ck.no_live_marks(live_rows_written(ctx, loops, b0, done_at), len(stamped)))
+    # task 6.3 fix 3: judged only when the window ends at or after D7's cut start ta (an older one cannot hold its data)
+    r7.checks += cs.live_marks(live_rows_written(ctx, loops, b0, done_at), len(stamped), ta)
     r6.checks.append(ck.run_state(run7, name="the run survived both restarts", min_published=1))
     resumed_without_duplicates(ctx, r6, bid7, run7, loops)
     ctx.wait_until(t0 + ctx.cfg.d2_cut_min * MIN, f"the {ctx.cfg.d2_cut_min:g}-min cut")
@@ -103,14 +105,13 @@ def d2plus(ctx, rows):
                               and done_at <= t1, f"D7 done at {iso(done_at)}, restore at {iso(t1)}"))
     bid2 = backfill_or_auto(ctx, r2, t1 - MIN, t0, t1, loops, auto=True)
     run2 = ctx.wait_run(bid2, ctx.cfg.run_timeout_min)
+    done2 = ctx.lab.now_ms()
     r2.checks.append(ck.run_state(run2, min_published=1))
     start2 = parse_iso((run2 or {}).get("fromUtc") or iso(0))
     r2.checks.append(ck.Check("D7's range not folded into D2's automatic run", start2 >= tb,
                               f"AUTO run from {iso(start2)}, D7 range ends {iso(tb)}"))
     hours_filled(ctx, r2, loops, t0, t1)
-    mine = [g for g in gaps_since(ctx, t0 - 5 * MIN) if g.get("backfillId") == bid2]
-    r2.checks.append(ck.Check("the gap is RECALCULATED by that run", bool(mine) and all(
-        g.get("state") == "RECALCULATED" for g in mine), f"{[(g.get('gapId'), g.get('state')) for g in mine]}"))
+    r2.checks.append(gaps_recalculated(ctx, bid2, t0 - 5 * MIN, done2))           # task 6.3 fix 2
     _, _, revs2 = every_window(ctx, r2, bid2, loops, [(t0, t1)], "every window over the gap: Not enough data -> result")
     kept = [r for r in revs2 if r[3] == ck.INCOMPLETE]
     r2.checks.append(ck.Check("a revision kept for the replaced windows", bool(kept), f"{len(kept)} revisions"))
