@@ -153,7 +153,8 @@ public sealed class FeaturePartitionTests : IClassFixture<PlainCplmDb>
             """, transaction: tx));
         probe.Should().NotContain("Seq Scan", "every partition answers the fleet probe from its child of " + CplmReadIndexes.RealVerdictIndex);
         var reconcile = string.Join("\n", await conn.QueryAsync<string>(
-            "EXPLAIN " + Traverse.CplmApi.Services.PostgresEvidenceBlobStore.ReconcileSql("analytics.cplm_gate_results"), transaction: tx));
+            "EXPLAIN " + Traverse.CplmApi.Services.PostgresEvidenceBlobStore.ReconcileSql("analytics.cplm_gate_results"),
+            new { resultsSince = DateTimeOffset.UtcNow.AddMinutes(-20), manifestsSince = DateTimeOffset.UtcNow.AddMinutes(-15) }, transaction: tx));
         reconcile.Should().NotContain("Seq Scan", "with sequential scans disabled, any Seq Scan means a partition has no usable created_at index");
     }
 

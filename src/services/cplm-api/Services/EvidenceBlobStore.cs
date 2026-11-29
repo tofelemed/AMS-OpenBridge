@@ -37,7 +37,13 @@ public sealed partial class PostgresEvidenceBlobStore : IEvidenceBlobStore
 {
     private readonly NpgsqlDataSource _db;
 
-    public PostgresEvidenceBlobStore([FromKeyedServices("cplm")] NpgsqlDataSource db) => _db = db;
+    private readonly Microsoft.Extensions.Logging.ILogger<PostgresEvidenceBlobStore>? _logger;
+
+    public PostgresEvidenceBlobStore([FromKeyedServices("cplm")] NpgsqlDataSource db, Microsoft.Extensions.Logging.ILogger<PostgresEvidenceBlobStore>? logger = null)
+    {
+        _db = db;
+        _logger = logger;
+    }
 
     /// <summary>N-1: the manifest's own validation - raised before any database call.</summary>
     internal static void ValidateManifest(JsonElement m)
@@ -210,26 +216,23 @@ public sealed partial class PostgresEvidenceBlobStore : IEvidenceBlobStore
     /// a three-minute UPDATE re-run every minute, holding locks the evidence reads waited on. gate_result_id
     /// is informational (the manifest says which row carried the run); a row that lands later than 15
     /// minutes after its manifest stays unlinked, which the manifest states as null.
+    /// CHG-240: the bounds are the parameters @resultsSince (now - 20 min) and @manifestsSince (now - 15 min), see EvidenceReconcile.
     /// </summary>
     public static string ReconcileSql(string table) => $"""
         UPDATE analytics.evidence_manifest m
         SET gate_result_id = g.id
         FROM (SELECT r.id, kv.key AS gate_id, kv.value AS run
               FROM {table} r, jsonb_each_text(r.method_run_ids) kv
-              WHERE r.created_at > NOW() - INTERVAL '20 minutes') g
-        WHERE m.gate_result_id IS NULL AND m.created_at > NOW() - INTERVAL '15 minutes'
+              WHERE r.created_at > @resultsSince) g
+        WHERE m.gate_result_id IS NULL AND m.created_at > @manifestsSince
           AND m.method_run_id::text = g.run AND m.gate_id = g.gate_id
         """;
 
     public async Task<int> ReconcileGateResultIdsAsync(CancellationToken ct)
     {
+        // CHG-240 (6.2h): one transaction per result table with JIT off, parameter bounds, and no UPDATE with nothing to link
         await using var conn = await _db.OpenConnectionAsync(ct);
-        var linked = 0;
-        foreach (var (tier, table) in MethodRunResolver.ProbeOrder)
-        {
-            if (tier == "response") continue;                                        // a G12 run is event-keyed, no result row
-            linked += await conn.ExecuteAsync(ReconcileSql(table));
-        }
-        return linked;
+        return await EvidenceReconcile.RunAsync(new NpgsqlReconcileStatements(conn), DateTimeOffset.UtcNow, ReconcileSql, ct,
+            (table, ex) => _logger?.LogWarning(ex, "Evidence reconcile failed for {Table}; the other tables are unaffected, the next pass retries", table));
     }
 }

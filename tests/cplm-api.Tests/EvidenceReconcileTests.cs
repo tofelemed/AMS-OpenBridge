@@ -76,7 +76,7 @@ public sealed class EvidenceReconcileTests : IAsyncLifetime
         // bounded: the manifest side is served by the partial index on unlinked manifests, never a table walk
         foreach (var table in new[] { "analytics.cplm_short_feature_results", "analytics.cplm_long_feature_results", "analytics.cplm_gate_results" })
         {
-            var plan = string.Join((char)10, await conn.QueryAsync<string>("EXPLAIN " + PostgresEvidenceBlobStore.ReconcileSql(table)));
+            var plan = string.Join((char)10, await conn.QueryAsync<string>("EXPLAIN " + PostgresEvidenceBlobStore.ReconcileSql(table), new { resultsSince = DateTimeOffset.UtcNow.AddMinutes(-20), manifestsSince = DateTimeOffset.UtcNow.AddMinutes(-15) }));
             plan.Should().NotContain("Seq Scan on evidence_manifest", $"{table}: the unlinked-manifest side must come from ix_evidence_manifest_unlinked");
         }
     }
