@@ -45,8 +45,8 @@ def dismiss_new_gaps(ctx, loops, since_ms) -> list:
 def cut_wait(ctx, loops, minutes, buffer=False, replay="first", dismiss=False):
     """Cut for `minutes`; with dismiss, every gap the cut opens is dismissed as it appears (and once after the
     restore). Returns (t0, t1, dismissed gap ids)."""
-    t0, dismissed = ctx.lab.now_ms(), []
-    ctx.cut(loops, buffer)
+    dismissed = []
+    t0 = ctx.cut(loops, buffer)
     ctx.log(f"cut for {minutes:g} min{' (gaps dismissed as they open)' if dismiss else ''}")
     while ctx.lab.now_ms() < t0 + minutes * MIN:
         ctx.lab.sleep(min(30.0, (t0 + minutes * MIN - ctx.lab.now_ms()) / 1000))
@@ -54,8 +54,7 @@ def cut_wait(ctx, loops, minutes, buffer=False, replay="first", dismiss=False):
             dismissed += dismiss_new_gaps(ctx, loops if loops != "all" else ctx.loops, t0)
         if ctx.lab.dry:
             break
-    t1 = ctx.lab.now_ms()
-    ctx.restore(replay, ctx.cfg.flush_rate)
+    t1 = ctx.restore(replay, ctx.cfg.flush_rate)
     if dismiss:
         dismissed += dismiss_new_gaps(ctx, loops if loops != "all" else ctx.loops, t0)
     return t0, t1, sorted(set(dismissed))
@@ -79,8 +78,7 @@ def d2plus(ctx, rows):
     r7.checks.append(ck.Check("D7's range is no live gap (dismissed: no automatic run can take it)",
                               bool(dismissed) and not left, f"dismissed {dismissed}, other gaps {[g.get('gapId') for g in left]}"))
     ctx.wait_until(ctx.lab.now_ms() + MIN, "the loops send again, so the next cut opens a new gap")
-    t0 = ctx.lab.now_ms()
-    ctx.cut("all")
+    t0 = ctx.cut("all")
     ctx.wait_until(t0 + (ctx.cfg.gap_open_min + 3) * MIN, "the gap opens")
     seen = [g for g in gaps_since(ctx, t0 - MIN) if of_drill(g, loops, t0 - MIN) and g.get("state") != "DISMISSED"]
     r2.checks.append(ck.Check("the gap appears on Pipeline Health", bool(seen),
@@ -100,8 +98,7 @@ def d2plus(ctx, rows):
     r6.checks.append(ck.run_state(run7, name="the run survived both restarts", min_published=1))
     resumed_without_duplicates(ctx, r6, bid7, run7, loops)
     ctx.wait_until(t0 + ctx.cfg.d2_cut_min * MIN, f"the {ctx.cfg.d2_cut_min:g}-min cut")
-    t1 = ctx.lab.now_ms()
-    ctx.restore()
+    t1 = ctx.restore()
     r7.checks.append(ck.Check("D7 finished while the link was still down", (run7 or {}).get("state") in END_STATES
                               and done_at <= t1, f"D7 done at {iso(done_at)}, restore at {iso(t1)}"))
     bid2 = backfill_or_auto(ctx, r2, t1 - MIN, t0, t1, loops, auto=True)
@@ -126,17 +123,13 @@ def d4_fast(ctx, res):
     loops = ctx.twin_loops()
     ctx.ot_source()
     cut_min, hole_min = ctx.cfg.d4_cut_min, ctx.cfg.d4_hole_min
-    t0 = ctx.lab.now_ms()
-    ctx.cut("all")
+    t0 = ctx.cut("all")
     ctx.wait_until(t0 + (cut_min - hole_min) / 2 * MIN, "the OT side starts missing data")
-    h0 = ctx.lab.now_ms()
-    ctx.ot_hole(loops, True)
+    h0 = ctx.ot_hole(loops, True)
     ctx.wait_until(h0 + hole_min * MIN, "the OT hole")
-    ctx.ot_hole(loops, False)
-    h1 = ctx.lab.now_ms()
+    h1 = ctx.ot_hole(loops, False)
     ctx.wait_until(t0 + cut_min * MIN, "the live cut")
-    t1 = ctx.lab.now_ms()
-    ctx.restore()
+    t1 = ctx.restore()
     hole = [(h0 + 5000, h1 - 5000)]                        # margins: the twin applies a switch at its next tick
     bid = backfill_or_auto(ctx, res, t1 - MIN, t0, t1, loops, bool(ctx.auto_enabled()))
     res.checks.append(ck.run_state(ctx.wait_run(bid, ctx.cfg.run_timeout_min), name="first run", min_published=1))

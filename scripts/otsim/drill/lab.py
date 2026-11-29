@@ -115,15 +115,21 @@ class Lab:
             status, data = self._http(method, url, body, {"Authorization": f"Bearer {self.token}"})
         return status, data
 
-    def health(self, cluster: str) -> dict | None:
+    def health_status(self, cluster: str) -> tuple:
+        """(HTTP status, body) of /gw/upstreams/<cluster>/health; (None, reason) when unreachable; dry: (200, None)."""
         url = f"{self.cfg.gateway}/gw/upstreams/{cluster}/health"
         self._note(f"GET {url}")
         if self.dry:
-            return None
+            return 200, None
         try:
-            return self._http("GET", url)[1]
-        except LabError:
-            return None
+            return self._http("GET", url)
+        except LabError as e:
+            return None, str(e)
+
+    def health(self, cluster: str) -> dict | None:
+        """The /health body of a 2xx answer, else None (callers that only read counters)."""
+        status, body = self.health_status(cluster)
+        return body if status is not None and 200 <= status < 300 else None
 
     def flink_jobs(self) -> list:
         url = f"{self.cfg.flink}/jobs/overview"
@@ -169,8 +175,9 @@ class Lab:
     # ---- Kafka (read-only) ------------------------------------------------------------------------------------
     def kafka_offsets(self, topic: str, at_ms: int) -> dict:
         """{partition: offset}: at_ms >= 0 -> the first record at or after it (-1 or absent = none yet); at_ms = -1 ->
-        each partition's END offset (kafka-get-offsets --time -1). Killed inside the container after 90 s."""
-        cmd = ["docker", "exec", self.cfg.kafka_container, "timeout", "90", "kafka-get-offsets", "--bootstrap-server",
+        each partition's END offset (kafka-get-offsets --time -1). Killed inside the container after 90 s (`timeout -k 10`: KILL 10 s later if a hung JVM ignores TERM)."""
+        cmd = ["docker", "exec", self.cfg.kafka_container, "timeout", "-k", "10", "90",
+               "kafka-get-offsets", "--bootstrap-server",
                self.cfg.kafka_bootstrap, "--topic", topic, "--time", str(at_ms)]
         self._note(" ".join(cmd))
         if self.dry:
@@ -216,7 +223,8 @@ class Lab:
             if want <= 0:
                 continue
             limit = 60 + want // 500
-            cmd = ["docker", "exec", self.cfg.kafka_container, "timeout", str(limit), "kafka-console-consumer",
+            cmd = ["docker", "exec", self.cfg.kafka_container, "timeout", "-k", "10", str(limit),
+                   "kafka-console-consumer",
                    "--bootstrap-server", self.cfg.kafka_bootstrap, "--topic", topic, "--partition", str(part),
                    "--offset", str(start), "--max-messages", str(want), "--timeout-ms", "30000",
                    "--property", "print.timestamp=true"]

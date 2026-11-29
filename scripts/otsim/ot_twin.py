@@ -31,7 +31,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import labenv  # noqa: E402
 from plant_layout import (DEFAULT_PREFIX, build_specs, check_prefix, device_path, load_loops,  # noqa: E402
-                          parse_pairs, stable_int)
+                          parse_pairs, safe_node, stable_int)
 from process_models import DAY_MS, simulate_day  # noqa: E402
 from signal_api import DayCache  # noqa: E402
 from twin_control import (CONTROL, REPLAY_MODES, STATUS, command, default_state_dir, empty_control,  # noqa: E402
@@ -51,12 +51,19 @@ def parse_ms(v: str) -> int:
 
 def choose_drill_set(specs, size: int = 10, seed: int = 42):
     """Mixed loop types (3 flow, 2 pressure, 2 temperature, 2 level, 1 other), misbehaving loops first, then by hash."""
+    # only loops whose OT device node is the loop id itself: ingestion matches the node exactly (task 6.1h fix 6)
+    specs = [s for s in specs if safe_node(s.loop_id) == s.loop_id]
     order = sorted(specs, key=lambda s: (s.behaviour == "healthy", stable_int(seed, "drill", s.loop_id)))
     picked = []
     for typ, n in DRILL_QUOTA:
         picked += [s for s in order if s.loop_type == typ][:n]
     picked += [s for s in order if s not in picked][:max(0, size - len(picked))]
     return sorted(picked[:size], key=lambda s: s.loop_id)
+
+
+def renamed_loops(specs) -> list:
+    """Loops whose OT device node differs from the loop id (IoTDB cannot store the id unchanged, e.g. DEMO-LIC-023)."""
+    return [s.loop_id for s in specs if safe_node(s.loop_id) != s.loop_id]
 
 
 def load_specs(a):
@@ -176,6 +183,9 @@ def cmd_run(a) -> int:
         print("--ot-prefix must be at or below root.otsim", file=sys.stderr)
         return 2
     specs, codes = load_specs(a), mode_codes(a)
+    for loop in renamed_loops(specs):
+        print(f"warning: loop {loop} is written as OT device node {safe_node(loop)}: ingestion cannot find it on the OT side",
+              file=sys.stderr)
     start_ms = int(time.time() * 1000)
     print(f"OT twin: {len(specs)} loops ({', '.join(f'{s.loop_id}:{s.loop_type}/{s.behaviour}' for s in specs)}), "
           f"seed {a.seed}, OT prefix {a.ot_prefix}, MQTT {a.host}:{a.port}, state {a.state_dir}"

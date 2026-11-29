@@ -179,15 +179,11 @@ class Reads:
                 "ing": self.lab.health("ingestion-service"), "twin": self.twin_status(), "at": self.lab.now_ms()}
 
     def common_checks(self, before: dict, allow_flink_restart: bool = False) -> list:
+        import twin_health as TwinHealth                    # imports ctx_data: not at module level
         since, now = before["at"], self.lab.now_ms()
         topic = getattr(self.cfg, "live_topic", None) or LIVE_TOPIC
         probe = self.lab.kafka_read(topic, since, now, self.cfg.probe_records)   # everything from the drill start
-        tb, ta = before.get("twin") or {}, self.twin_status()
-        twin_bad = [w for w, bad in (("not running", not ta.get("running")), ("MQTT down", not ta.get("mqtt_connected")),
-                                     (f"OT write failures +{(ta.get('ot_failures') or 0) - (tb.get('ot_failures') or 0)}",
-                                      (ta.get("ot_failures") or 0) > (tb.get("ot_failures") or 0)),
-                                     (f"OT points dropped {ta.get('ot_dropped')}", (ta.get("ot_dropped") or 0) > (tb.get("ot_dropped") or 0)),
-                                     (f"OT backlog {ta.get('ot_backlog')}", (ta.get("ot_backlog") or 0) > 10)) if bad]
+        ta = self.twin_status()
         self.flink_final = self.lab.flink_job_states(ck.WATCHED_JOBS)
         out = [ck.no_historical(probe),
                ck.flink_unaffected(before["jobs"], self.flink_final, since, allow_flink_restart),
@@ -198,9 +194,8 @@ class Reads:
                    GROUP BY 1, 2, 3 HAVING count(*) > 1""")]),
                ck.health_counters(before["cplm"], self.lab.health("cplm-api"), before["ing"],
                                   self.lab.health("ingestion-service")),
-               ck.Check("twin OT and live output healthy", not twin_bad,
-                        f"OT points {ta.get('ot_points')}, failures {ta.get('ot_failures')}, sent {ta.get('sent')}",
-                        "; ".join(twin_bad) + (f" ({ta.get('ot_last_error')})" if ta.get("ot_last_error") else "")),
+               TwinHealth.check(self, before.get("twin"), ta, since, now) if not self.lab.dry
+               else ck.Check("twin OT and live output healthy", True, "dry run"),
                ck.disk_free(self.lab.disk_free_gb(), self.cfg.min_free_gb)]
         if self.lab.dry:                                   # nothing was read: a dry run proves nothing
             out = [ck.Check(c.name, True, "dry run") for c in out]

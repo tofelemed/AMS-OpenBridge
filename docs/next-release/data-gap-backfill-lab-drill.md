@@ -59,6 +59,35 @@ These are the plant settings. Only the address and the root differ.
 - the backfill counters on `/health`;
 - free disk space.
 
+**Harness rules from the first lab drills (task 6.1h):**
+- **D1 KPI check.** After DONE the harness waits up to `Cpm:KpiDaily:SettleMinutes` + `Cpm:KpiDaily:IntervalMinutes` + 5 min
+  (plant 60 + 60 + 5 = 125 min; fast 2 + 5 + 5 = 12 min; `--kpi-timeout-min` overrides). It judges only the plant days that
+  ended before the run's DONE time, on cplm-api's plant clock (`Cpm:PlantTimeZone`, `Cpm:PlantDayStart`, read from the
+  container, not midnight). Each such day must be stored again after DONE with no invalidation left. The plant day still
+  running is INFO ("waits for its normal store"), never FAIL. A range with no ended plant day gives INCOMPLETE.
+- **D1 re-check.** `run_drill.py --drill D1 --recheck <backfill-id>` judges an existing run again, starts nothing, and
+  writes a row "re-check of run <id> (run started <time>)". D1 only; the live checks of the original drill are not repeated.
+- **D9 overlap.** The window is the newest 3-h window ending at least 15 min ago, within 7 days, in which our historian
+  already holds at least 98 % of the expected tuples for every drill loop. None gives INCOMPLETE ("precondition: no held
+  window"), never FAIL. So D9's overlap case needs D1 first, or 3 h 15 min of live twin. `onOt > 0` stays the positive control.
+- **D9 too old.** The OT history is written from the start of the tested hour's UTC day, so the SP and MODE seeds exist; the
+  harness checks the seeds before it judges "historian filled" (no seed gives INCOMPLETE).
+- **D9 ns case.** Without `--ns-source` the result is INFO ("not applicable in this lab: IoTDB timestamp precision is per
+  instance and the lab IoTDB is ms; covered by unit tests OtHistorySourceTests and IotDbTimeGuardTests"). INFO does not block
+  PASS. With `--ns-source` the case runs as before.
+- **Gap register precondition.** Before the first cut of D2, D2+, D3, D3b, D4, D5, D6 and D7 the harness reads
+  `GET /api/ingestion/gaps` and `/health` `gaps`. An OPEN source-wide row of the drill loops' live source, a
+  `gaps.sourceWide` entry, or an OPEN, WAITING or LOADING row of a drill loop gives INCOMPLETE with the row ids and the
+  command `POST /api/ingestion/gaps/{id}/dismiss`. The harness never dismisses anything itself: review the rows, dismiss
+  them, run again.
+- **Twin health.** An OT write failure the twin retried is INFO when every minute of the drill window holds an OT PV point
+  for every drill loop (minutes inside a deliberate `ot-hole` excepted). FAIL only on an OT minute hole, the twin not
+  running, or MQTT down.
+- **Cut and restore times** are the times the twin applied them (`control-history.jsonl`, up to about 2 s after the command);
+  a missing entry falls back to the command time and the evidence says so.
+- **Drill loops** are only loops whose OT device node equals the loop id (`safe_node(loop) == loop`: no `DEMO-*`). The twin
+  warns at start for each loop it writes under another node name ("ingestion cannot find it on the OT side").
+
 **Why a 90-minute cut:** a window is "complete" at 95 % coverage. A 90-minute hole leaves a 12 h window at 87.5 % and a
 24 h window at 93.75 %, so both visibly change from "Not enough data" to a result after the backfill. A 30-minute
 hole would not show.
@@ -121,7 +150,8 @@ constants:
 | D5 | One loop, 10-min cut. |
 | D8 | Unchanged. It runs unattended once 12 h of clean live twin exist; the harness refuses an earlier start and prints the earliest start time. `--clean-since` is checked against the data: no backfill run, no gap of the drill loops and no twin cut, restore, OT hole or restart since then, else INCOMPLETE. It compares only windows that live wrote and no earlier backfill replaced. |
 
-**Order:** D9 and D1 (already running on the plant timings; the harness refuses D1 on the fast timings, where its load would take about 2 h), then apply the override, then
+**Order:** D1 first (on the plant timings; the harness refuses D1 on the fast timings, where its load would take about 2 h),
+then D9 (D9 after D1, or at any time once our historian holds a 3-h window at 98 %), then apply the override, then
 D2+ → D3 → D3b → D4 → D5, then D8 when ready:
 `run-backfill-drill.ps1 --profile fast --drill all --clean-since <time>`.
 

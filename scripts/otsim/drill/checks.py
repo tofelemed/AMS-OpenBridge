@@ -22,10 +22,20 @@ class Check:
     evidence: str = ""
     detail: str = ""
     skipped: bool = False
+    info: bool = False                           # an observation: shown as INFO, never fails and never blocks PASS
 
 
 def skipped(name: str, why: str) -> Check:
     return Check(name, True, f"SKIPPED: {why}", why, skipped=True)
+
+
+def info(name: str, text: str) -> Check:
+    """Task 6.1h: a case that does not apply or a fact worth recording; verdict() ignores it."""
+    return Check(name, True, f"INFO: {text}", info=True)
+
+
+def copy_of(c: Check, dry: bool = False) -> Check:
+    return Check(c.name, True, "dry run") if dry else Check(c.name, c.ok, c.evidence, c.detail, c.skipped, c.info)
 
 
 def window_ms(kind: str) -> int:

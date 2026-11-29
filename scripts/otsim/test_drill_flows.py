@@ -50,7 +50,7 @@ def test_kafka_probe_reads_to_the_end_offsets_and_exits_r1(monkeypatch):
     consumer = [c for c in calls if "kafka-console-consumer" in c]
     assert len(consumer) == 1                                                  # partition 1 has nothing since t=5
     c = consumer[0]
-    assert c[:5] == ["docker", "exec", "ams-kafka", "timeout", c[4]] and int(c[4]) >= 60   # killed INSIDE the container
+    assert c[:7] == ["docker", "exec", "ams-kafka", "timeout", "-k", "10", c[6]] and int(c[6]) >= 60   # killed INSIDE (KILL after 10 s)
     assert c[c.index("--offset") + 1] == "10" and c[c.index("--max-messages") + 1] == "100"   # end - start
     assert not any("group" in a for a in c) and "--partition" in c
     assert p["error"] is None and p["covered"] and len(p["records"]) == 100 and ck.no_historical(p).ok
@@ -105,9 +105,11 @@ class FakeLab:
     """Canned answers: an active OT source, previews, runs, IoTDB counts, SQL by pattern."""
     dry = False
 
-    def __init__(self, p7=400, published=720, deploy=None, segments=(0, 1), devices=("root.otsim.cpa.U1.FIC1",)):
+    def __init__(self, p7=400, published=720, deploy=None, segments=(0, 1), devices=("root.otsim.cpa.U1.FIC1",),
+                 seeds=1, held=120):
         self.t, self.calls, self.twin_calls = 1_800_000_000_000, [], []
         self.p7, self.published, self.deploy, self.segments, self.devices = p7, published, deploy, segments, devices
+        self.seeds, self.held = seeds, held                  # OT SP / MODE points before the hour; tuples per 10 min
 
     def now_ms(self):
         self.t += 1000
@@ -120,7 +122,10 @@ class FakeLab:
         self.calls.append((method, path, body))
         if path == "/api/ingestion/data-sources":
             return 200, [{"configId": "ds1", "profileType": "IOTDB_LOOP_HISTORY", "isActive": True,
-                          "profileConfig": {"iotdb_history": {"path_template": "root.otsim.cpa.**.{loop}"}}}]
+                          "profileConfig": {"iotdb_history": {"path_template": "root.otsim.cpa.**.{loop}"}}},
+                         {"configId": "m1", "name": "plc", "profileType": "MQTT_LOOP_SAMPLES", "isActive": True}]
+        if path.startswith("/api/ingestion/gaps"):
+            return 200, []
         if path.endswith("/preview"):
             f, t = parse_iso(body["fromUtc"]), parse_iso(body["toUtc"])
             if t - f > 7 * 86_400_000:
@@ -158,6 +163,12 @@ class FakeLab:
     def iotdb(self, sql):
         if sql.startswith("SHOW DEVICES"):
             return {"column_names": ["Device"], "values": [list(self.devices)]}
+        if "count(SP)" in sql:
+            return {"values": [[self.seeds], [self.seeds]]}
+        if "10m)" in sql:                                     # the held-window scan: tuples per 10-min bucket
+            a, b = (int(x) for x in re.search(r"\(\[(\d+), (\d+)\)", sql).groups())
+            ts = list(range(a, b, 600_000))
+            return {"timestamps": ts, "values": [[self.held] * len(ts)]}
         if "WHERE time" in sql:
             return {"values": [[0]]}
         start = int(re.search(r"\(\[(\d+),", sql).group(1))
@@ -265,7 +276,7 @@ def test_run_drill_dry_run_writes_nothing_and_says_so(tmp_path, capsys):
 
 def test_every_drill_republishes_first_and_restores_after_an_error():
     lab = FakeLab()
-    lab.health = lambda cluster: {"checks": {"subscriber": {"status": "Running"}}}
+    lab.health = lambda cluster: {"checks": {"subscriber": {"status": "Running"}}, "gaps": {}}
     lab.flink_job_states = lambda names: {}
     lab.kafka_read = lambda *a, **k: {"records": [], "covered": True, "error": None}
     lab.disk_free_gb = lambda: {"C:": 50.0}

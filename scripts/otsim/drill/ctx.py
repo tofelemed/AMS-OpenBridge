@@ -36,6 +36,7 @@ class Ctx(Reads):
     def __init__(self, lab, cfg, out=print):
         self.lab, self.cfg, self.out = lab, cfg, out
         self.loops: list = []
+        self.notes: list = []                                 # evidence lines the drill steps add (fallbacks)
         self.marks: list = []                                 # extra live-topic probe points (restores, backfill starts)
         self.ds_id: str | None = None
         self._ot_devices: dict | None = None
@@ -70,7 +71,8 @@ class Ctx(Reads):
 
     def twin_history(self) -> list | None:
         from twin_control import HISTORY, read_history
-        return read_history(os.path.join(self.cfg.twin_state, HISTORY))
+        state = getattr(self.cfg, "twin_state", None)
+        return read_history(os.path.join(state, HISTORY)) if state else None
 
     def twin_args(self) -> list:
         """The twin's own run settings (status.json config), so an OT fill repeats exactly its values."""
@@ -87,18 +89,44 @@ class Ctx(Reads):
             a += ["--fcs-csv", self.cfg.fcs_csv]
         return a
 
-    def cut(self, loops, buffer: bool = False) -> None:
-        self.lab.twin("cut", "--loops", loops if isinstance(loops, str) else ",".join(loops), *(["--buffer"] if buffer else []))
+    def applied_at(self, event: str, cmd_ms: int, wait_s: float = 10.0) -> int:
+        """Task 6.1h fix 9: the time the twin APPLIED the control issued at cmd_ms (up to about 2 s late), from its
+        control-history.jsonl: the first entry of that event at or after cmd_ms - 1 s. Missing after wait_s: the command
+        time, said in the evidence (self.notes)."""
+        if self.lab.dry:
+            return cmd_ms
+        deadline = self.lab.now_ms() + wait_s * 1000
+        while True:
+            hit = next((h["at_ms"] for h in self.twin_history() or [] if h.get("event") == event
+                        and h.get("at_ms", 0) >= cmd_ms - 1000), None)
+            if hit is not None:
+                return int(hit)
+            if self.lab.now_ms() > deadline:
+                self.notes.append(f"twin {event} at {iso(cmd_ms)}: applied time not in control-history.jsonl, "
+                                  "command time used")
+                return cmd_ms
+            self.lab.sleep(0.5)
 
-    def restore(self, replay: str = "first", rate: int = 500) -> None:
+    def cut(self, loops, buffer: bool = False) -> int:
+        """Cuts the live output; returns the time the twin applied it."""
+        cmd = self.lab.now_ms()
+        self.lab.twin("cut", "--loops", loops if isinstance(loops, str) else ",".join(loops), *(["--buffer"] if buffer else []))
+        return self.applied_at("cut", cmd)
+
+    def restore(self, replay: str = "first", rate: int = 500) -> int:
+        """Restores the live output; returns the time the twin applied it (the end of the cut)."""
+        cmd = self.lab.now_ms()
         self.lab.twin("restore", "--replay", replay, "--flush-rate", str(rate))
         self.mark(self.lab.now_ms())
+        return self.applied_at("restore", cmd)
 
     def republish(self) -> None:
         self.lab.twin("republish")
 
-    def ot_hole(self, loops, on: bool) -> None:
+    def ot_hole(self, loops, on: bool) -> int:
+        cmd = self.lab.now_ms()
         self.lab.twin("ot-hole", "--loops", ",".join(loops), "--on" if on else "--off")
+        return self.applied_at("ot-hole", cmd)
 
     def ot_history(self, from_ms: int, to_ms: int, loops) -> None:
         self.lab.twin("history", *self.twin_args(), "--loops", ",".join(loops), "--from", iso(from_ms), "--to", iso(to_ms),

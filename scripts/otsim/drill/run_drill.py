@@ -64,7 +64,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--flush-rate", type=int, default=500)
     p.add_argument("--run-timeout-min", type=float, default=180)
     p.add_argument("--auto-wait-min", type=float, default=120)
-    p.add_argument("--kpi-timeout-min", type=float, default=90)
+    p.add_argument("--kpi-timeout-min", type=float,
+                   help="D1: wait this long after DONE for the KPI days (default: settle + interval + 5 min of the services)")
+    p.add_argument("--recheck", metavar="BACKFILL_ID",
+                   help="D1 only: judge this finished run again, without starting one (--drill D1 --recheck <id>)")
     p.add_argument("--gateway", default="http://localhost:8081")
     p.add_argument("--flink", default="http://127.0.0.1:8082")
     p.add_argument("--iotdb", default="http://127.0.0.1:8181", help="lab IoTDB REST from the host")
@@ -105,6 +108,7 @@ def config(a) -> SimpleNamespace:
         d8_range=tuple(parse_iso(x) for x in a.d8_range) if a.d8_range else None, ns_source=a.ns_source,
         cut_min=a.cut_min, d3_cut_min=pick(a.d3_cut_min, "d3"), hole_min=a.hole_min, flush_rate=a.flush_rate,
         run_timeout_min=a.run_timeout_min, auto_wait_min=a.auto_wait_min, kpi_timeout_min=a.kpi_timeout_min,
+        timing={},
         probe_records=a.probe_records, gate_probe_records=a.gate_probe_records, min_free_gb=a.min_free_gb,
         drives=["C:\\", "D:\\"] if os.name == "nt" else ["/"],
         dry_loops=["FIC10401", "PIC20101", "TIC20201", "LIC20301", "AIC30101"])
@@ -139,7 +143,7 @@ def timing_gate(a, cfg, lab, names):
         return None
     if a.profile == "full" and cfg.services_profile != "full":
         print(f"note: full drills on {cfg.services_profile} service timings (recorded in every row)")
-    if "D1" in names and values["Backfill:MaxSamplesPerSecond"] != "5000" and not a.dry_run:
+    if "D1" in names and values["Backfill:MaxSamplesPerSecond"] != "5000" and not a.dry_run and not getattr(a, "recheck", None):
         print(f"D1 refused: the services load at {values['Backfill:MaxSamplesPerSecond']} samples/s (fast timings); "
               "2 days x the drill loops would take about 2 h. Remove drill-fast.override.yml first", file=sys.stderr)
         names = [n for n in names if n != "D1"]
@@ -152,6 +156,24 @@ def timing_gate(a, cfg, lab, names):
                   f"{iso(dp.d8_earliest(cfg.clean_since))}", file=sys.stderr)
             names = [n for n in names if n != "D8"]
     return names or None
+
+
+def run_recheck(ctx, bid: str) -> list:
+    """D1's checks against the finished run `bid` (task 6.1h fix 8): one row, no run started, no live checks."""
+    from drills import DrillResult, profile_text
+    from drills_d1 import d1_recheck
+    res = DrillResult("D1", ctx.lab.now_ms())
+    ctx.notes, ctx.marks, ctx._grids = [], [], None
+    ctx.log(f"===== D1 re-check of run {bid} ({ctx.cfg.profile} profile) =====")
+    try:
+        d1_recheck(ctx, res, bid)
+    except Exception as e:                                       # noqa: BLE001 - a failure is a result, not a crash
+        res.error = f"{type(e).__name__}: {e}"
+    if ctx.lab.dry:
+        res.checks = [ck.copy_of(c, dry=True) for c in res.checks]
+    res.evidence = [profile_text(ctx)] + ctx.notes + res.evidence
+    res.end_ms = ctx.lab.now_ms()
+    return [res]
 
 
 def main(argv=None, lab_factory=Lab) -> int:
@@ -171,18 +193,21 @@ def main(argv=None, lab_factory=Lab) -> int:
     except LabError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
+    if a.recheck and [n.upper() for n in names] != ["D1"]:
+        print("error: --recheck works for D1 only: use --drill D1", file=sys.stderr)
+        return 2
     names = timing_gate(a, cfg, lab, names)
     if not names:
         return 2
     failed = 0
     for name in names:
-        for res in run_one(name, ctx):
+        for res in (run_recheck(ctx, a.recheck) if a.recheck else run_one(name, ctx)):
             line = results.row(res, iso, dry=a.dry_run)
             verdict, _ = ck.verdict(res.checks, res.error, res.info)
             failed += verdict not in ("PASS", "INFO")
             print(f"{res.drill}: {'DRY RUN (nothing checked)' if a.dry_run else verdict}")
             for c in res.checks:
-                print(f"  [{'SKIP' if c.skipped else 'ok' if c.ok else 'FAIL'}] {c.name}: {c.evidence}"
+                print(f"  [{'SKIP' if c.skipped else 'INFO' if c.info else 'ok' if c.ok else 'FAIL'}] {c.name}: {c.evidence}"
                       f"{' -- ' + c.detail if c.detail and not c.ok else ''}")
             if a.dry_run:
                 print(f"[dry-run] results row: {line}")

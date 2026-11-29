@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import checks as ck
+import preconditions as pre
 from ctx import iso, parse_iso
 from plant_layout import safe_node
 
@@ -42,11 +43,9 @@ def hour_ceil(ms: int) -> int:
 
 
 def cut_and_restore(ctx, loops, minutes, buffer=False, replay="first"):
-    t0 = ctx.lab.now_ms()
-    ctx.cut(loops, buffer)
+    t0 = ctx.cut(loops, buffer)                         # the times the twin applied them (fix 9)
     ctx.wait_until(t0 + minutes * MIN, f"live cut of {minutes:g} min")
-    t1 = ctx.lab.now_ms()
-    ctx.restore(replay, ctx.cfg.flush_rate)
+    t1 = ctx.restore(replay, ctx.cfg.flush_rate)
     return t0, t1
 
 
@@ -115,51 +114,13 @@ def d0(ctx, res):
                                f"{iso(f)} .. {iso(t)}, {len(loops)} loops", f"incomplete {short[:6]}"))
 
 
-def kpi_days(ctx, f, t) -> dict:
-    rows = ctx.lab.sql("traverse_cplm", f"""
-        SELECT day::text, min(floor(extract(epoch from computed_at) * 1000))::bigint FROM analytics.cplm_kpi_daily_run
-        WHERE day BETWEEN (to_timestamp({f} / 1000.0) AT TIME ZONE 'UTC')::date - 1
-                      AND (to_timestamp({t} / 1000.0) AT TIME ZONE 'UTC')::date + 1 GROUP BY 1""")
-    return {r[0]: int(r[1]) for r in rows}
-
-
-def d1(ctx, res):
-    """Past gap: manual backfill of the 2-day downtime."""
-    loops = ctx.twin_loops()
-    ctx.ot_source()
-    if not ctx.cfg.downtime:
-        raise RuntimeError("--downtime FROM TO is required for D1")
-    f, t = ctx.cfg.downtime
-    before = kpi_days(ctx, f, t)                       # days that already existed: a later store is a RE-store
-    run_start = ctx.lab.now_ms()
-    bid = ctx.start_backfill(f, t, loops)
-    run = ctx.wait_run(bid, ctx.cfg.run_timeout_min)
-    res.checks.append(ck.run_state(run, min_published=1))
-    hours_filled(ctx, res, loops, f, t)
-    chk, subs, ids, stamped, revs = ctx.recalc_check(bid, loops)
-    res.checks.append(chk)
-    kinds = {k for (_, k, _) in stamped}
-    res.checks.append(ck.Check("12 h / 24 h windows of those days recalculated", {"12h", "24h"} <= kinds,
-                               f"rows stamped by the run: {len(stamped)} of kinds {sorted(kinds)}"))
-    deadline = ctx.lab.now_ms() + ctx.cfg.kpi_timeout_min * MIN
-    while True:
-        pending = {r[0] for r in ctx.lab.sql("traverse_cplm", "SELECT plant_day::text FROM analytics.cplm_kpi_day_invalidation")}
-        check = ck.kpi_restored(before, kpi_days(ctx, f, t), run_start, (run or {}).get("daysUpdated"), pending)
-        if check.ok or ctx.lab.dry or ctx.lab.now_ms() > deadline:
-            break
-        ctx.log(f"KPI days: {check.evidence}; next look in 5 min")
-        ctx.lab.sleep(300)
-    res.checks.append(check)
-
-
 def d2(ctx, res):
     """Live cut 90 min, restore; the automatic backfill loads it (lab only: Gaps:AutoEnabled)."""
     loops = ctx.twin_loops()
     ctx.ot_source()
     if not ctx.auto_enabled() and not ctx.lab.dry:
         raise RuntimeError(AUTO_HINT)
-    t0 = ctx.lab.now_ms()
-    ctx.cut("all")
+    t0 = ctx.cut("all")
     ctx.wait_until(t0 + (ctx.cfg.gap_open_min + 5) * MIN, "the gap opens after Gaps:OpenAfterMinutes of silence")
     _, gaps = ctx.lab.api("GET", f"/api/ingestion/gaps?from={iso(t0 - 5 * MIN)}", dry_value=[])
     seen = [g for g in gaps or [] if (g.get("loopId") in loops or g.get("loopId") is None)
@@ -167,8 +128,7 @@ def d2(ctx, res):
     res.checks.append(ck.Check("the gap appears on Pipeline Health", bool(seen),
                                f"{len(seen)} gap(s): {[(g.get('loopId'), g.get('state')) for g in seen][:5]}"))
     ctx.wait_until(t0 + ctx.cfg.d2_cut_min * MIN, "the live cut")
-    t1 = ctx.lab.now_ms()
-    ctx.restore()
+    t1 = ctx.restore()
     bid = backfill_or_auto(ctx, res, t1 - MIN, t0, t1, loops, auto=True)
     run = ctx.wait_run(bid, ctx.cfg.run_timeout_min)
     res.checks.append(ck.run_state(run, min_published=1))
@@ -183,9 +143,15 @@ def d2(ctx, res):
                                f"{len(kept)} revisions of Not enough data rows"))
 
 
+def profile_text(ctx) -> str:
+    return (f"profile {ctx.cfg.profile} (services {getattr(ctx.cfg, 'services_profile', '?')}: "
+            f"{getattr(ctx.cfg, 'timing_summary', '?')})")
+
+
 def run_one(name: str, ctx) -> list:
     """Runs one drill (D2+: three) and returns its result rows, each with the profile and the common checks."""
     from drills_cut import d3, d3b, d4, d5
+    from drills_d1 import d1
     from drills_fast import d2plus
     from drills_limits import limits
     from drills_more import d6, d7, d8
@@ -194,7 +160,7 @@ def run_one(name: str, ctx) -> list:
     key = name.upper()
     start = ctx.lab.now_ms()
     rows = [DrillResult(n, start, info=n.upper() in INFO_DRILLS) for n in COMBINED.get(key, (name,))]
-    ctx.marks, ctx.flink_window, ctx._grids = [], None, None     # the loop grids are read again per drill
+    ctx.marks, ctx.flink_window, ctx._grids, ctx.notes = [], None, None, []   # the loop grids are read again per drill
     ctx.log(f"===== {name} start ({ctx.cfg.profile} profile) =====")
     before = ctx.snapshot()
     try:
@@ -203,6 +169,13 @@ def run_one(name: str, ctx) -> list:
         if not ctx.ingestion_subscribed():
             raise RuntimeError("ingestion's MQTT subscriber is not connected")
         ctx.republish()
+        blocked = pre.gap_register_check(ctx, ctx.twin_loops()) if key in pre.CUTTING else None
+        if blocked:                                          # task 6.1h fix 7: INCOMPLETE, nothing started, no common checks
+            for r in rows:
+                r.checks, r.end_ms = [blocked], ctx.lab.now_ms()
+                r.evidence.insert(0, profile_text(ctx))
+            ctx.log(f"{name} not started: {blocked.detail}")
+            return rows
         drills[key](ctx, rows if key in COMBINED else rows[0])
     except Exception as e:                                   # noqa: BLE001 - a drill failure is a result, not a crash
         for r in rows:
@@ -217,12 +190,11 @@ def run_one(name: str, ctx) -> list:
         common = ctx.common_checks(before, allow_flink_restart=key in ("D6", "D2+"))
     except Exception as e:                                   # noqa: BLE001
         common = [ck.Check("common checks", False, "", f"{type(e).__name__}: {e}")]
-    profile = (f"profile {ctx.cfg.profile} (services {getattr(ctx.cfg, 'services_profile', '?')}: "
-               f"{getattr(ctx.cfg, 'timing_summary', '?')})")
+    profile = profile_text(ctx)
     for r in rows:
         if ctx.lab.dry:                                      # nothing was read: a dry run shows the steps, proves nothing
-            r.checks = [ck.Check(c.name, True, "dry run") for c in r.checks]
-        mine = [ck.Check(c.name, c.ok, c.evidence, c.detail, c.skipped) for c in common]
+            r.checks = [ck.copy_of(c, dry=True) for c in r.checks]
+        mine = [ck.copy_of(c) for c in common]
         if key == "D2+" and r.drill != "D6":                 # fast fix F1: restarts are allowed on the D6 row only
             import checks_fast as cf
             outside = cf.flink_outside_window(before["jobs"], before["at"], ctx.flink_window,
@@ -231,6 +203,6 @@ def run_one(name: str, ctx) -> list:
                 outside = ck.Check(outside.name, True, "dry run")
             mine = [outside if c.name == "Short and Response jobs unaffected" else c for c in mine]
         r.checks += mine
-        r.evidence.insert(0, profile)
+        r.evidence = [profile] + ctx.notes + r.evidence
         r.end_ms = ctx.lab.now_ms()
     return rows

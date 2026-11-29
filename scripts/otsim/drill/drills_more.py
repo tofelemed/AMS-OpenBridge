@@ -116,8 +116,7 @@ def d7(ctx, res):
     """Link still down: a backfill of an older range runs while the cut is active."""
     loops = ctx.twin_loops()
     ctx.ot_source()
-    t0 = ctx.lab.now_ms()
-    ctx.cut("all")
+    t0 = ctx.cut("all")
     ctx.wait_until(t0 + (ctx.cfg.cut_min - 10) * MIN, "the link stays down")
     b0 = ctx.lab.now_ms()
     bid = ctx.start_backfill(t0, t0 + 60 * MIN, loops)
@@ -126,8 +125,7 @@ def d7(ctx, res):
             break
         ctx.lab.sleep(30)
     ctx.wait_until(t0 + ctx.cfg.cut_min * MIN, "the end of the cut")
-    t1 = ctx.lab.now_ms()
-    ctx.restore()
+    t1 = ctx.restore()
     run = ctx.wait_run(bid, ctx.cfg.run_timeout_min)
     res.checks.append(ck.run_state(run, min_published=1))
     res.checks += [ctx.hour_check(loop, t0, t0 + 60 * MIN) for loop in loops]
