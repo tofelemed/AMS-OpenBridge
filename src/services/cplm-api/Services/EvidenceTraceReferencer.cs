@@ -65,15 +65,16 @@ public sealed class EvidenceTraceReferencer
         if (candidates.Count == 0) return kept;
 
         var device = DeviceOf(_prefix, loopId);
+        var maxRows = Math.Clamp(_opts.TraceMaxRows, 1, IotDbSeriesReader.MaxLimit);   // the reader's own cap: a larger option would never read as truncated
         var series = await _reader.ReadSeriesAsync(device, TraceSource.Query, candidates.Min(c => c.FromMs), candidates.Max(c => c.ToMs),
-            Math.Max(1, _opts.TraceMaxRows), ct);
+            maxRows, ct);
         if (series.Degraded)
         {
             foreach (var c in candidates) _stats.OnInline(TraceInlineReason.Unavailable, c.Map.Count);
             _log?.LogInformation("Evidence archive: historian unavailable for {Loop} ({Error}); the set is archived inline", loopId, series.Error);
             return kept;
         }
-        var truncated = series.Timestamps.Length >= Math.Max(1, _opts.TraceMaxRows);
+        var truncated = series.Timestamps.Length >= maxRows;
         var result = kept.ToArray();
         foreach (var c in candidates)
         {

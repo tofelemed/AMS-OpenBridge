@@ -93,7 +93,9 @@ public sealed class BackfillResponseModelDbTests : IAsyncLifetime
         var backfilled = await Backfilled(end, deadTime: 9.0);   // written after the live one
 
         (await CreatedAt(backfilled)).Should().BeCloseTo(end.UtcDateTime, TimeSpan.FromSeconds(1), "dated by its event end");
-        (await ModelsAsOf(now)).First().Should().Be(live, "the newest model as of now is the live one");
+        // A live model is dated by the database clock (now()) when it is written, so "as of now" is read after the writes and with
+        // a margin for host/database clock skew (the lab database runs in WSL); the backfilled one is 2 days back, far outside it.
+        (await ModelsAsOf(DateTimeOffset.UtcNow.AddHours(1))).First().Should().Be(live, "the newest model as of now is the live one");
         var row = (await ModelReviewQueue.ReadAsync(_db, Site, 100, CancellationToken.None)).Should().ContainSingle().Subject;
         row.Candidate.ModelId.Should().Be(live, "the review shortlist proposes the newest unreviewed VALIDATED model");
         row.PendingCount.Should().Be(2, "the backfilled model still waits for its normal review");

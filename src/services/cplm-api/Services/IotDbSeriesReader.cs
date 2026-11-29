@@ -53,6 +53,13 @@ public sealed class IotDbSeriesReader : IIotDbSeriesReader
         _auth = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{_opts.Username}:{_opts.Password}"));
     }
 
+    /// <summary>Most rows one read may ask for. IoTDB REST builds the whole answer on the historian's heap, so the bound is fixed.</summary>
+    public const int MaxLimit = 200_000;
+
+    /// <summary>The row_limit a read with this LIMIT sends: IoTDB 1.3.2 REST answers code 708 for any result of row_limit rows or
+    /// more (default 10,000), so it is the LIMIT + 1 (at most 200,001).</summary>
+    public static int RowLimitFor(int limit) => Math.Min(Math.Max(1, limit), MaxLimit) + 1;
+
     public static string BuildSql(string device, IReadOnlyList<string> measurements, long fromMs, long toMs, int maxRows) =>
         $"select {string.Join(',', measurements)} from {device} where time >= {fromMs.ToString(CultureInfo.InvariantCulture)} " +
         $"and time <= {toMs.ToString(CultureInfo.InvariantCulture)} limit {maxRows.ToString(CultureInfo.InvariantCulture)}";
@@ -60,6 +67,7 @@ public sealed class IotDbSeriesReader : IIotDbSeriesReader
     public async Task<IotDbSeries> ReadSeriesAsync(string device, IReadOnlyList<string> measurements, long fromMs, long toMs, int maxRows, CancellationToken ct)
     {
         if (!_opts.Enabled) return IotDbSeries.Fail("IotDb:Enabled=false");
+        maxRows = Math.Min(Math.Max(1, maxRows), MaxLimit);
         var sql = BuildSql(device, measurements, fromMs, toMs, maxRows);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(_budget);
@@ -67,7 +75,7 @@ public sealed class IotDbSeriesReader : IIotDbSeriesReader
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{_opts.RestUrl.TrimEnd('/')}/rest/v2/query")
             {
-                Content = new StringContent(JsonSerializer.Serialize(new { sql }), Encoding.UTF8, "application/json"),
+                Content = new StringContent(JsonSerializer.Serialize(new { sql, row_limit = RowLimitFor(maxRows) }), Encoding.UTF8, "application/json"),
             };
             req.Headers.Authorization = new AuthenticationHeaderValue("Basic", _auth);
             using var res = await _http.CreateClient("IotDbRead").SendAsync(req, cts.Token);
