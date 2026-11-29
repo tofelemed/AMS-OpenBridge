@@ -59,6 +59,7 @@ public static class BackfillRecalcQueue
         [BackfillManifestKeys.BackfillId] = plan.Info.BackfillId.ToString(),
         [BackfillManifestKeys.Segment] = -1,
         [BackfillManifestKeys.Chunk] = 0,
+        [BackfillManifestKeys.MaxLoopsPerJob] = plan.MaxLoopsPerJob,
         [BackfillManifestKeys.BackfillLoopIds] = plan.Info.LoopIds,
         [BackfillManifestKeys.FromMs] = plan.Info.FromMs,
         [BackfillManifestKeys.ToMs] = plan.Info.ToMs,

@@ -107,6 +107,7 @@ public sealed partial class CplmRecomputeService
             [BackfillManifestKeys.BackfillId] = plan.Info.BackfillId.ToString(),
             [BackfillManifestKeys.Segment] = segment.Index,
             [BackfillManifestKeys.Chunk] = segment.Chunk,
+            [BackfillManifestKeys.MaxLoopsPerJob] = plan.MaxLoopsPerJob,
             [BackfillManifestKeys.BackfillLoopIds] = plan.Info.LoopIds,
             [BackfillManifestKeys.FromMs] = plan.Info.FromMs,
             [BackfillManifestKeys.ToMs] = plan.Info.ToMs,

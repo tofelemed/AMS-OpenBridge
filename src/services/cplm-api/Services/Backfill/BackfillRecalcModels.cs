@@ -72,7 +72,9 @@ public sealed record BackfillRunInfo(Guid BackfillId, IReadOnlyList<string> Loop
 /// One submission: loops that run under the same configuration over [FirstMarkMs, LastMarkMs]. <see cref="Targets"/> null =
 /// every mark of the submission (--targets-b64 left out). <see cref="BundleHash"/> null = no bundle governs (none passed).
 /// <see cref="Index"/> = the configuration segment (cut at deployments); <see cref="Chunk"/> = the part of it this job
-/// calculates (CHG-233 3.4b: at most Cplm:Backfill:MaxMarkHoursPerJob hours of marks each). Both are stable for one LOADED event.
+/// calculates: its time chunk (CHG-233 3.4b: at most Cplm:Backfill:MaxMarkHoursPerJob hours of marks) times its loop batch
+/// (6.2d: at most Cplm:Backfill:MaxLoopsPerJob loops), numbered chunk-major (time chunk x batches + batch). Both are stable
+/// for one LOADED event and one MaxLoopsPerJob (recorded as <see cref="BackfillRecalcPlan.MaxLoopsPerJob"/>).
 /// </summary>
 public sealed record BackfillRecalcSegment(int Index, IReadOnlyList<BackfillLoop> Loops, long FirstMarkMs, long LastMarkMs, long ReadFromMs,
     string? BundleHash, string? BundlePropertiesJson, IReadOnlyList<BackfillTargetRange>? Targets, int TargetCount, int Chunk = 0)
@@ -93,6 +95,9 @@ public sealed record BackfillRecalcPlan(BackfillRunInfo Info, IReadOnlyList<Back
     /// <summary>Final-review C-I2: the fused window kinds the plan targets (Cplm:Backfill:WindowKinds), passed to the job as
     /// --fuse-window-kinds so the job and cplm-api can never disagree on them.</summary>
     public IReadOnlyList<string> WindowKinds { get; init; } = BackfillRecalcPlanner.DefaultWindowKinds;
+    /// <summary>6.2d: the loops-per-job limit the plan was cut with (0 = none); written on every part and the queue marker so a
+    /// replan after a restart, deploy or setting change cuts the same parts.</summary>
+    public int MaxLoopsPerJob { get; init; }
 }
 
 /// <summary>The analysis_run.manifest keys a BACKFILL run is written with (CplmRecomputeService.BackfillManifest) and read
@@ -104,6 +109,9 @@ public static class BackfillManifestKeys
     public const string Segment = "segment";
     /// <summary>CHG-233 (3.4b): the chunk of the segment the run calculates (a run written without it is chunk 0).</summary>
     public const string Chunk = "chunk";
+    /// <summary>CHG-233 (6.2d): the Cplm:Backfill:MaxLoopsPerJob the backfill was planned with (0 = no limit). Part identity
+    /// (segment, chunk) holds only for that value, so a replan reads it back; a manifest without it was planned without batches.</summary>
+    public const string MaxLoopsPerJob = "max_loops_per_job";
     public const string BackfillLoopIds = "backfill_loop_ids";
     public const string FromMs = "from_ms";
     public const string ToMs = "to_ms";
@@ -131,6 +139,9 @@ public sealed record BackfillRunRow(Guid AnalysisRunId, string State, string? Fl
     public bool Succeeded => State == "FINISHED";
     /// <summary>CHG-233 (3.4b): the chunk of <see cref="Segment"/> the run calculates (0 when the manifest has none).</summary>
     public int Chunk { get; init; }
+    /// <summary>6.2d: the loops-per-job limit the backfill was planned with (0 = none); null = the manifest records none (planned
+    /// before batches existed: no limit).</summary>
+    public int? MaxLoopsPerJob { get; init; }
     /// <summary>The submission this run is (BackfillRecalcSegment.Part).</summary>
     public (int Segment, int Chunk) Part => (Segment, Chunk);
     /// <summary>The segment's planned target window ends (written at submission; deterministic).</summary>

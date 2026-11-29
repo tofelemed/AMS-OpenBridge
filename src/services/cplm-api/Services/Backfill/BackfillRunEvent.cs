@@ -115,6 +115,14 @@ public sealed class BackfillRecalcOptions
     /// </summary>
     public int MaxMarkHoursPerJob { get; set; } = DefaultMaxMarkHoursPerJob;
 
+    public const int DefaultMaxLoopsPerJob = 20;
+    /// <summary>
+    /// CHG-233 (6.2d): the most loops one bounded recalculation job holds. A plant-wide run (about 161 loops, no bundles at
+    /// Marun) would otherwise be ONE job of unknown length against <see cref="JobTimeoutMinutes"/>; each part is cut into
+    /// batches of at most this many loops, one job each, run one after another. 0 or less = no limit.
+    /// </summary>
+    public int MaxLoopsPerJob { get; set; } = DefaultMaxLoopsPerJob;
+
     /// <summary><see cref="WindowKinds"/> parsed (shortest first).</summary>
     public IReadOnlyList<string> Kinds => ParseWindowKinds(WindowKinds);
 

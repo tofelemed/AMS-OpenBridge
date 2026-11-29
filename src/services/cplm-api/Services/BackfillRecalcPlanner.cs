@@ -53,18 +53,39 @@ public static class BackfillRecalcPlanner
 
     /// <summary>The whole plan. <paramref name="persistenceWindows"/> = the largest the loops' live results carry;
     /// <paramref name="windowKinds"/> = the fused kinds (Cplm:Backfill:WindowKinds; null = 12h, 24h);
-    /// <paramref name="maxMarkHoursPerJob"/> = Cplm:Backfill:MaxMarkHoursPerJob (null or below 1 = 48).</summary>
+    /// <paramref name="maxMarkHoursPerJob"/> = Cplm:Backfill:MaxMarkHoursPerJob (null or below 1 = 48);
+    /// <paramref name="maxLoopsPerJob"/> = Cplm:Backfill:MaxLoopsPerJob (null or below 1 = no limit).</summary>
     public static BackfillRecalcPlan Plan(BackfillRunInfo info, IReadOnlyList<BackfillLoop> loops, int persistenceWindows,
         BackfillBundleHistory bundles, IReadOnlyList<StoredGateWindow> stored, IReadOnlyList<string>? windowKinds = null,
-        int? maxMarkHoursPerJob = null)
+        int? maxMarkHoursPerJob = null, int? maxLoopsPerJob = null)
     {
         var kinds = windowKinds ?? DefaultWindowKinds;
+        var recorded = maxLoopsPerJob is >= 1 and var max ? max : 0;   // 6.2d: written on every part, read back by a replan
         var window = Window(info.FromMs, info.ToMs, info.PlanAtMs, persistenceWindows);
         if (window.HistorianOnly || window.Empty || loops.Count == 0)
-            return new BackfillRecalcPlan(info, loops, window, Array.Empty<BackfillRecalcSegment>()) { WindowKinds = kinds };
+            return new BackfillRecalcPlan(info, loops, window, Array.Empty<BackfillRecalcSegment>())
+                { WindowKinds = kinds, MaxLoopsPerJob = recorded };
         var targets = Targets(loops.Select(l => l.LoopId), window.FirstMarkMs, window.LastMarkMs, info.PlanAtMs, info.Mode, stored, kinds);
-        return new BackfillRecalcPlan(info, loops, window, Segments(loops, window, bundles, targets, kinds, maxMarkHoursPerJob))
-            { WindowKinds = kinds };
+        return new BackfillRecalcPlan(info, loops, window, Segments(loops, window, bundles, targets, kinds, maxMarkHoursPerJob, maxLoopsPerJob))
+            { WindowKinds = kinds, MaxLoopsPerJob = recorded };
+    }
+
+    /// <summary>CHG-233 (6.2d): a part's loops (ordinal order) cut into batches of at most <paramref name="maxLoopsPerJob"/>, of
+    /// near-equal size (161 / 20 = 8 x 18 + 17); null or below 1 = one batch. Peers need no grouping: the job reads a loop's
+    /// peers from the historian itself (RecalcLoopFn.read), so a relationship may span batches.</summary>
+    public static IReadOnlyList<IReadOnlyList<BackfillLoop>> Batches(IReadOnlyList<BackfillLoop> loops, int? maxLoopsPerJob)
+    {
+        if (maxLoopsPerJob is not { } max || max < 1 || loops.Count <= max) return new[] { loops };
+        var count = (loops.Count + max - 1) / max;
+        var (size, extra) = (loops.Count / count, loops.Count % count);
+        var batches = new List<IReadOnlyList<BackfillLoop>>();
+        for (int i = 0, at = 0; i < count; i++)
+        {
+            var n = size + (i < extra ? 1 : 0);
+            batches.Add(loops.Skip(at).Take(n).ToList());
+            at += n;
+        }
+        return batches;
     }
 
     /// <summary>The marks one job calculates at most (CHG-233 3.4b): <paramref name="maxMarkHoursPerJob"/> hours, 48 when unset
@@ -118,7 +139,7 @@ public static class BackfillRecalcPlanner
     /// numbers 0..m-1 within the segment; a chunk with no target stays in the list (no work) so the numbers never move.</summary>
     public static IReadOnlyList<BackfillRecalcSegment> Segments(IReadOnlyList<BackfillLoop> loops, BackfillRecalcWindow window,
         BackfillBundleHistory bundles, IReadOnlyList<BackfillTarget> targets, IReadOnlyList<string>? windowKinds = null,
-        int? maxMarkHoursPerJob = null)
+        int? maxMarkHoursPerJob = null, int? maxLoopsPerJob = null)
     {
         var kindCount = (windowKinds ?? DefaultWindowKinds).Count;
         var chunkMs = ChunkMs(maxMarkHoursPerJob);
@@ -152,16 +173,24 @@ public static class BackfillRecalcPlanner
             var segmentTargets = segmentLoops.SelectMany(l => byLoop.TryGetValue(l.LoopId, out var t) ? t : new List<BackfillTarget>())
                 .Where(t => t.WindowEndMs >= g.Key.From && t.WindowEndMs <= g.Key.To).ToList();
             var properties = g.Key.Hash is null ? null : bundles.Properties(g.Key.Hash);
+            // CHG-233 (6.2d): each time chunk is cut into loop batches, one job each; the batch is folded into the chunk number
+            // (time chunk x batches + batch), so a part stays identified by (segment, chunk) and every stored number is stable
+            var batches = Batches(segmentLoops, maxLoopsPerJob);
             var chunk = 0;
-            for (var from = g.Key.From; from <= g.Key.To; from += chunkMs, chunk++)
+            for (var from = g.Key.From; from <= g.Key.To; from += chunkMs)
             {
                 // CHG-233 (3.4b): one job per chunk, warmed up before its own first mark, with only the targets inside it
                 var to = Math.Min(from + chunkMs - MarkMs, g.Key.To);
                 var chunkTargets = segmentTargets.Where(t => t.WindowEndMs >= from && t.WindowEndMs <= to).ToList();
-                var everyMark = (long)segmentLoops.Count * kindCount * ((to - from) / MarkMs + 1);
-                segments.Add(new BackfillRecalcSegment(index, segmentLoops, from, to, from - DayMs - window.PersistenceWindows * MarkMs,
-                    properties is null ? null : g.Key.Hash, properties,
-                    chunkTargets.Count == everyMark ? null : Ranges(chunkTargets), chunkTargets.Count, chunk));
+                foreach (var batch in batches)
+                {
+                    var ids = batch.Select(l => l.LoopId).ToHashSet(StringComparer.Ordinal);
+                    var batchTargets = batches.Count == 1 ? chunkTargets : chunkTargets.Where(t => ids.Contains(t.LoopId)).ToList();
+                    var everyMark = (long)batch.Count * kindCount * ((to - from) / MarkMs + 1);
+                    segments.Add(new BackfillRecalcSegment(index, batch, from, to, from - DayMs - window.PersistenceWindows * MarkMs,
+                        properties is null ? null : g.Key.Hash, properties,
+                        batchTargets.Count == everyMark ? null : Ranges(batchTargets), batchTargets.Count, chunk++));
+                }
             }
             index++;
         }

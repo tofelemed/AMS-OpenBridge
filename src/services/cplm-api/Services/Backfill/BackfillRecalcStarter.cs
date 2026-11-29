@@ -6,7 +6,8 @@ namespace Traverse.CplmApi.Services.Backfill;
 /// monitor the next once the previous job has finished. One bounded job at a time keeps the cluster's free slots for the
 /// streaming jobs (each configuration deployment inside the range gives a backfill another segment). Across backfills too
 /// (final review B-I1): a backfill LOADED while another one is open waits in BackfillRecalcQueue.
-/// CHG-233 (3.4b): every segment is split into chunks of at most Cplm:Backfill:MaxMarkHoursPerJob hours of marks, one job
+/// CHG-233 (3.4b, 6.2d): every segment is split into chunks of at most Cplm:Backfill:MaxMarkHoursPerJob hours of marks, each chunk
+/// into loop batches of at most Cplm:Backfill:MaxLoopsPerJob loops (the batch is folded into the chunk number), one job
 /// each, submitted in the same one-at-a-time order (a submission = one (segment, chunk), one analysis run).
 /// Planning is deterministic for one LOADED event (it plans as of the event's time), so segment and chunk numbers stay the same.
 /// </summary>
@@ -17,6 +18,7 @@ public sealed class BackfillRecalcStarter
     private readonly IBackfillRunEventPublisher _publisher;
     private readonly IReadOnlyList<string> _windowKinds;
     private readonly int _maxMarkHoursPerJob;
+    private readonly int _maxLoopsPerJob;
     private readonly ILogger<BackfillRecalcStarter> _logger;
     private readonly BackfillRecalcHealth? _health;
 
@@ -32,11 +34,16 @@ public sealed class BackfillRecalcStarter
         _windowKinds = options.Value.Kinds;
         // 3.4b: the job holds each loop's whole read range in memory - at most this many hours of marks per job
         _maxMarkHoursPerJob = options.Value.MaxMarkHoursPerJob;
+        _maxLoopsPerJob = options.Value.MaxLoopsPerJob;   // 6.2d: and at most this many loops (0 or less = no limit)
         _logger = logger;
     }
 
-    public async Task<BackfillRecalcPlan> PlanAsync(BackfillRunInfo info, CancellationToken ct)
+    /// <summary>Plans the recalculation. <paramref name="recordedMaxLoopsPerJob"/> = what an already planned backfill recorded
+    /// (BackfillManifestKeys.MaxLoopsPerJob; 0 = none): a replan cuts the same parts whatever the setting is now. Null = a new
+    /// backfill: the current Cplm:Backfill:MaxLoopsPerJob.</summary>
+    public async Task<BackfillRecalcPlan> PlanAsync(BackfillRunInfo info, CancellationToken ct, int? recordedMaxLoopsPerJob = null)
     {
+        var maxLoops = recordedMaxLoopsPerJob ?? _maxLoopsPerJob;
         var requested = info.LoopIds.Distinct(StringComparer.Ordinal).ToList();
         var loops = requested.Count == 0 ? Array.Empty<BackfillLoop>() : await _store.LoopsAsync(requested, ct);
         if (loops.Count < requested.Count)
@@ -48,10 +55,10 @@ public sealed class BackfillRecalcStarter
         var window = BackfillRecalcPlanner.Window(info.FromMs, info.ToMs, info.PlanAtMs, p);
         if (window.HistorianOnly || window.Empty || ids.Count == 0)
             return BackfillRecalcPlanner.Plan(info, loops, p, BackfillBundleHistory.None, Array.Empty<StoredGateWindow>(), _windowKinds,
-                _maxMarkHoursPerJob);
+                _maxMarkHoursPerJob, maxLoops);
         var bundles = await _store.BundlesAsync(loops.Select(l => l.Site).Distinct(StringComparer.Ordinal).ToList(), window.LastMarkMs, ct);
         var stored = await _store.StoredWindowsAsync(ids, _windowKinds, window.FirstMarkMs, window.LastMarkMs, ct);
-        return BackfillRecalcPlanner.Plan(info, loops, p, bundles, stored, _windowKinds, _maxMarkHoursPerJob);
+        return BackfillRecalcPlanner.Plan(info, loops, p, bundles, stored, _windowKinds, _maxMarkHoursPerJob, maxLoops);
     }
 
     /// <summary>Submits the first (segment, chunk) with work that has no run yet; null when none is left. A refused submission

@@ -100,7 +100,9 @@ public sealed class BackfillRecalcHealth
             // the run's own state (analysis_run.state) as the monitor last stored it - not a live Flink call
             runState = current.State,
             submittedAtUtc = current.CreatedAt,
-            // chunk n of m: from the plan the starter submitted (after a restart: the runs found, m unknown until the next submit)
+            // part n of m: from the plan the starter submitted (after a restart: the runs found, m unknown until the next submit)
+            // CHG-233 (6.2d): a part = a (segment, time chunk, loop batch) job; chunk / ofChunks stay for old readers (d10_monitor), same values
+            part = known ? p.Part : runs.Count, ofParts = known ? p.Parts : (int?)null,
             chunk = known ? p.Part : runs.Count, ofChunks = known ? p.Parts : (int?)null
         };
     }

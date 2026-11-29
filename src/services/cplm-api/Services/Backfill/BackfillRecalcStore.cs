@@ -178,6 +178,7 @@ public sealed class BackfillRecalcStore : IBackfillRecalcStore
             Num(m, BackfillManifestKeys.FirstMarkMs), Num(m, BackfillManifestKeys.LastMarkMs), info)
         {
             Chunk = (int)Num(m, BackfillManifestKeys.Chunk),   // CHG-233 (3.4b); a run written before chunks reads as chunk 0
+            MaxLoopsPerJob = m.TryGetProperty(BackfillManifestKeys.MaxLoopsPerJob, out _) ? (int)Num(m, BackfillManifestKeys.MaxLoopsPerJob) : null,
             TargetEnds = ends,
             ResultEndOffsets = offsets,
             FinishedSeenMs = m.TryGetProperty(BackfillManifestKeys.FinishedSeenMs, out _) ? Num(m, BackfillManifestKeys.FinishedSeenMs) : null,

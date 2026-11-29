@@ -146,7 +146,7 @@ public class BackfillRecomputeStub : DispatchProxy
                 var job = s.Chunk == 0 ? $"job-{s.Index}" : $"job-{s.Index}.{s.Chunk}";   // job-0, job-0.1, job-1, ...
                 if (JobPrefix is not null) job = JobPrefix(plan.Info.BackfillId) + job;
                 Store.Runs.Add(new BackfillRunRow(run, "SUBMITTED", job, SubmitAt, null, s.Index, plan.FirstMarkMs, plan.LastMarkMs, plan.Info)
-                    { TargetEnds = BackfillRecalcPlanner.TargetEnds(s), Chunk = s.Chunk });
+                    { TargetEnds = BackfillRecalcPlanner.TargetEnds(s), Chunk = s.Chunk, MaxLoopsPerJob = plan.MaxLoopsPerJob });
                 handles.Add(new CplmRecomputeHandle(run.ToString("N")[..12], job, "backfill:" + plan.Info.BackfillId, run, "BACKFILL"));
             }
             return Task.FromResult<IReadOnlyList<CplmRecomputeHandle>>(handles);
