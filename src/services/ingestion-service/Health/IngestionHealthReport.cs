@@ -64,6 +64,7 @@ public sealed class IngestionHealthReport
             gaps["schedulerLastError"] = g.SchedulerLastError;
             gaps["reconcilerLastRunAt"] = g.ReconcilerLastRunAt;
             gaps["reconcilerLastResult"] = g.ReconcilerLastResult;
+            gaps["sourceWide"] = g.SourceWide ?? Array.Empty<Backfill.Gaps.SourceWideStatus>();
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { gapsError = HealthText.Describe(ex); }
 

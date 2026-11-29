@@ -17,7 +17,8 @@ public sealed record LateRoutingLive(
 
 public sealed record GapsLive(
     bool DetectorEnabled, bool AutoBackfillEnabled, DateTimeOffset? SchedulerLastPassAt, string? SchedulerLastError,
-    DateTimeOffset? ReconcilerLastRunAt, string? ReconcilerLastResult);
+    DateTimeOffset? ReconcilerLastRunAt, string? ReconcilerLastResult,
+    IReadOnlyList<Backfill.Gaps.SourceWideStatus>? SourceWide = null);
 
 public sealed record LastRunInfo(Guid BackfillId, string State, string? Error, DateTimeOffset? FinishedAt);
 

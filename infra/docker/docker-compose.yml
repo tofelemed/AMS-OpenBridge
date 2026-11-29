@@ -1077,6 +1077,9 @@ services:
       # The m1 tree and its continuous query exist only on layout v2: the rebuild runs on v2 only (default v1, as everywhere).
       Backfill__IotDbLayout: ${IOTDB_LAYOUT:-v1}
       Backfill__KpiDb:       ${IOTDB_KPI_DB:-root.hdpe.kpi}
+      # CHG-236: automatic gap backfill - owner decision A14, signed 29 Nov 2026 (ON at the plant). GAPS_AUTO_ENABLED=false
+      # in .env turns it off again: gaps are then only recorded (prod_decision.md, "Automatic gaps").
+      Gaps__AutoEnabled:     ${GAPS_AUTO_ENABLED:-true}
     # No published port - reachable only through the gateway (8081) / compose network.
     networks:
       ams-backend:

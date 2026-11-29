@@ -10,15 +10,19 @@ namespace Traverse.IngestionService.Backfill.Gaps;
 /// <param name="SourceWideShare">This share of a source's active loops opening gaps together makes one source-wide gap,
 /// and the same share having data again closes it.</param>
 /// <param name="SourceWideWindowMinutes">"Together": their gaps opened within this many minutes of each other.</param>
+/// <param name="SourceWideStallMinutes">An open source-wide gap with some members back but below the share ends when no
+/// member has come back for this long on the wall clock (the silent ones get their own gaps). 0 or less: never.</param>
 public sealed record GapOptions(
-    bool Enabled = true, int OpenAfterMinutes = 10, double SourceWideShare = 0.9, int SourceWideWindowMinutes = 5)
+    bool Enabled = true, int OpenAfterMinutes = 10, double SourceWideShare = 0.9, int SourceWideWindowMinutes = 5,
+    int SourceWideStallMinutes = 30)
 {
     public static GapOptions From(IConfiguration c) => new(
         !string.Equals(c["Gaps:Enabled"], "false", StringComparison.OrdinalIgnoreCase),
         Int(c, "Gaps:OpenAfterMinutes", 10),
         double.TryParse(c["Gaps:SourceWideShare"], NumberStyles.Float, CultureInfo.InvariantCulture, out var share)
             && share is > 0 and <= 1 ? share : 0.9,
-        Int(c, "Gaps:SourceWideWindowMinutes", 5));
+        Int(c, "Gaps:SourceWideWindowMinutes", 5),
+        int.TryParse(c["Gaps:SourceWideStallMinutes"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var stall) ? stall : 30);
 
     private static int Int(IConfiguration c, string key, int fallback) =>
         int.TryParse(c[key], out var v) && v > 0 ? v : fallback;
@@ -41,11 +45,21 @@ public sealed class GapDetectorFactory
         _clock = clock ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<GapDetector, byte> _live = new();
+
     /// <summary>Null when Gaps:Enabled is false.</summary>
-    public GapDetector? Create(Guid dataSourceId, string sourceName, LoopRegistryCache registry) =>
-        _options.Enabled
-            ? new GapDetector(dataSourceId, sourceName, registry, _store, _options, _clock, _loggers.CreateLogger<GapDetector>())
-            : null;
+    public GapDetector? Create(Guid dataSourceId, string sourceName, LoopRegistryCache registry)
+    {
+        if (!_options.Enabled) return null;
+        var detector = new GapDetector(dataSourceId, sourceName, registry, _store, _options, _clock, _loggers.CreateLogger<GapDetector>());
+        _live[detector] = 0;
+        detector.Disposed = d => _live.TryRemove(d, out _);
+        return detector;
+    }
+
+    /// <summary>/health: the open source-wide gap of every live source (memory only).</summary>
+    public IReadOnlyList<SourceWideStatus> SourceWideStatuses() =>
+        _live.Keys.Select(d => d.SourceWideSnapshot()).OfType<SourceWideStatus>().OrderBy(s => s.Source).ToList();
 }
 
 public static class GapWiring

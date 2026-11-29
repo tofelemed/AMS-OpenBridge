@@ -281,21 +281,26 @@ public class GapDetectorTests
     {
         // Review Minor 1: loops that came back and fell silent again, plus a loop still silent from the first outage,
         // merge again; the new row must not reuse the closed row's (source, NULL, start) key, or its insert is skipped.
-        var loops = Loops(10);
+        // 20 loops: the first outage leaves FIC016..FIC019 silent (they get split gaps, which never merge again); the
+        // other 16 loops without a split gap fall silent again at once, and 15 of those 16 merge into a new row.
+        var loops = Loops(20);
         var rig = new GapRig(new GapOptions(SourceWideShare: 0.8), loops);
         rig.Live(loops);
         var start = rig.Now - 200;
-        await rig.RunUntil(rig.Now + 11 * Minute, "FIC010");      // FIC001..FIC009 silent together
-        rig.Live(loops[..6]);                                      // 6 + FIC010 back, then silent again at once
-        await rig.RunUntil(rig.Now + 11 * Minute, "FIC010");
-        rig.Live("FIC007");                                        // the 8th of 10: the first gap ends here
+        await rig.RunUntil(rig.Now + 11 * Minute, "FIC020");      // FIC001..FIC019 silent together
+        rig.Live(loops[..14]);                                     // 14 + FIC020 back, then silent again at once
+        await rig.RunUntil(rig.Now + 11 * Minute, "FIC020");
+        rig.Live("FIC015");                                        // the 16th of 20: the first gap ends here
         var end = rig.Now - 200;
-        await rig.RunUntil(rig.Now + 30_000, "FIC007", "FIC010");
+        await rig.RunUntil(rig.Now + 30_000, "FIC015", "FIC020");
 
-        rig.Store.Rows.Should().HaveCount(2).And.OnlyContain(g => g.LoopId == null);
-        rig.Store.Rows.Should().ContainSingle(g => g.EndMs != null).Which.Should()
+        var wide = rig.Store.Rows.Where(g => g.LoopId == null).ToList();
+        wide.Should().HaveCount(2);
+        wide.Should().ContainSingle(g => g.EndMs != null).Which.Should()
             .BeEquivalentTo(new { StartMs = start, EndMs = (long?)end, State = GapStates.Closed });
-        rig.Store.Rows.Should().ContainSingle(g => g.EndMs == null).Which.StartMs.Should().BeGreaterThanOrEqualTo(end,
+        wide.Should().ContainSingle(g => g.EndMs == null).Which.StartMs.Should().BeGreaterThanOrEqualTo(end,
             "the second outage starts where the first one's row ended");
+        rig.Store.Rows.Where(g => g.LoopId != null).Select(g => g.LoopId).Should().BeEquivalentTo(loops[15..19],
+            "the four loops still silent keep their own gaps");
     }
 }

@@ -17,10 +17,13 @@ public sealed class IngestionHealthLive : IHealthLive
     private readonly AutoBackfillOptions _auto;
     private readonly AutoBackfillScheduler _scheduler;
     private readonly HistorianReconciler _reconciler;
+    private readonly GapDetectorFactory? _detectors;
 
     public IngestionHealthLive(BackfillRunner runner, LateSampleRouter router, LateRoutingOptions late, GapOptions gaps,
-        AutoBackfillOptions auto, AutoBackfillScheduler scheduler, HistorianReconciler reconciler)
+        AutoBackfillOptions auto, AutoBackfillScheduler scheduler, HistorianReconciler reconciler,
+        GapDetectorFactory? detectors = null)
     {
+        _detectors = detectors;
         _runner = runner;
         _router = router;
         _late = late;
@@ -46,7 +49,8 @@ public sealed class IngestionHealthLive : IHealthLive
     }
 
     public GapsLive Gaps() => new(_gaps.Enabled, _auto.AutoEnabled, _scheduler.LastPassAt, _scheduler.LastError,
-        _reconciler.LastRunAt, _reconciler.LastError is { } e ? "failed: " + e : _reconciler.LastResult);
+        _reconciler.LastRunAt, _reconciler.LastError is { } e ? "failed: " + e : _reconciler.LastResult,
+        _detectors?.SourceWideStatuses());
 }
 
 /// <summary>The one cheap query behind /health: queued runs, the last finished run and the gap rows by state, in a
@@ -104,7 +108,7 @@ public static class IngestionHealthWiring
             sp.GetRequiredService<BackfillRunner>(), sp.GetRequiredService<LateSampleRouter>(),
             sp.GetRequiredService<LateRoutingOptions>(), sp.GetRequiredService<GapOptions>(),
             sp.GetRequiredService<AutoBackfillOptions>(), sp.GetRequiredService<AutoBackfillScheduler>(),
-            sp.GetRequiredService<HistorianReconciler>()));
+            sp.GetRequiredService<HistorianReconciler>(), sp.GetRequiredService<GapDetectorFactory>()));
         services.AddSingleton<IHealthDbReader>(sp => new IngestionHealthDb(sp.GetRequiredService<NpgsqlDataSource>()));
         services.AddSingleton<IngestionHealthReport>(sp => new IngestionHealthReport(
             sp.GetRequiredService<IHealthLive>(), sp.GetRequiredService<IHealthDbReader>()));

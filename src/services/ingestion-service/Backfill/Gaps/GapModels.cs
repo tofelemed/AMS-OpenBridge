@@ -102,3 +102,11 @@ public sealed record GapChange(GapChangeKind Kind, DataGap Gap, long? EndMs = nu
     public static GapChange Close(DataGap gap, long endMs) => new(GapChangeKind.Close, gap, endMs);
     public static GapChange Delete(DataGap gap, long? endMs = null) => new(GapChangeKind.Delete, gap, endMs);
 }
+
+/// <summary>CHG-236 Task 1.2f: an open source-wide gap as /health shows it (read from the detector's memory).</summary>
+/// <param name="Needed">Members that must be back to end it (Gaps:SourceWideShare of the active members).</param>
+/// <param name="LastRecoveryAt">Wall clock of the newest member's first new sample; null while none is back.</param>
+/// <param name="MinutesUntilStall">Countdown in minutes (fractional) to the stall end; null while none is back or the rule is off.</param>
+public sealed record SourceWideStatus(
+    string Source, DateTimeOffset Start, int Members, int Recovered, int Needed, DateTimeOffset? LastRecoveryAt,
+    double? MinutesUntilStall);

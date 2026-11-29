@@ -41,6 +41,9 @@ public sealed class GapDetector : IAsyncDisposable
         public string Origin { get; }
         public long OpenedWallMs { get; }
         public bool Written { get; set; }
+        /// <summary>Made for a member still silent when a source-wide row ended. Never merged into a new source-wide row
+        /// (memory only: after a restart an adopted row is an ordinary own gap).</summary>
+        public bool Split { get; set; }
         /// <summary>Set by the first new sample later than the start; the next sweep writes the close.</summary>
         public long? EndMs { get; set; }
     }
@@ -53,6 +56,12 @@ public sealed class GapDetector : IAsyncDisposable
         public int Threshold { get; set; }
         /// <summary>The event time of the latest member's first new sample.</summary>
         public long LastRecoveryMs { get; set; }
+        /// <summary>Members that sent a new sample AFTER the row existed (OnSample): event time and wall clock of the first
+        /// one. Only these arm the stall clock; loops counted back when a merge created the row never do, and a taken-over
+        /// row starts empty, so its clock starts at its first recovery after the restart.</summary>
+        public Dictionary<string, (long EventMs, long WallMs)> Recoveries { get; } = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Set when the row ended by stall: the members needed then (for the log line).</summary>
+        public int StalledNeeded { get; set; }
     }
 
     private sealed class Track
@@ -72,6 +81,8 @@ public sealed class GapDetector : IAsyncDisposable
     private readonly ILogger _log;
     private readonly GapOutbox _outbox;
     private readonly object _gate = new();
+    /// <summary>The factory's list of live detectors (for /health) drops this one when it stops.</summary>
+    internal Action<GapDetector>? Disposed;
     private readonly Dictionary<string, Track> _loops = new(StringComparer.OrdinalIgnoreCase);
     private SourceGap? _sw;
     /// <summary>The end of the last source-wide row closed: a new one never starts before it (same key = skipped insert).</summary>
@@ -91,6 +102,39 @@ public sealed class GapDetector : IAsyncDisposable
         _clock = clock;
         _log = log;
         _outbox = new GapOutbox(store, log, sourceName, clock);
+    }
+
+    private long StallMs => _options.SourceWideStallMinutes * 60_000L;
+
+    /// <summary>The newest recovery (event, wall) among the ACTIVE recovered members that armed the stall; null when none.</summary>
+    private static (long EventMs, long WallMs)? NewestRecovery(SourceGap sw, Func<string, bool> active)
+    {
+        (long EventMs, long WallMs)? best = null;
+        foreach (var (loop, r) in sw.Recoveries)
+            if (active(loop) && (best is null || r.WallMs > best.Value.WallMs || r.EventMs > best.Value.EventMs))
+                best = (Math.Max(r.EventMs, best?.EventMs ?? 0), Math.Max(r.WallMs, best?.WallMs ?? 0));
+        return best;
+    }
+
+    /// <summary>The open source-wide gap for /health, read from memory under the lock (no I/O); null when none is open.</summary>
+    public SourceWideStatus? SourceWideSnapshot()
+    {
+        lock (_gate)
+        {
+            if (_sw is not { EndMs: null } sw) return null;
+            int members = 0, recovered = 0;
+            foreach (var m in sw.Members)
+                if (Active(m))
+                {
+                    members++;
+                    if (sw.Recovered.Contains(m)) recovered++;
+                }
+            var newest = NewestRecovery(sw, Active);
+            double? left = newest is { } n && recovered > 0 && StallMs > 0
+                ? Math.Max(0, (n.WallMs + StallMs - _clock()) / 60_000.0) : null;
+            return new SourceWideStatus(_source, DateTimeOffset.FromUnixTimeMilliseconds(sw.StartMs), members, recovered,
+                Need(members), newest is { } r ? DateTimeOffset.FromUnixTimeMilliseconds(r.WallMs) : null, left);
+        }
     }
 
     private long OpenAfterMs => _options.OpenAfterMinutes * 60_000L;
@@ -127,6 +171,7 @@ public sealed class GapDetector : IAsyncDisposable
                 && sw.EndMs is null)
             {
                 sw.LastRecoveryMs = eventTsMs;
+                sw.Recoveries[loopId] = (eventTsMs, now);
                 if (sw.Recovered.Count >= sw.Threshold) sw.EndMs = eventTsMs;
             }
             if (t.SavedMs is not { } saved) return;
@@ -224,7 +269,8 @@ public sealed class GapDetector : IAsyncDisposable
                 if (!Active(row.LoopId)) continue;
                 if (!_loops.TryGetValue(row.LoopId, out var t))
                     _loops[row.LoopId] = t = new Track { NewestMs = row.StartMs, LastWallMs = now };
-                t.Gap = new Gap(row.GapId, row.StartMs, row.Origin, OpenedAt(row, now)) { Written = true };
+                // The earlier process decided about this row (possibly a split gap): it never merges into a new source-wide row.
+                t.Gap = new Gap(row.GapId, row.StartMs, row.Origin, OpenedAt(row, now)) { Written = true, Split = true };
             }
             if (sourceWide is not null)
             {
@@ -262,6 +308,13 @@ public sealed class GapDetector : IAsyncDisposable
             }
             else if (back.Count > 0 && back.Count >= Need(activeMembers))
                 open.EndMs = open.LastRecoveryMs > 0 ? open.LastRecoveryMs : back.Max(m => _loops[m].NewestMs);
+            else if (StallMs > 0 && NewestRecovery(open, Active) is { } r && nowMs - r.WallMs >= StallMs)
+            {
+                // Recovery stalled below the share: end it at the newest ACTIVE member's recovery (event time); the silent
+                // members get their own gaps.
+                open.EndMs = r.EventMs;
+                open.StalledNeeded = Need(activeMembers);
+            }
         }
         foreach (var (loopId, t) in _loops)
             if (t.Gap is { EndMs: { } end } g)
@@ -277,9 +330,17 @@ public sealed class GapDetector : IAsyncDisposable
         foreach (var loopId in sw.Members)
             if (!sw.Recovered.Contains(loopId) && _loops.TryGetValue(loopId, out var t) && t.Gap is null && Active(loopId))
             {
-                t.Gap = new Gap(Guid.NewGuid(), sw.StartMs, sw.Origin, nowMs);
+                t.Gap = new Gap(Guid.NewGuid(), sw.StartMs, sw.Origin, nowMs) { Split = true };
                 silent++;
             }
+        if (sw.StalledNeeded > 0)
+        {
+            _log.LogWarning("[{Source}] source-wide data gap from {Start:o} ended because its recovery stalled: {Back} of {Loops} " +
+                "loops have data again, {Needed} needed, {Silent} still silent (no loop back for {Stall} min); the silent loops " +
+                "get their own gaps from its start", _source, DateTimeOffset.FromUnixTimeMilliseconds(sw.StartMs),
+                sw.Recovered.Count, sw.Members.Count, sw.StalledNeeded, silent, _options.SourceWideStallMinutes);
+            return true;
+        }
         _log.LogInformation("[{Source}] source-wide data gap ended: {Back} of {Loops} loops have data again, {Silent} still silent",
             _source, sw.Recovered.Count, sw.Members.Count, silent);
         return true;
@@ -303,7 +364,7 @@ public sealed class GapDetector : IAsyncDisposable
         // Counted first, without allocating: most sweeps end here (review Minor 3).
         int activeCount = 0, gapped = 0;
         foreach (var (loopId, t) in _loops)
-            if (Active(loopId))
+            if (Active(loopId) && t.Gap is not { Split: true })
             {
                 activeCount++;
                 if (t.Gap is not null) gapped++;
@@ -311,7 +372,7 @@ public sealed class GapDetector : IAsyncDisposable
         var need = Need(activeCount);
         if (activeCount < MinLoopsForSourceWide || gapped < need) return;
 
-        var active = _loops.Where(kv => Active(kv.Key)).ToList();
+        var active = _loops.Where(kv => Active(kv.Key) && kv.Value.Gap is not { Split: true }).ToList();
         var silent = active.Where(kv => kv.Value.Gap is not null).OrderBy(kv => kv.Value.Gap!.OpenedWallMs).ToList();
         var (from, count) = DensestWindow(silent, kv => kv.Value.Gap!.OpenedWallMs);
         if (count < need) return;
@@ -387,6 +448,7 @@ public sealed class GapDetector : IAsyncDisposable
     /// <summary>Writes what is still queued (at most 5 s): a planned stop loses nothing, and says so when it does.</summary>
     public async ValueTask DisposeAsync()
     {
+        Disposed?.Invoke(this);
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));

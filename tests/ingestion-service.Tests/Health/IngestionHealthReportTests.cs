@@ -17,11 +17,12 @@ public class IngestionHealthReportTests
         public ActiveRunInfo? Active = new(Guid.Parse("11111111-1111-1111-1111-111111111111"), "LOADING", "MANUAL",
             "2026-11-27T00:00:00.000Z", "2026-11-28T00:00:00.000Z", 3, 100, 90, 10, "2026-11-28T09:55:00.000Z");
         public bool Throw;
+        public IReadOnlyList<Traverse.IngestionService.Backfill.Gaps.SourceWideStatus>? SourceWide;
         public ActiveRunInfo? ActiveRun() => Throw ? throw new InvalidOperationException("boom") : Active;
         public RetryCounters OtRetries() => new(4, 1);
         public LateRoutingLive Late() => new(true, 1, T0.AddMinutes(-5), 42, 20_000,
             new Dictionary<string, double> { ["routed"] = 40, ["too_old"] = 2, ["buffer_full"] = 0 });
-        public GapsLive Gaps() => new(true, false, T0.AddMinutes(-3), null, T0.AddHours(-9), "3 gap row(s) recorded");
+        public GapsLive Gaps() => new(true, false, T0.AddMinutes(-3), null, T0.AddHours(-9), "3 gap row(s) recorded", SourceWide);
     }
 
     private sealed class FakeDb : IHealthDbReader
@@ -163,5 +164,28 @@ public class IngestionHealthReportTests
 
         j.GetProperty("backfill").GetProperty("error").GetString().Should().NotBeNullOrEmpty();
         j.GetProperty("gaps").GetProperty("detectorEnabled").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Gaps_part_lists_the_open_source_wide_gap_of_each_source()
+    {
+        var live = new FakeLive
+        {
+            SourceWide = new[] { new Traverse.IngestionService.Backfill.Gaps.SourceWideStatus("plant-a", T0.AddHours(-3), 10, 3, 9,
+                T0.AddMinutes(-10), 20) },
+        };
+        var j = Json(await new Rig(live).Report.BuildAsync(default));
+
+        var e = j.GetProperty("gaps").GetProperty("sourceWide").EnumerateArray().Single();
+        e.GetProperty("source").GetString().Should().Be("plant-a");
+        e.GetProperty("members").GetInt32().Should().Be(10);
+        e.GetProperty("recovered").GetInt32().Should().Be(3);
+        e.GetProperty("needed").GetInt32().Should().Be(9);
+        e.GetProperty("minutesUntilStall").GetDouble().Should().Be(20);
+        e.TryGetProperty("start", out _).Should().BeTrue();
+        e.TryGetProperty("lastRecoveryAt", out _).Should().BeTrue();
+
+        (await new Rig().Report.BuildAsync(default)).Gaps.Should().BeAssignableTo<IDictionary<string, object?>>()
+            .Which["sourceWide"].Should().BeAssignableTo<System.Collections.IEnumerable>().Which.Cast<object>().Should().BeEmpty();
     }
 }
