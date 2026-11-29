@@ -149,6 +149,7 @@ public class RecalcSeriesCacheTest {
         assertEquals("FIC-101", c.get("PIC-202"));
         assertEquals("a loop whose only peer is outside the run is alone", "LIC-303", c.get("LIC-303"));
         assertEquals("a loop without links is alone", "LIC-404", c.get("LIC-404"));
-        assertEquals("FIC-101", new RecalcGrouping.Key(c).getKey("PIC-202"));
+        RecalcGrouping.ComponentNumber route = new RecalcGrouping.ComponentNumber(RecalcGrouping.numbers(c));
+        assertEquals("one routing number for the component", route.getKey("FIC-101"), route.getKey("PIC-202"));
     }
 }

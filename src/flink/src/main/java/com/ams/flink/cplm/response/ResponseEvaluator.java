@@ -103,7 +103,7 @@ public final class ResponseEvaluator implements Serializable {
         a.outputs.put("path_id", c.event.pathId);
         a.outputs.put("path_reason", c.pathReason);
         a.outputs.put("u_applied_available", c.uAppliedAvailable);
-        boolean censored = "CENSORED".equals(c.event.captureState) || "REJECTED".equals(c.event.captureState);
+        boolean censored = censored(c);
         g.eligibility = c.uAppliedAvailable ? "ELIGIBLE" : "LIMITED";
         // v2.5 (2G.1, NR-016): the sample grid bounds the dead time this event can resolve
         double gridS = medianStep(c.data.t);
@@ -323,8 +323,25 @@ public final class ResponseEvaluator implements Serializable {
         if (report != null && priorHoldout != null && est != null && est.best() != null) {
             artifacts.addAll(modelCheckEvidence(g.methodRunId, c.event.pathId, est.best(), residuals, priorHoldout, priorU0, start));
         }
-        EventDataset holdout = !censored && c.uAppliedAvailable ? c.data : null;
-        return new Outcome(g, artifacts, holdout, c.u0);
+        return new Outcome(g, artifacts, holdoutCandidate(c), c.u0);
+    }
+
+    /**
+     * The capture ended CENSORED or REJECTED (subgate B) - not the evaluation's own censoring (a fit over its budget). Such an
+     * event is never estimated (estimator null), so its result never reads the prior holdout (subgate E, the band evidence).
+     */
+    public static boolean censored(ResponseCapture.Closed c) {
+        return "CENSORED".equals(c.event.captureState) || "REJECTED".equals(c.event.captureState);
+    }
+
+    /**
+     * The dataset a closed event leaves as its loop's next validation holdout ({@link Outcome#holdoutCandidate}, with
+     * {@code c.u0}): its own samples, when the capture was not censored and the applied input is known; else null (the held
+     * one stays). It depends on the capture alone, never on the fit - CHG-239 (Task 3.7): the bounded replay skips the
+     * evaluation of an event it does not send and still holds this, so the events it does evaluate see the holdout live saw.
+     */
+    public static EventDataset holdoutCandidate(ResponseCapture.Closed c) {
+        return !censored(c) && c.uAppliedAvailable ? c.data : null;
     }
 
     /**

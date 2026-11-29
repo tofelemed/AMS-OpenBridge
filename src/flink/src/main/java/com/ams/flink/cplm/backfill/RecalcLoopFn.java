@@ -95,7 +95,8 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
      * is stamped for the gate-results topic, as the live fusion job builds its evidence before the verdict leaves.
      * CHG-235: the condition events of the recalculated range to {@code conditions} as the walk's condition replay gives
      * them ({@link RecalcConditions}), then the System Response events of the range to {@code responses}
-     * ({@link RecalcResponse}: the live Response job's step replayed over the walk's samples).
+     * ({@link RecalcResponse}: the live Response job's step replayed over the walk's samples; CHG-239 (3.7) with the run's
+     * gap only the events around it are sent and fitted - response_events_evaluated on the log line counts the fits).
      */
     public void recalculate(String loopId, Consumer<String> rows, Consumer<String> evidence, Consumer<String> responses,
                             Consumer<String> conditions) throws Exception {
@@ -137,12 +138,14 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
         List<CplmNormalizedSample> warmup = responsePrefix(plan, historian, loopId, in.gridSeconds);
         readNs += System.nanoTime() - w0;                               // the response warm-up read is a read
         long r0 = System.nanoTime();
-        int responseEvents = RecalcResponse.replay(plan, loopId, warmup, replayed, in.profile.get(), responses, (event, result, emit) -> { });
-        long responseNs = System.nanoTime() - r0;
+        RecalcResponse.Counts responded = RecalcResponse.replay(plan, loopId, warmup, replayed, in.profile.get(), responses,
+                (event, result, emit) -> { });
+        long responseNs = System.nanoTime() - r0;                        // response_ms: the whole replay (capture and fits)
         System.out.println("CPLM_BACKFILL_RECALC_LOOP run=" + plan.analysisRunId + " loop=" + loopId + " samples=" + in.own.size()
                 + " peers=" + in.peers.size() + " emitted=" + emitted[0] + " quality_assumed=" + emitted[4] + " evidence_sets=" + emitted[1]
                 + " evidence_records=" + emitted[2] + " condition_events=" + emitted[3] + " response_warmup_samples=" + warmup.size()
-                + " response_events=" + responseEvents + " ms=" + (System.currentTimeMillis() - started)
+                + " response_events=" + responded.sent + " response_events_evaluated=" + responded.evaluated
+                + " ms=" + (System.currentTimeMillis() - started)
                 + " read_ms=" + readNs / 1_000_000L + " walk_ms=" + walkNs / 1_000_000L + " evidence_ms=" + evidenceNs[0] / 1_000_000L
                 + " response_ms=" + responseNs / 1_000_000L + " cache_hits=" + (cache.hits() - hits0)
                 + " cache_misses=" + (cache.misses() - misses0));
@@ -151,7 +154,8 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
     /**
      * CHG-235 (ruling on concern 1): the loop's samples of [read-from - response warm-up, read-from), for the System Response
      * replay only - valid, time order, each timestamp once (the walk's memory rule); empty when the warm-up is 0. Read after
-     * the walk, with its own row limit.
+     * the walk, with its own row limit. CHG-239 (Task 3.7): read with the run's gap too - the capture runs over the same
+     * stream as without it (variant b, see {@link RecalcResponse}), so every event of W comes out as the full replay's.
      */
     static List<CplmNormalizedSample> responsePrefix(RecalcPlan plan, EvaluationSources.Historian historian, String loopId,
                                                      int gridSeconds) throws Exception {

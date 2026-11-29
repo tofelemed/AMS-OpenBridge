@@ -54,6 +54,8 @@ import java.util.Set;
  * {@link LiveTopics}); {@code --evidence-topic} (default the live one; any other live topic is refused); the live Response job's
  * own settings ({@code --g12-*}, {@code --response-capture-modes}; absent = its defaults, which the plant runs); and
  * {@code --response-warmup-ms} (default that job's longest capture), read before read-from by the response replay only.
+ * CHG-239 (Task 3.7, option A), optional: {@code --gap-from-ms} / {@code --gap-to-ms}, the backfill run's loaded range
+ * (cplm-api 6.2i), both or neither - see {@link #gapGiven}.
  */
 public final class RecalcPlan implements Serializable {
     private static final long serialVersionUID = 1L;
@@ -128,6 +130,17 @@ public final class RecalcPlan implements Serializable {
      * (the behaviour before 3.6). Default 4. See {@link RecalcSeriesCache}, {@link RecalcGrouping}.
      */
     public final int seriesCache;
+    /**
+     * CHG-239 (Task 3.7, option A): whether the run's loaded range came ({@code --gap-from-ms} / {@code --gap-to-ms}: the
+     * backfill run event's from_ms / to_ms, the same for every part of the run). With it the System Response replay sends,
+     * and fits, only the events whose step lies in W = [gap from - response warm-up, gap to + response warm-up] ∩
+     * [first mark - 24 h, last mark] ({@link #responseEventsFromMs}, {@link #responseEventsToMs}), plus the first event after
+     * W that leaves a holdout (RecalcResponse.Selection) - the live job stored every other one. Without it (an older
+     * cplm-api) the replay sends and fits as before.
+     */
+    public final boolean gapGiven;
+    /** CHG-239 (3.7): the run's loaded range in ms; 0 / 0 without {@link #gapGiven}. */
+    public final long gapFromMs, gapToMs;
     /** loop|kind -> [from, to] mark ranges; null = every mark. */
     private final Map<String, List<long[]>> targets;
     private final String rootPrefixFallback;
@@ -163,6 +176,10 @@ public final class RecalcPlan implements Serializable {
         evidenceTopic = p.get("evidence-topic", CplmTopics.GATE_EVIDENCE);
         responseConfig = ResponseJobConfig.fromArgs(responseArgs(p));
         responseWarmupMs = responseWarmup(p, Math.round(responseConfig.maxCaptureS * 1000));
+        long[] gap = gap(p);
+        gapGiven = gap != null;
+        gapFromMs = gapGiven ? gap[0] : 0;
+        gapToMs = gapGiven ? gap[1] : 0;
         // ruling 28 Nov + final review C: each output on its own topic - never one the live stack uses, nor another
         // backfill path's; the evidence goes to the live evidence topic (no live Flink job reads it) or a non-live one
         LiveTopics.refuse("--response-backfill-topic", responseBackfillTopic, Collections.singleton(CplmTopics.RESPONSE_RESULTS_BACKFILL));
@@ -214,6 +231,34 @@ public final class RecalcPlan implements Serializable {
             throw new IllegalArgumentException("--response-warmup-ms '" + v + "' is not a whole number of milliseconds", e);
         }
         if (ms < 0) throw new IllegalArgumentException("--response-warmup-ms " + ms + " must not be negative");
+        return ms;
+    }
+
+    /**
+     * CHG-239 (3.7): --gap-from-ms / --gap-to-ms, whole milliseconds, not negative, to not before from; null when neither
+     * came. One alone fails the run: half a range would silently narrow (or widen) what is recalculated.
+     */
+    private static long[] gap(ParameterTool p) {
+        boolean from = p.has("gap-from-ms"), to = p.has("gap-to-ms");
+        if (!from && !to) return null;
+        if (from != to) {
+            throw new IllegalArgumentException("--" + (from ? "gap-to-ms" : "gap-from-ms") + " is missing: --gap-from-ms and"
+                    + " --gap-to-ms come together (the backfill run's loaded range) or not at all");
+        }
+        long f = wholeMs(p, "gap-from-ms"), t = wholeMs(p, "gap-to-ms");
+        if (t < f) throw new IllegalArgumentException("--gap-to-ms " + t + " is before --gap-from-ms " + f);
+        return new long[]{f, t};
+    }
+
+    private static long wholeMs(ParameterTool p, String name) {
+        String v = p.get(name);
+        long ms;
+        try {
+            ms = Long.parseLong(v == null ? "" : v.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("--" + name + " '" + v + "' is not a whole number of milliseconds", e);
+        }
+        if (ms < 0) throw new IllegalArgumentException("--" + name + " " + ms + " must not be negative");
         return ms;
     }
 
@@ -318,6 +363,16 @@ public final class RecalcPlan implements Serializable {
     /** CHG-235 (ruling on concern 1): where the System Response replay starts reading - read-from less its warm-up. */
     public long responseReadFromMs() {
         return readFromMs - responseWarmupMs;
+    }
+
+    /** CHG-239 (3.7): W's start - the earliest step whose System Response event is sent; {@link #eventsFromMs} without a gap. */
+    public long responseEventsFromMs() {
+        return gapGiven ? Math.max(eventsFromMs(), gapFromMs - responseWarmupMs) : eventsFromMs();
+    }
+
+    /** CHG-239 (3.7): W's end - the latest step whose System Response event is sent; the last mark without a gap. */
+    public long responseEventsToMs() {
+        return gapGiven ? Math.min(lastMarkMs, gapToMs + responseWarmupMs) : lastMarkMs;
     }
 
     /** The first mark the walk computes: the first 15-minute mark with a full day of the read behind it. */

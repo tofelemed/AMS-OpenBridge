@@ -11,6 +11,7 @@ import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.ObjectMap
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * CHG-235 (data-gap backfill, Task 4.2 Part A): the live Response job's per-loop step outside a keyed operator, for the
@@ -26,12 +27,15 @@ import java.util.List;
  * One difference, by design: a result's emitted_at_ms is the closing sample's event time - the instant the live operator
  * would have evaluated it had the sample arrived on time (live: its processing time) - so a re-run gives the same result.
  * The evidence artifacts the live job also emits are not kept here.
+ * CHG-239 (Task 3.7): {@link #evaluateOnly} limits the evaluation (the G12 fit) to the closed events that pass a test; any
+ * other closes with its result null and still leaves its holdout ({@link ResponseEvaluator#holdoutCandidate}: the capture
+ * alone decides it), so every evaluated event sees the holdout the full replay gives it. The capture runs on every sample.
  */
 public final class BoundedResponseReplay {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(BoundedResponseReplay.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** One closed capture and its result, evaluated as live evaluates it. */
+    /** One closed capture and its result, evaluated as live evaluates it; the result is null when it was not evaluated. */
     public static final class Event {
         public final ResponseEvent event;
         public final G12Result result;
@@ -50,12 +54,24 @@ public final class BoundedResponseReplay {
     private Double holdoutU0;
     /** Samples the capture ignored (a duplicate or late time) and captures reset after a poisoned state - live counts these too. */
     public long droppedSamples, captureResets;
+    /** CHG-239 (3.7): closed events evaluated (G12 fits run). */
+    public long evaluated;
+    private Predicate<ResponseCapture.Closed> evaluateIf = closed -> true;
 
     /** {@code cfg}: the live Response job's settings (its --g12-* arguments); purpose and run id go on every result. */
     public BoundedResponseReplay(ResponseJobConfig cfg, String purpose, String analysisRunId) {
         this.live = new CplmResponseAnalysisJob.ResponseProcessFunction(cfg, purpose, analysisRunId);
         this.purpose = purpose;
         this.analysisRunId = analysisRunId;
+    }
+
+    /**
+     * CHG-239 (3.7): evaluate only the closed events that pass {@code test}; default every one. The test sees each closed
+     * event once, in closing order (the order the holdout follows), so it may keep state.
+     */
+    public BoundedResponseReplay evaluateOnly(Predicate<ResponseCapture.Closed> test) {
+        this.evaluateIf = test;
+        return this;
     }
 
     /** One sample, its {@code resolvedProfile} set as the live profile join sets it; the events it closed (usually none). */
@@ -77,6 +93,16 @@ public final class BoundedResponseReplay {
         List<Event> out = closedNow.isEmpty() ? Collections.<Event>emptyList() : new ArrayList<>(closedNow.size());
         ResponseEvaluator evaluator = closedNow.isEmpty() ? null : live.evaluatorFor(cfg);
         for (ResponseCapture.Closed closed : closedNow) {
+            if (!evaluateIf.test(closed)) {
+                EventDataset next = ResponseEvaluator.holdoutCandidate(closed);   // what evaluate() would have held, without the fit
+                if (next != null) {
+                    holdout = next;
+                    holdoutU0 = closed.u0;
+                }
+                out.add(new Event(closed.event, null));
+                continue;
+            }
+            evaluated++;
             ModelFamily family = CplmResponseAnalysisJob.ResponseProcessFunction.familyFor(s);
             CentumTuning tuning = CentumTuning.of(closed.tuningAtT0, cfg);
             ControllerSnapshot controller = tuning == null ? ControllerSnapshot.unknown() : tuning.snapshot;

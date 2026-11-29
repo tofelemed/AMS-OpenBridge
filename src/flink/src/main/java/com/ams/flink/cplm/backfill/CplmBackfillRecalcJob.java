@@ -17,6 +17,7 @@ import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiFunction;
 
 /**
@@ -86,6 +87,11 @@ public final class CplmBackfillRecalcJob {
                 + " events_from=" + plan.eventsFromMs() + " warmup_s=" + (plan.eventsFromMs() - plan.readFromMs) / 1000
                 + " response_read_from=" + plan.responseReadFromMs() + " response_warmup_s=" + plan.responseWarmupMs / 1000
                 + " response_settings=" + plan.responseConfig.bundleHash());
+        // CHG-239 (3.7): with the run's gap only the System Response events whose step lies in W are sent and fitted
+        System.out.println("CPLM_BACKFILL_RESPONSE_WINDOW run=" + plan.analysisRunId
+                + (plan.gapGiven ? " gap_from=" + plan.gapFromMs + " gap_to=" + plan.gapToMs : " gap=none")
+                + " events_from=" + plan.responseEventsFromMs() + " events_to=" + plan.responseEventsToMs()
+                + (plan.responseEventsFromMs() > plan.responseEventsToMs() ? " empty=true" : ""));
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         SingleOutputStreamOperator<String> recalculated = build(env, plan, updates,
@@ -119,21 +125,38 @@ public final class CplmBackfillRecalcJob {
     /** The job graph up to the sinks (a test collects it): BATCH, the run's loops spread over the subtasks; the gate rows. */
     public static SingleOutputStreamOperator<String> build(StreamExecutionEnvironment env, RecalcPlan plan, List<String> parameterUpdates,
                                                            EvaluationSources.Historian historian) {
-        env.setRuntimeMode(RuntimeExecutionMode.BATCH);
-        env.setParallelism(plan.parallelism);
-        DataStream<String> loops = env.fromCollection(plan.loopIds(), Types.STRING)
-                .name("cplm-backfill-loops")
-                .uid("cplm-backfill-loops");
-        // CHG-239 (3.6): with a series cache, linked loops share a subtask (one component per key, processed one after
-        // another in BATCH) so a peer's series is read once; --series-cache 0 keeps the plain spread of before
-        DataStream<String> routed = plan.seriesCache > 0
-                ? loops.keyBy(new RecalcGrouping.Key(RecalcGrouping.components(plan, CplmParameterUpdateReader.lookupFrom(parameterUpdates))))
-                : loops.rebalance();
-        return routed
+        return loops(env, plan, parameterUpdates)
                 .process(new RecalcLoopFn(plan, parameterUpdates, historian))
                 .returns(Types.STRING)
                 .name("cplm-backfill-recalculate")
-                .uid("cplm-backfill-recalculate");
+                .uid("cplm-backfill-recalculate")
+                // CHG-239 (3.7 test run): set on the operator itself - in BATCH, Flink 1.18's adaptive batch scheduler derives the
+                // parallelism of an operator without one from its input volume (a short list of loop ids: 1), so env.setParallelism
+                // alone left the whole run on one subtask whatever --parallelism said
+                .setParallelism(plan.parallelism);
+    }
+
+    /**
+     * The run's loops routed to the subtasks (BATCH, --parallelism). CHG-239 (3.6): with a series cache, linked loops share a
+     * subtask, back to back, so a peer's series is read once; 3.6 review (Important 1): the components are numbered largest
+     * first and dealt out by number modulo the subtasks, from one source emitting them in that order - even and deterministic
+     * (keyBy's hash spread a few loops at random). --series-cache 0 keeps the plain rebalance of before.
+     */
+    static DataStream<String> loops(StreamExecutionEnvironment env, RecalcPlan plan, List<String> parameterUpdates) {
+        env.setRuntimeMode(RuntimeExecutionMode.BATCH);
+        env.setParallelism(plan.parallelism);
+        if (plan.seriesCache <= 0) {
+            return env.fromCollection(plan.loopIds(), Types.STRING)
+                    .name("cplm-backfill-loops")
+                    .uid("cplm-backfill-loops")
+                    .rebalance();
+        }
+        Map<String, String> componentOf = RecalcGrouping.components(plan, CplmParameterUpdateReader.lookupFrom(parameterUpdates));
+        return env.fromCollection(RecalcGrouping.ordered(componentOf), Types.STRING)
+                .name("cplm-backfill-loops")
+                .uid("cplm-backfill-loops")
+                .setParallelism(1)                                  // one emitter: each subtask receives its components in order
+                .partitionCustom(new RecalcGrouping.Deal(), new RecalcGrouping.ComponentNumber(RecalcGrouping.numbers(componentOf)));
     }
 
     /** CHG-232 (3.2b): the boundary evidence records of a built graph ({@link RecalcLoopFn#EVIDENCE}). */
