@@ -217,7 +217,8 @@ public sealed partial class CplmRecomputeService : ICplmRecomputeService
         // (source is part of the upsert key, so they never overwrite each other).
         var args = backfill is not null
             ? BackfillArgs(backfill.Segment, analysisRunId, _brokers, _historianPrefix, backfill.Parallelism, EvidenceClock(_config),
-                backfill.Plan.WindowKinds, backfill.Plan.EvidenceEnabled)
+                backfill.Plan.WindowKinds, backfill.Plan.EvidenceEnabled,
+                int.TryParse(_config["Cplm:Backfill:SeriesCache"], out var cache) ? cache : BackfillRecalcOptions.DefaultSeriesCache)
             : string.Join(' ',
             "--input-topic", _options.SamplesTopic,
             "--output-topic", _options.GateResultsTopic,

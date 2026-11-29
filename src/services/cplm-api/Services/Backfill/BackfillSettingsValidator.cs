@@ -9,7 +9,7 @@ namespace Traverse.CplmApi.Services.Backfill;
 /// </summary>
 public sealed class BackfillSettingsValidator : IValidateOptions<CplmRecomputeOptions>, IValidateOptions<BackfillRecalcOptions>
 {
-    public const int MaxParallelism = 8, MaxMarkHours = 168, MaxLoops = 500;
+    public const int MaxParallelism = 8, MaxMarkHours = 168, MaxLoops = 500, MaxSeriesCache = 32;
 
     public ValidateOptionsResult Validate(string? name, CplmRecomputeOptions o) =>
         o.BackfillParallelism is >= 1 and <= MaxParallelism ? ValidateOptionsResult.Success
@@ -22,6 +22,8 @@ public sealed class BackfillSettingsValidator : IValidateOptions<CplmRecomputeOp
             errors.Add($"Cplm:Backfill:MaxMarkHoursPerJob is {o.MaxMarkHoursPerJob}; it must be a whole number of hours, 1 to {MaxMarkHours}.");
         if (o.MaxLoopsPerJob is < 0 or > MaxLoops)
             errors.Add($"Cplm:Backfill:MaxLoopsPerJob is {o.MaxLoopsPerJob}; it must be 0 (no limit) or 1 to {MaxLoops}.");
+        if (o.SeriesCache is < 0 or > MaxSeriesCache)
+            errors.Add($"Cplm:Backfill:SeriesCache is {o.SeriesCache}; it must be 0 (off) to {MaxSeriesCache}.");
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
     }
 }

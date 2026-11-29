@@ -101,6 +101,9 @@ public sealed record BackfillRecalcPlan(BackfillRunInfo Info, IReadOnlyList<Back
     /// <summary>CHG-239: false = the jobs run with <c>--evidence-emit none</c>; written on every part and the queue marker so a
     /// re-plan keeps what the first part used.</summary>
     public bool EvidenceEnabled { get; init; } = true;
+    /// <summary>6.2g: the loop ids of every batch, per segment index, as cut; written on every part and the queue marker (key
+    /// <c>peer_batches</c>) so a re-plan cuts the same parts. Null = the sorted 6.2d cut (a plan of the old release): no marker.</summary>
+    public IReadOnlyDictionary<int, IReadOnlyList<IReadOnlyList<string>>>? BatchesBySegment { get; init; }
 }
 
 /// <summary>The analysis_run.manifest keys a BACKFILL run is written with (CplmRecomputeService.BackfillManifest) and read
@@ -118,6 +121,8 @@ public static class BackfillManifestKeys
     /// <summary>CHG-239 (6.2f): whether the part's job emits evidence (Cplm:Backfill:EvidenceEnabled when planned); a manifest
     /// without it was planned before the switch existed (evidence on).</summary>
     public const string EvidenceEnabled = "evidence_enabled";
+    /// <summary>CHG-239 (6.2g): {segment: [[loop ids of batch 0], [batch 1], ...]}; absent = planned by the old release (sorted cut).</summary>
+    public const string PeerBatches = "peer_batches";
     public const string BackfillLoopIds = "backfill_loop_ids";
     public const string FromMs = "from_ms";
     public const string ToMs = "to_ms";
@@ -150,6 +155,8 @@ public sealed record BackfillRunRow(Guid AnalysisRunId, string State, string? Fl
     public int? MaxLoopsPerJob { get; init; }
     /// <summary>CHG-239: the evidence switch the backfill was planned with; null = the manifest records none (evidence on).</summary>
     public bool? EvidenceEnabled { get; init; }
+    /// <summary>6.2g: the batches the backfill was cut into (<see cref="BackfillManifestKeys.PeerBatches"/>); null = none recorded.</summary>
+    public IReadOnlyDictionary<int, IReadOnlyList<IReadOnlyList<string>>>? PeerBatches { get; init; }
     /// <summary>The submission this run is (BackfillRecalcSegment.Part).</summary>
     public (int Segment, int Chunk) Part => (Segment, Chunk);
     /// <summary>The segment's planned target window ends (written at submission; deterministic).</summary>

@@ -1468,6 +1468,8 @@ services:
       Cplm__Backfill__MaxMarkHoursPerJob: ${CPLM_BACKFILL_MAX_MARK_HOURS:-48}
       Cplm__Backfill__MaxLoopsPerJob: ${CPLM_BACKFILL_MAX_LOOPS_PER_JOB:-20}
       Cplm__Backfill__EvidenceEnabled: ${CPLM_BACKFILL_EVIDENCE:-true}
+      # CHG-239 (6.2g): decoded historian series one recalculation subtask keeps (job --series-cache), 0 = off, 0 to 32
+      Cplm__Backfill__SeriesCache: ${CPLM_BACKFILL_SERIES_CACHE:-4}
       # Platform auth (RBAC): validate RS256 tokens from auth-service; X-Service-Key authenticates
       # internal service-to-service calls that carry no user token.
       Auth__JwksUrl:   http://auth-service:3002/api/auth/.well-known/jwks.json

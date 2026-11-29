@@ -21,6 +21,10 @@ public class FakeBackfillStore : IBackfillRecalcStore
     public HashSet<Guid> Closed { get; } = new();
     public List<UpdatedGateWindow> Updated { get; } = new();
     public List<(DateOnly Day, Guid RunId)> Invalidated { get; } = new();
+    /// <summary>cpm.loop_link rows (from, to): peers for the loop batches (Task 6.2g).</summary>
+    public List<(string From, string To)> Links { get; } = new();
+    public Task<BackfillLoopLinks> LinksAsync(IReadOnlyList<string> loopIds, CancellationToken ct) =>
+        Task.FromResult(new BackfillLoopLinks(Links.Where(l => loopIds.Contains(l.From) || loopIds.Contains(l.To)).ToList()));
 
     public Task<IReadOnlyList<BackfillLoop>> LoopsAsync(IReadOnlyList<string> loopIds, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<BackfillLoop>>(Loops.Where(l => loopIds.Contains(l.LoopId)).ToList());

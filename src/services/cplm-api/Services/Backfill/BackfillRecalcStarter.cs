@@ -44,7 +44,8 @@ public sealed class BackfillRecalcStarter
     /// (BackfillManifestKeys.MaxLoopsPerJob; 0 = none): a replan cuts the same parts whatever the setting is now. Null = a new
     /// backfill: the current Cplm:Backfill:MaxLoopsPerJob.</summary>
     public async Task<BackfillRecalcPlan> PlanAsync(BackfillRunInfo info, CancellationToken ct, int? recordedMaxLoopsPerJob = null,
-        bool? recordedEvidenceEnabled = null)
+        bool? recordedEvidenceEnabled = null, IReadOnlyDictionary<int, IReadOnlyList<IReadOnlyList<string>>>? recordedBatches = null,
+        bool legacyBatching = false)
     {
         var maxLoops = recordedMaxLoopsPerJob ?? _maxLoopsPerJob;
         var evidence = recordedEvidenceEnabled ?? _evidenceEnabled;   // CHG-239: a replan keeps the first part's state
@@ -57,12 +58,23 @@ public sealed class BackfillRecalcStarter
         var ids = loops.Select(l => l.LoopId).ToList();
         var p = ids.Count == 0 ? 0 : await _store.PersistenceWindowsAsync(ids, ct);
         var window = BackfillRecalcPlanner.Window(info.FromMs, info.ToMs, info.PlanAtMs, p);
+        // 6.2g: linked loops share a job. A backfill the old release planned keeps its sorted cut (legacyBatching); one planned
+        // by this release reads its recorded batches back, so changed links never move a loop to another part
+        var links = !legacyBatching && recordedBatches is null && ids.Count > 0 && !window.HistorianOnly && !window.Empty
+            ? await _store.LinksAsync(ids, ct) : BackfillLoopLinks.None;
+        var batching = legacyBatching ? null
+            : new BackfillBatchingInput(links, recordedBatches, msg => _logger.LogWarning("Backfill {Backfill}: {Message}", info.BackfillId, msg));
         if (window.HistorianOnly || window.Empty || ids.Count == 0)
             return BackfillRecalcPlanner.Plan(info, loops, p, BackfillBundleHistory.None, Array.Empty<StoredGateWindow>(), _windowKinds,
-                _maxMarkHoursPerJob, maxLoops, evidence);
+                _maxMarkHoursPerJob, maxLoops, evidence, batching);
         var bundles = await _store.BundlesAsync(loops.Select(l => l.Site).Distinct(StringComparer.Ordinal).ToList(), window.LastMarkMs, ct);
         var stored = await _store.StoredWindowsAsync(ids, _windowKinds, window.FirstMarkMs, window.LastMarkMs, ct);
-        return BackfillRecalcPlanner.Plan(info, loops, p, bundles, stored, _windowKinds, _maxMarkHoursPerJob, maxLoops, evidence);
+        var plan = BackfillRecalcPlanner.Plan(info, loops, p, bundles, stored, _windowKinds, _maxMarkHoursPerJob, maxLoops, evidence, batching);
+        if (links.Pairs.Count > 0)
+            _logger.LogInformation("Backfill {Backfill}: {Loops} loop(s) in {Components} linked group(s) cut into {Batches} batch(es) over {Segments} segment(s), at most {Max} loop(s) per job",
+                info.BackfillId, ids.Count, BackfillLoopBatching.Components(loops, links).Count,
+                plan.BatchesBySegment?.Values.Sum(v => v.Count) ?? 0, plan.BatchesBySegment?.Count ?? 0, maxLoops);
+        return plan;
     }
 
     /// <summary>Submits the first (segment, chunk) with work that has no run yet; null when none is left. A refused submission

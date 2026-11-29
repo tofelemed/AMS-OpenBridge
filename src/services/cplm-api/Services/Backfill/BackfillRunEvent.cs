@@ -129,6 +129,11 @@ public sealed class BackfillRecalcOptions
     /// </summary>
     public bool EvidenceEnabled { get; set; } = true;
 
+    public const int DefaultSeriesCache = 4;
+    /// <summary>CHG-239 (Task 3.6, 6.2g): <c>--series-cache</c>, how many decoded historian series one subtask keeps so a series
+    /// read for one loop serves its linked loops too (0 = off). Costs up to N + 1 decoded series per subtask on the heap.</summary>
+    public int SeriesCache { get; set; } = DefaultSeriesCache;
+
     /// <summary><see cref="WindowKinds"/> parsed (shortest first).</summary>
     public IReadOnlyList<string> Kinds => ParseWindowKinds(WindowKinds);
 

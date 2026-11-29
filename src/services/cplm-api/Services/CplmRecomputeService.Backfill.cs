@@ -54,7 +54,7 @@ public sealed partial class CplmRecomputeService
     /// 12h,24h), always sent, so a run with every mark targeted (no --targets-b64) calculates exactly the planned kinds.
     /// </summary>
     internal static string BackfillArgs(BackfillRecalcSegment segment, Guid analysisRunId, string brokers, string? historianPrefix, int parallelism,
-        BackfillEvidenceClock evidence, IReadOnlyList<string>? fuseWindowKinds = null, bool evidenceEnabled = true)
+        BackfillEvidenceClock evidence, IReadOnlyList<string>? fuseWindowKinds = null, bool evidenceEnabled = true, int seriesCache = 4)
     {
         var args = new List<string>
         {
@@ -84,6 +84,7 @@ public sealed partial class CplmRecomputeService
         // only (RecalcPlan; mode NONE emits nothing), so leaving it in changes nothing else.
         if (!evidenceEnabled) args.AddRange(new[] { "--evidence-emit", "none" });
         args.AddRange(new[] { "--fuse-window-kinds", string.Join(',', fuseWindowKinds is { Count: > 0 } k ? k : BackfillRecalcPlanner.DefaultWindowKinds) });
+        args.AddRange(new[] { "--series-cache", seriesCache.ToString(CultureInfo.InvariantCulture) });   // CHG-239 (3.6): decoded series kept per subtask
         args.AddRange(new[] { "--parallelism", parallelism.ToString(CultureInfo.InvariantCulture), "--brokers", brokers });
         return string.Join(' ', args);
     }
@@ -112,6 +113,7 @@ public sealed partial class CplmRecomputeService
             [BackfillManifestKeys.Chunk] = segment.Chunk,
             [BackfillManifestKeys.MaxLoopsPerJob] = plan.MaxLoopsPerJob,
             [BackfillManifestKeys.EvidenceEnabled] = plan.EvidenceEnabled,
+            [BackfillManifestKeys.PeerBatches] = plan.BatchesBySegment,
             [BackfillManifestKeys.BackfillLoopIds] = plan.Info.LoopIds,
             [BackfillManifestKeys.FromMs] = plan.Info.FromMs,
             [BackfillManifestKeys.ToMs] = plan.Info.ToMs,

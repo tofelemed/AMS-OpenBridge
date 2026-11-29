@@ -12,6 +12,8 @@ public interface IBackfillRecalcStore
     Task<IReadOnlyList<BackfillLoop>> LoopsAsync(IReadOnlyList<string> loopIds, CancellationToken ct);
     /// <summary>The largest persistenceWindows the loops' newest live results carry (0 when none says).</summary>
     Task<int> PersistenceWindowsAsync(IReadOnlyList<string> loopIds, CancellationToken ct);
+    /// <summary>6.2g: the loops' peer links (cpm.loop_link, the registry's definition), so linked loops share a job.</summary>
+    Task<BackfillLoopLinks> LinksAsync(IReadOnlyList<string> loopIds, CancellationToken ct);
     Task<BackfillBundleHistory> BundlesAsync(IReadOnlyCollection<string> sites, long untilMs, CancellationToken ct);
     /// <summary>The stored LIVE windows of the fused kinds (<paramref name="windowKinds"/>) in the range.</summary>
     Task<IReadOnlyList<StoredGateWindow>> StoredWindowsAsync(IReadOnlyList<string> loopIds, IReadOnlyList<string> windowKinds,
@@ -48,6 +50,15 @@ public sealed class BackfillRecalcStore : IBackfillRecalcStore
         var rows = await conn.QueryAsync(new CommandDefinition(BackfillRecalcSql.Loops, new { ids = loopIds.ToArray() }, cancellationToken: ct));
         return rows.Select(r => new BackfillLoop((string)r.loop_id, (string)r.site, (string)r.loop_type, (Guid?)r.asset_id))
             .OrderBy(l => l.LoopId, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>The links of <paramref name="loopIds"/> in the registry's own peer definition (CpmLoopRegistryService.PeerLinksSql).</summary>
+    public async Task<BackfillLoopLinks> LinksAsync(IReadOnlyList<string> loopIds, CancellationToken ct)
+    {
+        await using var conn = await _db.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<(string Loop, string Peer)>(new CommandDefinition(CpmLoopRegistryService.PeerLinksSql,
+            new { ids = loopIds.ToArray() }, cancellationToken: ct));
+        return new BackfillLoopLinks(rows.Select(r => (r.Loop, r.Peer)).ToList());
     }
 
     public async Task<int> PersistenceWindowsAsync(IReadOnlyList<string> loopIds, CancellationToken ct)
@@ -154,6 +165,14 @@ public sealed class BackfillRecalcStore : IBackfillRecalcStore
     }
 
     /// <summary>A BACKFILL analysis_run row read back (null when its manifest does not name a backfill).</summary>
+    private static IReadOnlyDictionary<int, IReadOnlyList<IReadOnlyList<string>>>? ParsePeerBatches(JsonElement m)
+    {
+        if (!m.TryGetProperty(BackfillManifestKeys.PeerBatches, out var p) || p.ValueKind != JsonValueKind.Object) return null;
+        return p.EnumerateObject().ToDictionary(e => int.Parse(e.Name, System.Globalization.CultureInfo.InvariantCulture),
+            e => (IReadOnlyList<IReadOnlyList<string>>)e.Value.EnumerateArray()
+                .Select(b => (IReadOnlyList<string>)b.EnumerateArray().Select(x => x.GetString()!).ToList()).ToList());
+    }
+
     public static BackfillRunRow? ParseRun(Guid id, string state, string? flinkJobId, DateTime createdAt, string? error, string manifest)
     {
         using var doc = JsonDocument.Parse(manifest);
@@ -183,6 +202,7 @@ public sealed class BackfillRecalcStore : IBackfillRecalcStore
             ResultEndOffsets = offsets,
             EvidenceEnabled = m.TryGetProperty(BackfillManifestKeys.EvidenceEnabled, out var ev) && ev.ValueKind is JsonValueKind.True or JsonValueKind.False
                 ? ev.ValueKind == JsonValueKind.True : null,
+            PeerBatches = ParsePeerBatches(m),
             FinishedSeenMs = m.TryGetProperty(BackfillManifestKeys.FinishedSeenMs, out _) ? Num(m, BackfillManifestKeys.FinishedSeenMs) : null,
             QueueMarker = m.TryGetProperty(BackfillManifestKeys.RecalcQueue, out var q) && q.ValueKind == JsonValueKind.True,
         };

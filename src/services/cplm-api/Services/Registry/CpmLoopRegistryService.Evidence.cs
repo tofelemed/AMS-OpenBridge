@@ -41,6 +41,14 @@ public sealed partial class CpmLoopRegistryService
     /// this reads the whole set in two queries, mirrors peer status in two
     /// UPDATEs, and pipelines the produces behind a single flush.
     /// </summary>
+    /// <summary>A loop's peers (the evidence envelope's, and the recalculation's loop batches, CHG-239 6.2g): every outgoing link
+    /// of any rel_type, plus incoming PEER links. One definition, shared.</summary>
+    public const string PeerLinksSql = """
+        SELECT from_loop_id, to_loop_id FROM cpm.loop_link WHERE from_loop_id = ANY(@ids)
+        UNION
+        SELECT to_loop_id, from_loop_id FROM cpm.loop_link WHERE to_loop_id = ANY(@ids) AND rel_type = 'PEER'
+        """;
+
     public async Task PublishEvidenceBatchAsync(IReadOnlyList<string> loopIds, CancellationToken ct)
     {
         if (loopIds.Count == 0) return;
@@ -48,11 +56,7 @@ public sealed partial class CpmLoopRegistryService
         await using var conn = await _dataSource.OpenConnectionAsync(ct);
 
         var peers = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var (loop, peer) in await conn.QueryAsync<(string Loop, string Peer)>("""
-            SELECT from_loop_id, to_loop_id FROM cpm.loop_link WHERE from_loop_id = ANY(@ids)
-            UNION
-            SELECT to_loop_id, from_loop_id FROM cpm.loop_link WHERE to_loop_id = ANY(@ids) AND rel_type = 'PEER'
-            """, new { ids }))
+        foreach (var (loop, peer) in await conn.QueryAsync<(string Loop, string Peer)>(PeerLinksSql, new { ids }))
         {
             if (!peers.TryGetValue(loop, out var list)) peers[loop] = list = new List<string>();
             list.Add(peer);
