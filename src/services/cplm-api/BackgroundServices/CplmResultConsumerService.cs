@@ -99,7 +99,13 @@ public sealed class CplmResultConsumerService : BackgroundService
             // STR-06: a second member would silently take half the partitions and
             // persist half the windows. Assert we hold all of them.
             // CHG-238 (review M-1): the sole-member check plus the retry's waiting partitions on assign / revoke / lost
-            .WithRetryRebalance(parts => _guard.VerifySoleMembership(Name, parts), () => _retry)
+            .WithRetryRebalance(parts =>
+            {
+                _guard.VerifySoleMembership(Name, parts);
+                // CHG-233 fix (6.2c): seed the gate positions from the committed offsets, on this very handle
+                Traverse.CplmApi.Services.Backfill.GateResultsSeed.Seed(_positions, _options.GateResultsTopic, parts,
+                    p => _consumer.Committed(p, TimeSpan.FromSeconds(5)), _logger);
+            }, () => _retry)
             .Build();
         // CHG-238: the gate position (backfill DONE check) advances only once a record is stored or deliberately skipped
         _retry = new Traverse.CplmApi.Services.ConsumerDbRetry(Name, new Traverse.CplmApi.Services.KafkaRecordCursor(_consumer),
