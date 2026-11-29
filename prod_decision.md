@@ -433,9 +433,9 @@ At a new plant: decide who holds SuperAdmin before the first site-wide change; t
 - At a new plant: the edge node (`ams-sparkplug-edge-node`) and EMQX must run, with the same `SPARKPLUG_GROUP` / `SPARKPLUG_EDGE` as the frontend build; without them every
   value reads "from historian". Frontend only: no migration, no Flink, no setting.
 
-## OT data-gap backfill (CHG-228 to CHG-237; proposed v2.11.0, NOT BUILT)
+## OT data-gap backfill (CHG-228 to CHG-238; proposed v2.11.0, NOT BUILT)
 
-Services: `traverse-ingestion-service`, `ams-api`, `cplm-api`, `ams-frontend`, Flink jar. Sources: owner answers of 28 Nov 2026 (`docs/next-release/data-gap-backfill-plan.md`, Status and section A) and the build ledger (`.superpowers/sdd/data-gap-backfill-plan/progress.md` in the worktree `AMS-open-backfill`). **Lab scenario tests (Phase 6) and DB-tagged tests NOT YET RUN: no value below is proven in the lab or at the plant.** Values are code defaults unless a `.env` / compose line is named. To change one, add its env form (`Backfill__MaxSpanDays`, `Cplm__Backfill__WindowKinds`, ...) to that service in the plant overlay.
+Services: `traverse-ingestion-service`, `ams-api`, `cplm-api`, `ams-frontend`, Flink jar. Sources: owner answers of 28 and 29 Nov 2026 (`docs/next-release/data-gap-backfill-plan.md`, Status and section A) and the build ledger (`.superpowers/sdd/data-gap-backfill-plan/progress.md` in the worktree `AMS-open-backfill`). **Lab scenario tests (Phase 6) IN PROGRESS: what the lab has proven so far is under "Phase 6 lab results" at the end of this section; every other value is not yet proven in the lab or at the plant.** DB-tagged tests: cplm-api 49/49, ingestion-service 25/25 on the lab test database (29 Nov). Values are code defaults unless a `.env` / compose line is named. To change one, add its env form (`Backfill__MaxSpanDays`, `Cplm__Backfill__WindowKinds`, ...) to that service in the plant overlay.
 
 **Backfill runs (ingestion-service)**
 
@@ -473,9 +473,10 @@ Services: `traverse-ingestion-service`, `ams-api`, `cplm-api`, `ams-frontend`, F
 | Setting | Value | Why |
 |---|---|---|
 | `Gaps:Enabled` | true | gaps are recorded from the release on |
-| `Gaps:AutoEnabled` | **false until the owner signs these values** | recording only; no automatic run starts before the sign-off |
+| `Gaps:AutoEnabled` (compose `Gaps__AutoEnabled: ${GAPS_AUTO_ENABLED:-true}`) | **true**: owner decision A14, signed 29 Nov 2026 ("other historians, e.g. AVEVA, already do it") | a closed gap is loaded and recalculated without a person. `GAPS_AUTO_ENABLED=false` in `.env` goes back to recording only |
 | `Gaps:OpenAfterMinutes` | 10 | a loop silent this long has a gap; shorter silences are deleted when they close |
 | `Gaps:SourceWideShare` / `Gaps:SourceWideWindowMinutes` | 0.9 / 5 | 90 % of a source's loops silent within 5 min = one source-wide gap, not one row per loop |
+| `Gaps:SourceWideStallMinutes` (CHG-236 fix, 033fe20a) | 30 (0 or less = off) | a source-wide gap normally ends when 90 % of its loops send again. If at least one loop came back and no other has for 30 min, it ends at the last return, and each loop still silent gets its own gap. Without it, a share of loops that never return (turnaround, tags dropped but not retired) keeps the row open forever: no automatic backfill of that outage, and no gap detection for the whole source. A row where no loop has come back stays open (the outage is still on). Loops left with their own gap this way, or holding a gap at a restart, never join a new source-wide gap. `/health` `gaps.sourceWide` shows an open row with members, recovered, needed and the minutes until a stall end. Cost: loops returning in waves more than 30 min apart give more rows and runs; no data is lost |
 | `Gaps:CheckEveryMinutes` | 15 | how often a recorded gap counts its range on the OT side |
 | `Gaps:AutoStartShare` | 0.95 | a run starts when the OT side holds 95 % of the grid steps, or its count is unchanged over two checks |
 | Readiness counts | PV only | SP, OP and MODE are stored on change at the plant (the joiner holds them), so counting them would never reach 95 %. Side effect: the preview's "on OT" column can read higher for loops whose SP / OP are stored on change |
@@ -542,7 +543,7 @@ Services: `traverse-ingestion-service`, `ams-api`, `cplm-api`, `ams-frontend`, F
 
 | Setting | Value | Why / what to do if wrong |
 |---|---|---|
-| `quality_when_absent` (per IoTDB data source) | `GOOD` (allowed `GOOD`, `UNKNOWN`); used only when the source has no quality series (device layout) | the plant OT IoTDB (`root.traverse.ua`) stores no quality; UNKNOWN would fail G0 on every backfilled sample. Cost if wrong: bad-quality OT periods count as good. **Pending the owner's confirmation** |
+| `quality_when_absent` (per IoTDB data source) | `GOOD` (allowed `GOOD`, `UNKNOWN`); used only when the source has no quality series (device layout) | the plant OT IoTDB (`root.traverse.ua`) stores no quality; UNKNOWN would fail G0 on every backfilled sample. Cost if wrong: bad-quality OT periods count as good. Owner confirmed GOOD, 29 Nov |
 | Assumed GOOD in the historian | stored as plain GOOD | later an assumed GOOD cannot be told from a real one |
 | Gate rows built on historian samples written before this release (no stored quality) | carry `historian_quality_assumed: true`; cplm-api lets such a row only insert a missing row, never replace one | cost: older single-loop INSUFFICIENT_DATA rows stay as they are |
 
@@ -587,7 +588,7 @@ Services: `traverse-ingestion-service`, `ams-api`, `cplm-api`, `ams-frontend`, F
 | **Profile cache fix** (all live jobs that attach profiles) | the per-loop cache checks both ends of its time range | an older sample (backfilled or out of order) never gets a bundle that only took effect later. **Release note: live behaviour changes for out-of-order samples, to the correct bundle** |
 | Long job operator ids | all 20 v2.10.0 ids unchanged | the savepoint restores without `--allowNonRestoredState` |
 | Backfill topic arguments | refuse any live topic (`LiveTopics` guard); `--long-backfill-input` accepts only true or false | a typo cannot reach live data |
-| **One loop fails its chunk** | a historian read failure for one loop (for example TooManyRows) fails that chunk and the run ends FAILED; rows already sent stay | re-run the range with that loop excluded. **Pending the owner's view** |
+| **One loop fails its chunk** | a historian read failure for one loop (for example TooManyRows) fails that chunk and the run ends FAILED; rows already sent stay | re-run the range with that loop excluded. Owner accepted, 29 Nov |
 | Condition over about 24.5 h crossing a 48 h chunk boundary | emitted by neither chunk | known limit |
 | Plant time zone | must be an IANA id (Marun: Asia/Tehran) | a fixed negative offset such as -05:00 stops the recalculation job from starting |
 | Plant-wide live outage | the Long job buffers backfilled samples (7 days x 161 loops is about 19.5 M samples in RocksDB and in each checkpoint) until live timers fire | Phase 6 S21 measures it |
@@ -595,7 +596,35 @@ Services: `traverse-ingestion-service`, `ams-api`, `cplm-api`, `ams-frontend`, F
 *Operations and tests*
 
 - Never run the broad cplm-api `Category!=Db` test run, nor the archiver filter (it selects the Integration-tagged `EvidenceArchiveRetentionTests`), in a checkout that has `infra/docker/.env`: its untagged DB tests fall back to 127.0.0.1:5433, which on the lab PC is another product's database. Use the lab test DB (port 5436) through `CPLM_TEST_DB`.
-- Known issue, not fixed here (pre-existing): `CplmResultConsumerService` drops LIVE gate rows while Postgres is down.
+- Fixed by CHG-238 (was a pre-existing issue): `CplmResultConsumerService` and the other Postgres consumers no longer drop rows while Postgres is down; see "Consumer retry" under Phase 6 lab results.
+
+**Phase 6 lab results (lab PC, OT twin; 28-29 Nov 2026; drill rows in `docs/next-release/data-gap-backfill-test-results.md`)**
+
+*Measured*
+
+| What | Lab result | What it means at the plant |
+|---|---|---|
+| D1: manual backfill, 10 loops x 105.9 h, plant timings | OT read 4.17 M points; 762,201 samples published (99.93 % of the 5 s grid); load 6 min 24 s; verify 15 s; 8,520 results, 60 revisions, 5 plant days | the load rate behaved as designed; `Backfill:MaxSamplesPerSecond` (5,000) was not the limit for 10 loops |
+| Density | backfilled hours = live hours: one tuple per 5 s grid step (720 per hour), whatever the OT side holds (about 2,380 PV per hour) | equality with live depends on the same grid, not on the OT density |
+| Recalculation job time (72.5 h read = 48 h of marks + 24.5 h warm-up) | 1 loop 3.6-3.9 min; 3 loops 1.3-2.8 min; 6 loops 7.1-12.7 min (during host stalls) | **not yet measured at plant scale (drill D10).** Marun has no bundles, so one job holds every loop of a run: 161 loops could take 80 min to 5.4 h, against `Cplm:Backfill:JobTimeoutMinutes` 180 |
+| KPI days after a recalculation | re-stored at the first KPI pass after `SettleMinutes`: worst case settle + interval = 120 min after DONE. The current plant day waits for its normal store | expect re-stored KPI days up to 2 h after a run ends |
+| Lab IoTDB (3 GB heap) during the D1 load | old gen peak 1.29 GB | the plant OT IoTDB is read one loop-hour at a time (about 2,400 rows) |
+
+*Rules learned in the lab*
+
+| Rule | Value | Why / what to do if wrong |
+|---|---|---|
+| IoTDB REST row cap (CHG-228) | every REST query sends `row_limit` = expected rows + 1. Pages hold 50,000 rows (`IotDb:PageRows`, clamped to 50,000). A 708 answer is an error, never "no data" | IoTDB 1.3.2 REST refuses any result of `row_limit` rows or more (default 10,000), and it builds the whole answer on its heap: an unbounded limit can run a production historian out of memory |
+| IoTDB time guard (CHG-228) | every IoTDB query from ingestion-service must have both time bounds within [now - `IotDb:MaxLookbackDays` (400), now + 1 day]. A query the guard cannot bound is refused before it is sent | a query with an absurd upper bound ran the lab IoTDB out of memory (28 Nov 19:22 UTC, with a 4.6 GB crash dump on C:). Runs older than 400 days fail on purpose; runs are capped at 90 days anyway |
+| Multi-page OT reads | not lab-proven; unit-tested | no plant read reaches 50,000 rows: reads are per loop-hour, counts are aggregates, and the device list is capped at 10,001 |
+| Backfill grid per loop (CHG-228) | taken from the live source currently feeding the loop (largest `last_emitted_ts_ms` in `ingestion.loop_state`). Only the grid comes from it, never names, MODE codes or quality | a backfill joins on the same grid as live. A new loop uses the fallback grid for up to 60 s |
+| Older live values (live joiner, CHG-228) | a member or MODE value older than the one held is ignored and counted (`ingestion_joiner_older_ignored_total{role}`) | a replayed old value can no longer overwrite a newer one. **Alert on this metric:** a gateway clock that steps back by less than 300 s freezes the loop's values until the clock catches up. A loop moved between active sources may follow the older source's row |
+| Consumer retry (CHG-238, all 8 cplm-api Postgres consumers) | a database error that is not the record's fault waits, then retries the same record (1 s doubling to 30 s). The consumer stores nothing past that record and shows WAITING_FOR_DATABASE. A record is skipped only for a PostgresException of class 22xxx, 23xxx or 54000, or when it fails the parse / validation step before any database call (counted and logged) | rows are no longer dropped while Postgres is down. A hold longer than the topic's retention loses the records that aged out; they are logged as LOST and counted. cplm-api `/health` reads Degraded (HTTP 200) while a consumer waits |
+| cplm-api container healthcheck | healthy only on HTTP 200 from `/health` (bash `/dev/tcp`; the image has no curl) | the 503 body is large, and the old grep of the body for "Healthy" was fragile |
+| Backfill completion (CHG-233 fix, 2d513edc) | at partition assignment the result consumer seeds each gate-results partition from the group's committed offset | without it, every backfill after a cplm-api restart waited 30 min and ended "some results were still arriving", and an unchanged run still re-stored KPI days. A manual forward reset of that group's offsets would make the seed claim rows that were never stored: do not reset `traverse-cpa-cplm-results` |
+| Flink HA during a host stall | a host stall longer than the ZooKeeper session timeout (about 30 s) suspends every Flink job, then recovers each one from its checkpoint. Seen once in the lab, during a recalculation (28 Nov, 21:14 UTC); it was a host stall, not GC | no data is lost, but there are about 1 min without live results. Size the plant VM so that a recalculation cannot starve it |
+| OT loop names | a loop id with characters outside letters, digits and `_` is not found on the OT side (IoTDB back-quotes such nodes, and ingestion matches the plain last node) | Marun: every plant loop id is plain. A new site with such tags needs a fix first |
+| ns OT sources | unit-tested only | the lab IoTDB is ms (timestamp precision is set per IoTDB instance). Marun's OT is ms |
 
 **Plant OT IoTDB data source (Marun, owner inventory 28 Nov)**
 
@@ -609,7 +638,7 @@ Services: `traverse-ingestion-service`, `ams-api`, `cplm-api`, `ams-frontend`, F
 | MODE | numeric codes: the live MQTT source's `mode_value_map` must hold them, else the raw code passes through |
 | Data | since 2026-11-25 21:48 UTC, no TTL; PV about every 1.5 s, SP / OP / MODE on change |
 
-- **Open plant access question:** the OT IoTDB runs as `piarchiver-iotdb` (IoTDB 1.3.2) in another compose project (`traverseproxyserv`), with RPC 6667 inside the container only. Whether REST is enabled, a network path from ingestion-service, and a read-only user are still to come from the plant. Until then no OT source is entered: gaps are recorded, nothing is loaded.
+- **Open plant access question:** the OT IoTDB runs as `piarchiver-iotdb` (IoTDB 1.3.2) in another compose project (`traverseproxyserv`). REST is enabled on port 18080 (owner, 28 Nov). Still to come from the plant, after the lab tests (owner, 29 Nov): the network path from ingestion-service (a published port or a shared Docker network) and a read-only user (READ_DATA + READ_SCHEMA on `root.traverse.ua.**`). Until then no OT source is entered: gaps are recorded, nothing is loaded.
 - Before the first backfill the plant confirms one NTP clock for the OT IoTDB and the gateway (decision 7; the gateway measured +132 s).
 - **Dependency:** the gate-configuration restart fix (F2) ships in this release or before it.
 - At a new server: set `Backfill:MaxAgeDays` from that historian's TTL; keep `Cplm:Backfill:WindowKinds` equal to the Fusion job's kinds; run one ingestion-service; size the TaskManager for `BackfillParallelism` x `MaxMarkHoursPerJob`; sign the automatic values before `Gaps:AutoEnabled`.
