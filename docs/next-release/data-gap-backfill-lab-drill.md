@@ -105,6 +105,10 @@ These are the plant settings. Only the address and the root differ.
   parts, TaskManager heap and GC, container memory, IoTDB old gen, disk, live-job restarts).
 - **Stops (INCOMPLETE, the run is never cancelled):** IoTDB old gen above 2.5 GB, free disk under 10 GB, or the run still going
   after `--d10-run-timeout-min`.
+- **Loop batches (task 6.1l).** D10 is a MANUAL run, so every loop is announced. Since 6.2d each recalculation chunk is cut into
+  loop batches of at most `Cplm:Backfill:MaxLoopsPerJob`; the row gives the per-part loop counts and the limit read from the
+  manifests, and the per-loop cost is computed over each part's own loop count (a least-squares line when the counts differ).
+  `d10_monitor` writes `part/ofParts` of the run entry when present, else `chunk/ofChunks`.
 - **Early projection.** Every 5 min the harness projects the running job's finish from the Flink sink records against the
   part's expected rows (loops x marks x 2). Past `Cplm:Backfill:JobTimeoutMinutes` it prints a warning with the number. It
   cancels nothing.
@@ -118,12 +122,18 @@ cut the harness counts the live source's loops that send data and hold no gap of
 them gives INCOMPLETE. D11 wants the opposite (its cut must reach the share) and checks the per-minute historian of the drill
 loops, the per-minute totals of the extras (at least the OT-derived count, one fewer on the two edge minutes), the gate rows
 stamped for every member over the gap, and prints the run's loop list and gap ids. About 20 min of cut plus the 10-min end age
-and the run. The source-wide run covers every loadable active loop of the source (OT device present), about 190 loops, so it
-recalculates like D10: the harness waits up to a ceiling computed from the newest D10 row (per-loop minutes x loops x parts x 1.5 +
-30 min), else 4 h, and prints elapsed against it every 5 min. Precondition: at least 95 % of the loadable loops hold OT data in a
-window as long as the cut (else INCOMPLETE: readiness samples 10 loops and an empty sample never becomes ready). An all-empty
-sample at the check gives INCOMPLETE "readiness sample held no OT data", not FAIL. The check is "the detector's members are a
-subset of the run's loops". D11 takes 1-5 h with the whole source in the run.
+and the run. The source-wide run lists every loadable active loop of the source (OT device present), about 214 in the lab, but
+**an automatic run announces for recalculation only the loops that loaded data** (87bc0b96: the loops that published a sample, plus
+loops shared with an overlapping failed run; the register keeps the full list). Only about 50 lab loops have live OT data, so
+about 50 are recalculated. **Recalculation jobs are split into loop batches** of at most `Cplm:Backfill:MaxLoopsPerJob` (default
+20, task 6.2d): each batch is its own `analysis_run` with manifest `loop_ids` = the batch and `max_loops_per_job`. The harness
+waits up to a ceiling computed from the newest D10 row (per-loop minutes x the twin's loops x parts x 1.5 + 30 min), else 4 h, and
+prints elapsed against it every 5 min. Precondition: loadable loops without OT data are only an INFO line with the counts (they
+are not recalculated); no loop with OT data, or an unreadable preview, is INCOMPLETE (an empty readiness sample never becomes
+ready). An all-empty sample at the check gives INCOMPLETE "readiness sample held no OT data", not FAIL. Checks: "the detector's
+members are a subset of the run's loops"; every part's `loop_ids` is within the announced loops (manifest `backfill_loop_ids`),
+their union is the announced set, no part is over `max_loops_per_job`; every drill loop and extra is announced; loops of the run
+with no historian point in the range are not announced (INFO when there is none). D11 takes 1-5 h.
 
 **Why a 90-minute cut:** a window is "complete" at 95 % coverage. A 90-minute hole leaves a 12 h window at 87.5 % and a
 24 h window at 93.75 %, so both visibly change from "Not enough data" to a result after the backfill. A 30-minute

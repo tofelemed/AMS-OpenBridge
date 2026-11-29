@@ -280,7 +280,9 @@ def d10(ctx, res):
     res.evidence += [
         f"run {bid} MANUAL {(run or {}).get('mode')}: OT history write + preview {load_ms / dm.MIN:.1f} min; preview onOt "
         f"{on_ot} toLoad {to_load}",
-        times_text(seen, parts, done), f"parts: {dm.parts_text(parts)}", mon.summary(),
-        f"per-loop job cost: {sl['per_loop']} min per loop ({sl['method']}); one job of 161 loops: about {sl['at_161']} min "
+        times_text(seen, parts, done), f"parts: {dm.parts_text(parts)}",
+        f"loop batches: {len(parts)} part(s) of {dm.batch_sizes(parts)} loops, Cplm:Backfill:MaxLoopsPerJob {dm.limit_text(parts)} "
+        "(MANUAL run: every loop is announced)", mon.summary(),
+        f"per-loop job cost: {sl['per_loop']} min per loop ({sl['method']}, each part over its own loop count); one job of 161 loops: about {sl['at_161']} min "
         f"against the job timeout {timeout_min:g} min",
         f"disk free after: {', '.join(f'{d} {g:.1f} GB' for d, g in ctx.lab.disk_free_gb().items())}"]

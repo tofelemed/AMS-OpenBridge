@@ -10,9 +10,9 @@ import d10_lab as dl
 import d10_math as dm
 from ctx import iso
 
-FIELDS = ["at", "state", "read", "published", "parts", "parts_finished", "running_part", "heap_used_gb", "heap_max_gb",
+FIELDS = ["at", "state", "read", "published", "parts", "parts_finished", "running_part", "part_of", "heap_used_gb", "heap_max_gb",
           "gc_ms", *[f"mem_{c}_gb" for c in dl.CONTAINERS], "iotdb_old_gen_gb", "disk_free_gb", "live_job_events"]
-PART_FIELDS = ["segment", "chunk", "loops", "marks", "created", "finished", "minutes", "state", "error"]
+PART_FIELDS = ["segment", "chunk", "loops", "max_loops_per_job", "marks", "created", "finished", "minutes", "state", "error"]
 
 
 def fmt(v) -> str:
@@ -47,7 +47,9 @@ class Monitor:
         row = {"at": iso(lab.now_ms()), "state": run.get("state"), "read": run.get("readCount"),
                "published": run.get("publishedCount"), "parts": len(parts),
                "parts_finished": sum(1 for p in parts if p["minutes"] is not None),
-               "running_part": f"{running['segment']}/{running['chunk']}" if running else "", **tm,
+               "running_part": f"{running['segment']}/{running['chunk']}" if running else "",
+               "part_of": "/".join(str(x) for x in dm.part_number(dm.recalc_active(
+                   lab.health("cplm-api"), self.bid)) if x is not None), **tm,
                **{f"mem_{c}_gb": mem.get(c) for c in dl.CONTAINERS}, "iotdb_old_gen_gb": old,
                "disk_free_gb": " ".join(f"{d}={g:.1f}" for d, g in disk.items()), "live_job_events": "; ".join(new)}
         for key, val in (("heap_used_gb", tm.get("heap_used_gb")), ("heap_max_gb", tm.get("heap_max_gb")),
@@ -67,7 +69,7 @@ class Monitor:
                 w = csv.writer(f)
                 w.writerow(PART_FIELDS)
                 for p in sorted(parts, key=lambda p: (p["segment"], p["chunk"])):
-                    w.writerow([p["segment"], p["chunk"], p["loops"], p["marks"], iso(p["created"]),
+                    w.writerow([p["segment"], p["chunk"], p["loops"], p["max_loops_per_job"] or "", p["marks"], iso(p["created"]),
                                 iso(p["finished"]) if p["finished"] else "", fmt(p["minutes"]), p["state"], p["error"]])
         return row
 

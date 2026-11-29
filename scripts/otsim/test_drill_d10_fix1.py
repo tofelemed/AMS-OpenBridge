@@ -115,11 +115,12 @@ def d11_ctx(with_data, registry_n):
     return c
 
 
-def test_c2_d11_precondition_needs_95_percent_of_loadable_loops_with_ot_data():
-    bad, n = drills_d11.readiness_precondition(d11_ctx(20, 100), 1_800_000_000_000)
-    assert bad.skipped and "20 of 100 loadable" in bad.detail and "--extra-live-loops" in bad.detail and n == 100
-    ok, n = drills_d11.readiness_precondition(d11_ctx(96, 100), 1_800_000_000_000)
-    assert ok is None and n == 100
+def test_c2_d11_precondition_is_info_for_loops_without_data_and_incomplete_when_all_empty():
+    c = d11_ctx(20, 100)
+    ok, n = drills_d11.readiness_precondition(c, 1_800_000_000_000)      # 20 of 100: INFO since 87bc0b96, not a skip
+    assert ok is None and n == 100 and any("INFO: 20 of 100 loadable" in x for x in c.notes)
+    bad, n = drills_d11.readiness_precondition(d11_ctx(0, 100), 1_800_000_000_000)   # all-empty sample stays INCOMPLETE
+    assert bad.skipped and "0 of 100 loadable" in bad.detail and n == 100
 
 
 def test_c2_run_ceiling_from_the_latest_d10_row_else_four_hours():

@@ -168,8 +168,13 @@ class Reads:
         return ck.bucket_counts(ours, ot, buckets, bucket_ms, expect_ot_empty=empty, name=name)
 
     def ours_between(self, loop: str, from_ms: int, to_ms: int) -> int:
-        data = self.lab.iotdb(f"SELECT count(pv) FROM {self.cfg.loop_prefix}.{safe_node(loop)} "
-                              f"WHERE time >= {from_ms} AND time < {to_ms}")
+        try:
+            data = self.lab.iotdb(f"SELECT count(pv) FROM {self.cfg.loop_prefix}.{safe_node(loop)} "
+                                  f"WHERE time >= {from_ms} AND time < {to_ms}")
+        except Exception as e:                                # noqa: BLE001
+            if "not exist" in str(e).lower():
+                return 0                                      # a loop never written holds no point; any other error is raised
+            raise
         vals = data.get("values") or [[0]]
         return int((vals[0] or [0])[0] or 0) if vals else 0
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 import checks as ck
 import checks_fast as cf
 import d10_math as dm
+import d11_announced as da
 from ctx import END_STATES, iso, parse_iso
 from drills import AUTO_HINT, MIN, filled
 from drills_fast import gaps_since
@@ -79,9 +80,6 @@ def stamped_over_gap(ctx, bid, members, t0, t1) -> ck.Check:
                     "; ".join(problems[:5]) or ("" if stamped else "the run stamped no row"))
 
 
-COVERAGE_SHARE = 0.95
-
-
 def ot_coverage(preview: dict | None, loops) -> tuple:
     """(loadable, with OT data, skipped) from a preview over the loops: a loop the preview skips has no OT device (the scheduler
     drops it too); of the loadable ones, those whose hours hold any OT PV in the window have data."""
@@ -95,8 +93,9 @@ def ot_coverage(preview: dict | None, loops) -> tuple:
 
 def readiness_precondition(ctx, now_ms) -> tuple:
     """(skipped Check or None, loadable loops). A source-wide run covers every LOADABLE active loop of the source (OT device
-    present), and readiness is a sample of them: at least 95 % must hold OT data in a window as long as the cut, else the row
-    stays WAITING (an all-empty sample never becomes ready). The twin must run with every plain-id loop as an extra."""
+    present), but since 87bc0b96 an automatic run recalculates only the loops that loaded data, so a loadable loop without data
+    no longer makes the run unrepresentative: the share is an INFO line (ctx.notes) with the counts. Readiness samples loops and
+    an all-empty sample never becomes ready, so no loop with OT data in the window (or an unreadable preview) stays INCOMPLETE."""
     rows = ctx.lab.sql("traverse_cplm", "SELECT loop_id FROM cpm.loop_registry WHERE is_active")
     loops = [r[0] for r in rows]
     t = now_ms - 12 * MIN
@@ -106,13 +105,26 @@ def readiness_precondition(ctx, now_ms) -> tuple:
     if ctx.lab.dry:
         return None, len(loops)
     n, have, skipped = ot_coverage(data if st == 200 else None, loops)
-    if st != 200 or n == 0 or have < COVERAGE_SHARE * n:
+    if st != 200 or n == 0 or have == 0:
         return (ck.skipped("precondition: the source's loadable loops hold OT data in the cut range",
                            f"{have} of {n} loadable active loops ({skipped} without an OT device) hold OT data in {iso(f)} .. "
-                           f"{iso(t)} (preview status {st}); under {COVERAGE_SHARE:.0%} the readiness sample is mostly empty and "
-                           "the source-wide row stays WAITING. Start the twin with --extra-live-loops <all plain-id loops> "
-                           "(restart it BEFORE D10) so every loadable loop has live OT data. Nothing was cut"), n)
+                           f"{iso(t)} (preview status {st}); with none the readiness sample is empty and the source-wide row "
+                           "stays WAITING. Start the twin with --extra-live-loops so loops have live OT data. Nothing was cut"), n)
+    ctx.notes.append(f"INFO: {have} of {n} loadable active loops ({skipped} without an OT device) hold OT data in the cut range; "
+                     "the run recalculates only the loops that load data, so the rest do not count against the drill")
     return None, n
+
+
+def snapshot_points(ctx, loops, t0: int, t1: int) -> dict:
+    """{loop: our historian's points in [t0, t1)}; None for a loop whose count could not be read (never 0 from an error)."""
+    out = {}
+    for lp in sorted(loops):
+        try:
+            out[lp] = ctx.ours_between(lp, t0, t1)
+        except Exception as e:                               # noqa: BLE001
+            ctx.log(f"historian count of {lp} not readable: {e}")
+            out[lp] = None
+    return out
 
 
 def wait_ceiling(ctx, bid: str, ceiling_min: float) -> dict:
@@ -149,7 +161,7 @@ def d11(ctx, res):
     except OSError:
         text = ""
     cost = dm.latest_d10_cost(text)
-    ceiling = dm.run_ceiling_minutes(cost, max(loadable, len(members)))
+    ceiling = dm.run_ceiling_minutes(cost, len(members))   # only the loops that load data are recalculated
     res.evidence.append(f"run ceiling {ceiling:g} min ("
                         + (f"D10's {cost[0]} min per loop x {cost[1]} part(s)" if cost else "no D10 row yet: the 4 h default") + ")")
     if not extras:
@@ -165,6 +177,9 @@ def d11(ctx, res):
                                "" if len(sw) == 1 and not per else "want exactly one row with loop_id NULL and no row per loop"))
     ctx.wait_until(t0 + ctx.cfg.d11_cut_min * MIN, f"the {ctx.cfg.d11_cut_min:g}-min cut of every twin loop")
     t1 = ctx.restore()
+    registry = {r[0] for r in ctx.lab.sql("traverse_cplm", "SELECT loop_id FROM cpm.loop_registry WHERE is_active")}
+    before = snapshot_points(ctx, registry | set(members), t0, t1)      # before the run can start (restore + 10 min end age)
+    before_done = ctx.lab.now_ms()
     ctx.wait_until(t1 + 3 * MIN, "the source-wide row closes at the threshold end")
     row = next((g for g in gaps_since(ctx, t0 - 5 * MIN) if sw and g.get("gapId") == sw[0].get("gapId")), None)
     end = parse_iso(row["endUtc"]) if row and row.get("endUtc") else None
@@ -206,4 +221,17 @@ def d11(ctx, res):
                       "the twin has no live extras (start it with --extra-live-loops)"))
     chk, *_ = ctx.recalc_check(bid, members)
     res.checks.append(chk)
+    manifests = [s[2] for s in ctx.analysis_runs(bid)]
+    registry = {r[0] for r in ctx.lab.sql("traverse_cplm", "SELECT loop_id FROM cpm.loop_registry")}
+    late = da.snapshot_check(before_done, parse_iso(first["createdAt"]) if first.get("createdAt") else None)
+    if late and not ctx.lab.dry:                             # the before snapshot may hold loaded points: no verdict
+        res.checks.append(late)
+        points = {lp: None for lp in rl}
+    else:
+        points = da.gained(before, snapshot_points(ctx, rl, t0, t1), rl)
+    res.checks += da.announced_checks(manifests, rl, points, members, registry)
+    empty = [lp for lp, n in points.items() if n == 0]
+    res.evidence.append(f"{len(rl)} loops in the run, {len(da.announced_of(manifests)[0])} announced and recalculated in "
+                        f"{len(manifests)} part(s) of at most {da.part_limit(manifests) or 'unlimited'} loops; "
+                        f"{len(empty)} loadable loops without data in the range")
     res.checks.append(stamped_over_gap(ctx, bid, members, t0, t1))

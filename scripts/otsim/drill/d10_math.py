@@ -163,7 +163,7 @@ def part_from_row(row: tuple) -> dict:
     last = int(man.get("segment_last_mark_ms") or man.get("last_mark_ms") or 0)
     marks = (last - first) // MARK_MS + 1 if last >= first and last else 0
     return {"id": rid, "state": state, "segment": int(man.get("segment") or 0), "chunk": int(man.get("chunk") or 0),
-            "loops": len(loops), "marks": marks, "created": created, "finished": finished, "job": job, "error": err or "",
+            "loops": len(loops), "max_loops_per_job": int(man.get("max_loops_per_job") or 0), "marks": marks, "created": created, "finished": finished, "job": job, "error": err or "",
             "every_mark": man.get("targets", "every mark") == "every mark",       # else a target count: other modes
             "expected_rows": expected_gate_rows(len(loops), marks) if man.get("targets", "every mark") == "every mark" else 0,
             "minutes": None if finished is None else round((finished - created) / MIN, 2)}
@@ -192,6 +192,38 @@ def slope(parts: list) -> dict:
     per = sum(y / x for x, y in zip(xs, ys)) / len(xs)
     return {"method": f"mean of minutes / loops (all parts hold {xs[0]} loops)", "per_loop": round(per, 4),
             "at_161": round(per * PLANT_LOOPS, 1)}
+
+
+def part_number(health: dict | None) -> tuple:
+    """(part, of parts) from cplm-api's /health backfill entry: part/ofParts (6.2d) when present, else chunk/ofChunks."""
+    h = health or {}
+    if h.get("part") is not None:
+        return h.get("part"), h.get("ofParts")
+    return h.get("chunk"), h.get("ofChunks")
+
+
+def recalc_active(health: dict | None, bid: str | None = None) -> dict | None:
+    """The active recalculation of cplm-api's /health (backfill.recalculation.active: part, ofParts, chunk, ofChunks, ...), for
+    this backfill when bid is given; None when there is none or the shape is not that."""
+    rec = (((health or {}).get("backfill") or {}).get("recalculation") or {}) if isinstance(health, dict) else {}
+    act = rec.get("active") if isinstance(rec, dict) else None
+    if not isinstance(act, dict) or (bid and act.get("backfillId") not in (None, bid)):
+        return None
+    return act
+
+
+def batch_sizes(parts: list) -> str:
+    """The loop counts of the parts, largest first and grouped: '8 x 18, 17' (6.2d splits a chunk into loop batches)."""
+    counts: dict = {}
+    for p in parts:
+        counts[p["loops"]] = counts.get(p["loops"], 0) + 1
+    return ", ".join(f"{n} x {k}" if n > 1 else str(k) for k, n in sorted(counts.items(), reverse=True)) or "none"
+
+
+def limit_text(parts: list) -> str:
+    """Cplm:Backfill:MaxLoopsPerJob as recorded on the parts' manifests ('none recorded' for an older cplm-api)."""
+    lim = {p.get("max_loops_per_job") or 0 for p in parts} - {0}
+    return "none recorded" if not lim else ", ".join(str(x) for x in sorted(lim))
 
 
 def parts_text(parts: list) -> str:
