@@ -54,20 +54,21 @@ public static class BackfillRecalcPlanner
     /// <summary>The whole plan. <paramref name="persistenceWindows"/> = the largest the loops' live results carry;
     /// <paramref name="windowKinds"/> = the fused kinds (Cplm:Backfill:WindowKinds; null = 12h, 24h);
     /// <paramref name="maxMarkHoursPerJob"/> = Cplm:Backfill:MaxMarkHoursPerJob (null or below 1 = 48);
-    /// <paramref name="maxLoopsPerJob"/> = Cplm:Backfill:MaxLoopsPerJob (null or below 1 = no limit).</summary>
+    /// <paramref name="maxLoopsPerJob"/> = Cplm:Backfill:MaxLoopsPerJob (null or below 1 = no limit);
+    /// <paramref name="evidenceEnabled"/> = Cplm:Backfill:EvidenceEnabled (CHG-239).</summary>
     public static BackfillRecalcPlan Plan(BackfillRunInfo info, IReadOnlyList<BackfillLoop> loops, int persistenceWindows,
         BackfillBundleHistory bundles, IReadOnlyList<StoredGateWindow> stored, IReadOnlyList<string>? windowKinds = null,
-        int? maxMarkHoursPerJob = null, int? maxLoopsPerJob = null)
+        int? maxMarkHoursPerJob = null, int? maxLoopsPerJob = null, bool evidenceEnabled = true)
     {
         var kinds = windowKinds ?? DefaultWindowKinds;
         var recorded = maxLoopsPerJob is >= 1 and var max ? max : 0;   // 6.2d: written on every part, read back by a replan
         var window = Window(info.FromMs, info.ToMs, info.PlanAtMs, persistenceWindows);
         if (window.HistorianOnly || window.Empty || loops.Count == 0)
             return new BackfillRecalcPlan(info, loops, window, Array.Empty<BackfillRecalcSegment>())
-                { WindowKinds = kinds, MaxLoopsPerJob = recorded };
+                { WindowKinds = kinds, MaxLoopsPerJob = recorded, EvidenceEnabled = evidenceEnabled };
         var targets = Targets(loops.Select(l => l.LoopId), window.FirstMarkMs, window.LastMarkMs, info.PlanAtMs, info.Mode, stored, kinds);
         return new BackfillRecalcPlan(info, loops, window, Segments(loops, window, bundles, targets, kinds, maxMarkHoursPerJob, maxLoopsPerJob))
-            { WindowKinds = kinds, MaxLoopsPerJob = recorded };
+            { WindowKinds = kinds, MaxLoopsPerJob = recorded, EvidenceEnabled = evidenceEnabled };
     }
 
     /// <summary>CHG-233 (6.2d): a part's loops (ordinal order) cut into batches of at most <paramref name="maxLoopsPerJob"/>, of

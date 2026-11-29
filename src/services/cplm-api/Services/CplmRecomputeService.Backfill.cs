@@ -54,7 +54,7 @@ public sealed partial class CplmRecomputeService
     /// 12h,24h), always sent, so a run with every mark targeted (no --targets-b64) calculates exactly the planned kinds.
     /// </summary>
     internal static string BackfillArgs(BackfillRecalcSegment segment, Guid analysisRunId, string brokers, string? historianPrefix, int parallelism,
-        BackfillEvidenceClock evidence, IReadOnlyList<string>? fuseWindowKinds = null)
+        BackfillEvidenceClock evidence, IReadOnlyList<string>? fuseWindowKinds = null, bool evidenceEnabled = true)
     {
         var args = new List<string>
         {
@@ -80,6 +80,9 @@ public sealed partial class CplmRecomputeService
         // CHG-233 (3.4c): the live Long / Fusion jobs' evidence clock; without these the job emits no boundary evidence
         args.AddRange(new[] { "--plant-time-zone", evidence.ZoneId, "--plant-day-start", evidence.DayStart,
             "--evidence-boundary-kinds", evidence.BoundaryKinds });
+        // CHG-239: Cplm:Backfill:EvidenceEnabled=false. The plant clock above stays: the job reads it into the EvidencePolicy
+        // only (RecalcPlan; mode NONE emits nothing), so leaving it in changes nothing else.
+        if (!evidenceEnabled) args.AddRange(new[] { "--evidence-emit", "none" });
         args.AddRange(new[] { "--fuse-window-kinds", string.Join(',', fuseWindowKinds is { Count: > 0 } k ? k : BackfillRecalcPlanner.DefaultWindowKinds) });
         args.AddRange(new[] { "--parallelism", parallelism.ToString(CultureInfo.InvariantCulture), "--brokers", brokers });
         return string.Join(' ', args);
@@ -108,6 +111,7 @@ public sealed partial class CplmRecomputeService
             [BackfillManifestKeys.Segment] = segment.Index,
             [BackfillManifestKeys.Chunk] = segment.Chunk,
             [BackfillManifestKeys.MaxLoopsPerJob] = plan.MaxLoopsPerJob,
+            [BackfillManifestKeys.EvidenceEnabled] = plan.EvidenceEnabled,
             [BackfillManifestKeys.BackfillLoopIds] = plan.Info.LoopIds,
             [BackfillManifestKeys.FromMs] = plan.Info.FromMs,
             [BackfillManifestKeys.ToMs] = plan.Info.ToMs,

@@ -20,6 +20,7 @@ public sealed class BackfillRecalcHealth
 
     private readonly IBackfillRecalcStore _store;
     private readonly Func<DateTimeOffset> _clock;
+    private readonly Microsoft.Extensions.Options.IOptions<BackfillRecalcOptions>? _options;
     private readonly TimeSpan _timeout;
     private readonly object _gate = new();
     private readonly SemaphoreSlim _query = new(1, 1);
@@ -29,8 +30,10 @@ public sealed class BackfillRecalcHealth
     private string? _lastError;
     private (DateTimeOffset At, IReadOnlyList<BackfillRunRow>? Open, string? Error)? _cache;
 
-    public BackfillRecalcHealth(IBackfillRecalcStore store, Func<DateTimeOffset>? clock = null, TimeSpan? queryTimeout = null)
+    public BackfillRecalcHealth(IBackfillRecalcStore store, Func<DateTimeOffset>? clock = null, TimeSpan? queryTimeout = null,
+        Microsoft.Extensions.Options.IOptions<BackfillRecalcOptions>? options = null)
     {
+        _options = options;
         _store = store;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
         _timeout = queryTimeout ?? QueryTimeout;
@@ -71,6 +74,8 @@ public sealed class BackfillRecalcHealth
             var last = _lastFinished;
             return new
             {
+                // CHG-239: the current evidence switch (a part keeps what it was planned with: its manifest evidence_enabled)
+                settings = new { evidenceEnabled = _options?.Value.EvidenceEnabled ?? true },
                 active = groups is { Count: > 0 } ? Active(groups[0]) : null,
                 queued = markers is null ? null : new
                 {

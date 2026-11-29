@@ -181,6 +181,8 @@ public sealed class BackfillRecalcStore : IBackfillRecalcStore
             MaxLoopsPerJob = m.TryGetProperty(BackfillManifestKeys.MaxLoopsPerJob, out _) ? (int)Num(m, BackfillManifestKeys.MaxLoopsPerJob) : null,
             TargetEnds = ends,
             ResultEndOffsets = offsets,
+            EvidenceEnabled = m.TryGetProperty(BackfillManifestKeys.EvidenceEnabled, out var ev) && ev.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? ev.ValueKind == JsonValueKind.True : null,
             FinishedSeenMs = m.TryGetProperty(BackfillManifestKeys.FinishedSeenMs, out _) ? Num(m, BackfillManifestKeys.FinishedSeenMs) : null,
             QueueMarker = m.TryGetProperty(BackfillManifestKeys.RecalcQueue, out var q) && q.ValueKind == JsonValueKind.True,
         };

@@ -60,6 +60,7 @@ public static class BackfillRecalcQueue
         [BackfillManifestKeys.Segment] = -1,
         [BackfillManifestKeys.Chunk] = 0,
         [BackfillManifestKeys.MaxLoopsPerJob] = plan.MaxLoopsPerJob,
+        [BackfillManifestKeys.EvidenceEnabled] = plan.EvidenceEnabled,
         [BackfillManifestKeys.BackfillLoopIds] = plan.Info.LoopIds,
         [BackfillManifestKeys.FromMs] = plan.Info.FromMs,
         [BackfillManifestKeys.ToMs] = plan.Info.ToMs,

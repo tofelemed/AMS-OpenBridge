@@ -94,6 +94,9 @@ builder.Services.AddSingleton<Traverse.CplmApi.Services.ICpmLoopRegistryService,
     Traverse.CplmApi.Services.CpmLoopRegistryService>();
 builder.Services.Configure<Traverse.CplmApi.Services.CplmRecomputeOptions>(
     config.GetSection(Traverse.CplmApi.Services.CplmRecomputeOptions.SectionName));
+// CHG-239 (6.2f): CplmRecompute:BackfillParallelism 1..8, checked at start (the name is in the failure)
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<Traverse.CplmApi.Services.CplmRecomputeOptions>, Traverse.CplmApi.Services.Backfill.BackfillSettingsValidator>();
+builder.Services.AddOptions<Traverse.CplmApi.Services.CplmRecomputeOptions>().ValidateOnStart();
 builder.Services.AddSingleton<Traverse.CplmApi.Services.ICplmRecomputeService,
     Traverse.CplmApi.Services.CplmRecomputeService>();
 builder.Services.AddSingleton<Traverse.CplmApi.Services.ICplmAuditEmitter,
@@ -223,6 +226,9 @@ if (config.GetValue("Cplm:ConsumersEnabled", false))
     // Cplm:Backfill:Enabled=false leaves both idle.
     builder.Services.Configure<Traverse.CplmApi.Services.Backfill.BackfillRecalcOptions>(
         config.GetSection(Traverse.CplmApi.Services.Backfill.BackfillRecalcOptions.SectionName));
+    // CHG-239 (6.2f): MaxMarkHoursPerJob 1..168, MaxLoopsPerJob 0 or 1..500, checked at start
+    builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<Traverse.CplmApi.Services.Backfill.BackfillRecalcOptions>, Traverse.CplmApi.Services.Backfill.BackfillSettingsValidator>();
+    builder.Services.AddOptions<Traverse.CplmApi.Services.Backfill.BackfillRecalcOptions>().ValidateOnStart();
     builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.IBackfillRunEventPublisher, Traverse.CplmApi.Services.Backfill.KafkaBackfillRunEventPublisher>();
     builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.IBackfillRecalcStore, Traverse.CplmApi.Services.Backfill.BackfillRecalcStore>();
     builder.Services.AddSingleton<Traverse.CplmApi.Services.Backfill.BackfillRecalcHealth>();   // Task 6.1f: /health backfill.recalculation

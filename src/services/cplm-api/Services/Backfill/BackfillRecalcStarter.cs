@@ -19,6 +19,7 @@ public sealed class BackfillRecalcStarter
     private readonly IReadOnlyList<string> _windowKinds;
     private readonly int _maxMarkHoursPerJob;
     private readonly int _maxLoopsPerJob;
+    private readonly bool _evidenceEnabled;
     private readonly ILogger<BackfillRecalcStarter> _logger;
     private readonly BackfillRecalcHealth? _health;
 
@@ -35,15 +36,18 @@ public sealed class BackfillRecalcStarter
         // 3.4b: the job holds each loop's whole read range in memory - at most this many hours of marks per job
         _maxMarkHoursPerJob = options.Value.MaxMarkHoursPerJob;
         _maxLoopsPerJob = options.Value.MaxLoopsPerJob;   // 6.2d: and at most this many loops (0 or less = no limit)
+        _evidenceEnabled = options.Value.EvidenceEnabled;   // CHG-239: false = the jobs emit no evidence
         _logger = logger;
     }
 
     /// <summary>Plans the recalculation. <paramref name="recordedMaxLoopsPerJob"/> = what an already planned backfill recorded
     /// (BackfillManifestKeys.MaxLoopsPerJob; 0 = none): a replan cuts the same parts whatever the setting is now. Null = a new
     /// backfill: the current Cplm:Backfill:MaxLoopsPerJob.</summary>
-    public async Task<BackfillRecalcPlan> PlanAsync(BackfillRunInfo info, CancellationToken ct, int? recordedMaxLoopsPerJob = null)
+    public async Task<BackfillRecalcPlan> PlanAsync(BackfillRunInfo info, CancellationToken ct, int? recordedMaxLoopsPerJob = null,
+        bool? recordedEvidenceEnabled = null)
     {
         var maxLoops = recordedMaxLoopsPerJob ?? _maxLoopsPerJob;
+        var evidence = recordedEvidenceEnabled ?? _evidenceEnabled;   // CHG-239: a replan keeps the first part's state
         var requested = info.LoopIds.Distinct(StringComparer.Ordinal).ToList();
         var loops = requested.Count == 0 ? Array.Empty<BackfillLoop>() : await _store.LoopsAsync(requested, ct);
         if (loops.Count < requested.Count)
@@ -55,10 +59,10 @@ public sealed class BackfillRecalcStarter
         var window = BackfillRecalcPlanner.Window(info.FromMs, info.ToMs, info.PlanAtMs, p);
         if (window.HistorianOnly || window.Empty || ids.Count == 0)
             return BackfillRecalcPlanner.Plan(info, loops, p, BackfillBundleHistory.None, Array.Empty<StoredGateWindow>(), _windowKinds,
-                _maxMarkHoursPerJob, maxLoops);
+                _maxMarkHoursPerJob, maxLoops, evidence);
         var bundles = await _store.BundlesAsync(loops.Select(l => l.Site).Distinct(StringComparer.Ordinal).ToList(), window.LastMarkMs, ct);
         var stored = await _store.StoredWindowsAsync(ids, _windowKinds, window.FirstMarkMs, window.LastMarkMs, ct);
-        return BackfillRecalcPlanner.Plan(info, loops, p, bundles, stored, _windowKinds, _maxMarkHoursPerJob, maxLoops);
+        return BackfillRecalcPlanner.Plan(info, loops, p, bundles, stored, _windowKinds, _maxMarkHoursPerJob, maxLoops, evidence);
     }
 
     /// <summary>Submits the first (segment, chunk) with work that has no run yet; null when none is left. A refused submission
@@ -71,6 +75,9 @@ public sealed class BackfillRecalcStarter
             if (plan.Segments[i].HasWork && !registered.Contains(plan.Segments[i].Part)) position = i;
         if (position < 0) return null;
         var next = plan.Segments[position];
+        if (registered.Count == 0)
+            _logger.LogInformation("Backfill {Backfill}: recalculation evidence is {Evidence} (Cplm:Backfill:EvidenceEnabled as recorded on the plan)",
+                plan.Info.BackfillId, plan.EvidenceEnabled ? "ON" : "OFF (--evidence-emit none)");
         var handle = (await _recompute.StartBackfillRecalcAsync(plan with { Segments = new[] { next } }, ct)).FirstOrDefault();
         _health?.OnSubmitted(plan.Info.BackfillId, position + 1, plan.Segments.Count);   // /health: chunk n of m
         _logger.LogInformation(

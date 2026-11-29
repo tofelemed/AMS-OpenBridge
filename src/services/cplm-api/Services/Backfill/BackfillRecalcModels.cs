@@ -98,6 +98,9 @@ public sealed record BackfillRecalcPlan(BackfillRunInfo Info, IReadOnlyList<Back
     /// <summary>6.2d: the loops-per-job limit the plan was cut with (0 = none); written on every part and the queue marker so a
     /// replan after a restart, deploy or setting change cuts the same parts.</summary>
     public int MaxLoopsPerJob { get; init; }
+    /// <summary>CHG-239: false = the jobs run with <c>--evidence-emit none</c>; written on every part and the queue marker so a
+    /// re-plan keeps what the first part used.</summary>
+    public bool EvidenceEnabled { get; init; } = true;
 }
 
 /// <summary>The analysis_run.manifest keys a BACKFILL run is written with (CplmRecomputeService.BackfillManifest) and read
@@ -112,6 +115,9 @@ public static class BackfillManifestKeys
     /// <summary>CHG-233 (6.2d): the Cplm:Backfill:MaxLoopsPerJob the backfill was planned with (0 = no limit). Part identity
     /// (segment, chunk) holds only for that value, so a replan reads it back; a manifest without it was planned without batches.</summary>
     public const string MaxLoopsPerJob = "max_loops_per_job";
+    /// <summary>CHG-239 (6.2f): whether the part's job emits evidence (Cplm:Backfill:EvidenceEnabled when planned); a manifest
+    /// without it was planned before the switch existed (evidence on).</summary>
+    public const string EvidenceEnabled = "evidence_enabled";
     public const string BackfillLoopIds = "backfill_loop_ids";
     public const string FromMs = "from_ms";
     public const string ToMs = "to_ms";
@@ -142,6 +148,8 @@ public sealed record BackfillRunRow(Guid AnalysisRunId, string State, string? Fl
     /// <summary>6.2d: the loops-per-job limit the backfill was planned with (0 = none); null = the manifest records none (planned
     /// before batches existed: no limit).</summary>
     public int? MaxLoopsPerJob { get; init; }
+    /// <summary>CHG-239: the evidence switch the backfill was planned with; null = the manifest records none (evidence on).</summary>
+    public bool? EvidenceEnabled { get; init; }
     /// <summary>The submission this run is (BackfillRecalcSegment.Part).</summary>
     public (int Segment, int Chunk) Part => (Segment, Chunk);
     /// <summary>The segment's planned target window ends (written at submission; deterministic).</summary>

@@ -1463,6 +1463,11 @@ services:
       Cpm__PlantDayStart:      ${PLANT_DAY_START:-00:00}
       # CHG-233 (3.4c): the backfill recalculation job gets the live jobs' evidence boundary kinds (empty = none)
       Cplm__Backfill__EvidenceBoundaryKinds: ${CPLM_EVIDENCE_BOUNDARY_KINDS-12h,24h}
+      # CHG-239: backfill recalculation speed settings (checked at start) and the evidence switch. Defaults = the code defaults.
+      CplmRecompute__BackfillParallelism: ${CPLM_BACKFILL_PARALLELISM:-2}
+      Cplm__Backfill__MaxMarkHoursPerJob: ${CPLM_BACKFILL_MAX_MARK_HOURS:-48}
+      Cplm__Backfill__MaxLoopsPerJob: ${CPLM_BACKFILL_MAX_LOOPS_PER_JOB:-20}
+      Cplm__Backfill__EvidenceEnabled: ${CPLM_BACKFILL_EVIDENCE:-true}
       # Platform auth (RBAC): validate RS256 tokens from auth-service; X-Service-Key authenticates
       # internal service-to-service calls that carry no user token.
       Auth__JwksUrl:   http://auth-service:3002/api/auth/.well-known/jwks.json

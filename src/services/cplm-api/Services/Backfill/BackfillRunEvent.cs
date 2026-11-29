@@ -123,6 +123,12 @@ public sealed class BackfillRecalcOptions
     /// </summary>
     public int MaxLoopsPerJob { get; set; } = DefaultMaxLoopsPerJob;
 
+    /// <summary>
+    /// CHG-239 (6.2f): false = every recalculation job gets <c>--evidence-emit none</c> (no evidence set for the recalculated
+    /// windows; rebuilt on demand from the historian). Recorded on each part (<c>evidence_enabled</c>) and re-used by a re-plan.
+    /// </summary>
+    public bool EvidenceEnabled { get; set; } = true;
+
     /// <summary><see cref="WindowKinds"/> parsed (shortest first).</summary>
     public IReadOnlyList<string> Kinds => ParseWindowKinds(WindowKinds);
 

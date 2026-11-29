@@ -146,7 +146,7 @@ public class BackfillRecomputeStub : DispatchProxy
                 var job = s.Chunk == 0 ? $"job-{s.Index}" : $"job-{s.Index}.{s.Chunk}";   // job-0, job-0.1, job-1, ...
                 if (JobPrefix is not null) job = JobPrefix(plan.Info.BackfillId) + job;
                 Store.Runs.Add(new BackfillRunRow(run, "SUBMITTED", job, SubmitAt, null, s.Index, plan.FirstMarkMs, plan.LastMarkMs, plan.Info)
-                    { TargetEnds = BackfillRecalcPlanner.TargetEnds(s), Chunk = s.Chunk, MaxLoopsPerJob = plan.MaxLoopsPerJob });
+                    { TargetEnds = BackfillRecalcPlanner.TargetEnds(s), Chunk = s.Chunk, MaxLoopsPerJob = plan.MaxLoopsPerJob, EvidenceEnabled = plan.EvidenceEnabled });
                 handles.Add(new CplmRecomputeHandle(run.ToString("N")[..12], job, "backfill:" + plan.Info.BackfillId, run, "BACKFILL"));
             }
             return Task.FromResult<IReadOnlyList<CplmRecomputeHandle>>(handles);
@@ -194,12 +194,13 @@ public sealed record BackfillRecalcRig(BackfillRunEventConsumer Consumer, Backfi
             options, heartbeat, guard, store, starter);
         var monitor = new BackfillRecalcMonitor(NullLogger<BackfillRecalcMonitor>.Instance, options, store, recompute, starter,
             clock ?? PlantClock.Utc, endOffsets, positions, episodes, health);
-        return new BackfillRecalcRig(consumer, monitor, store, flink, published, endOffsets, positions) { Settings = options.Value, Clock = clock, Health = health };
+        return new BackfillRecalcRig(consumer, monitor, store, flink, published, endOffsets, positions) { Settings = options.Value, Clock = clock, Health = health, Starter = starter };
     }
 
     public BackfillRecalcOptions Settings { get; private init; } = new();
     public PlantClock? Clock { get; private init; }
     public BackfillRecalcHealth? Health { get; private init; }
+    public BackfillRecalcStarter Starter { get; private init; } = null!;
 
     /// <summary>Final review B-I1: cplm-api restarted - a new consumer and monitor (nothing kept in memory) over the same
     /// database (store), Flink, Kafka and result consumer.</summary>
