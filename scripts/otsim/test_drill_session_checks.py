@@ -248,6 +248,31 @@ def test_probe_timeout_reads_the_partition_once_more_fix6(monkeypatch):
     assert flushed.skipped and "partition 0" in flushed.detail                        # D3's probe: INCOMPLETE too
 
 
+def test_timed_out_partial_read_is_judged_fix_round_2(monkeypatch):
+    """Review I1: the records a timed-out read printed before the kill are judged; a hit there FAILS, never INCOMPLETE."""
+    def run(cmd, **kw):
+        if "kafka-get-offsets" in cmd:
+            return SimpleNamespace(returncode=0, stdout="t:0:110\nt:1:60\n" if cmd[-1] == "-1" else "t:0:10\nt:1:10\n",
+                                   stderr="")
+        part = int(cmd[cmd.index("--partition") + 1])
+        recs = [{"loop_id": "A", "pv": i} for i in range(100 if part == 0 else 20)]  # partition 1: 20 of 50, then killed
+        if part == 1 and hist:
+            recs[7]["historical"] = True
+        out = "".join(f"CreateTime:{1000 + i}\t{json.dumps(r)}\n" for i, r in enumerate(recs))
+        if part == 1 and hang:
+            raise labmod.subprocess.TimeoutExpired(cmd, kw.get("timeout"), output=out.encode())
+        return SimpleNamespace(returncode=124 if part == 1 else 0, stdout=out, stderr="Processed a total of 20 messages")
+    monkeypatch.setattr(labmod.subprocess, "run", run)
+    for hist, hang in ((True, False), (True, True)):                                  # exit 124 twice / no answer twice
+        p = labmod.Lab(tf.KCFG).kafka_read("t", 5, 1001)
+        c = ck.no_historical(p)
+        assert p["timed_out"] == [1] and len(p["records"]) == 120, hang
+        assert not c.ok and not c.skipped and "1 historical" in c.evidence, hang     # FAIL, not INCOMPLETE
+    hist, hang = False, False                                                          # a clean partial read: INCOMPLETE
+    c = ck.no_historical(labmod.Lab(tf.KCFG).kafka_read("t", 5, 1001))
+    assert c.skipped and "partition 1" in c.detail
+
+
 def offsets(monkeypatch, plan):
     """plan: what each kafka-get-offsets call does, in order (exit code, or "hang" = no answer); the consumer answers."""
     calls = []

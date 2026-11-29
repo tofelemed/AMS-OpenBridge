@@ -247,13 +247,16 @@ class Lab:
                    "--offset", str(start), "--max-messages", str(want), "--timeout-ms", "30000",
                    "--property", "print.timestamp=true"]
             self._note(" ".join(cmd))
-            r, slow = self._consume(cmd, limit)
+            r, slow, partial = self._consume(cmd, limit)
             if slow:                                           # a timeout under load is no finding: read it once more
                 self._note(f"partition {part} timed out ({slow}); reading it once more")
-                r, slow = self._consume(cmd, limit)
-            if slow:
+                r, slow, again = self._consume(cmd, limit)
+                partial = again if len(again) > len(partial) else partial   # same start offset: the longer holds both
+            if slow:                                           # fix round 2 (review I1): what it printed is judged
+                out["records"] += partial
                 out["timed_out"].append(part)
-                out["timeout_detail"] = "; ".join(filter(None, [out["timeout_detail"], f"partition {part}: {slow}"]))
+                out["timeout_detail"] = "; ".join(filter(None, [out["timeout_detail"], f"partition {part}: {slow} "
+                                                                f"({len(partial)} of {want} records read)"]))
                 continue
             if r.returncode != 0:
                 return dict(out, covered=False, error=f"partition {part}: exit {r.returncode}: {(r.stderr or '').strip()[:200]}")
@@ -268,15 +271,19 @@ class Lab:
 
     @staticmethod
     def _consume(cmd: list, limit: int):
-        """One partition read: (CompletedProcess, None), or (None, why) when it timed out: the container's `timeout`
-        killed it (exit 124 / 137), or the docker client gave no answer 60 s after that limit."""
+        """One partition read: (CompletedProcess, None, []), or (None, why, rows) when it timed out: the container's
+        `timeout` killed it (exit 124 / 137), or the docker client gave no answer 60 s after that limit. rows: the
+        records it printed before (fix round 2, review I1), so a historical sample among them still FAILS."""
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=limit + 60)
-        except subprocess.TimeoutExpired:
-            return None, f"no answer in {limit + 60} s"
+        except subprocess.TimeoutExpired as e:
+            text = e.stdout if e.stdout is not None else e.output
+            if isinstance(text, bytes):
+                text = text.decode("utf-8", "replace")
+            return None, f"no answer in {limit + 60} s", parse_console(text or "")
         if r.returncode in TIMEOUT_EXITS:
-            return None, f"exit {r.returncode}: {(r.stderr or '').strip()[:200]}"
-        return r, None
+            return None, f"exit {r.returncode}: {(r.stderr or '').strip()[:200]}", parse_console(r.stdout)
+        return r, None, []
 
     def flink_job_states(self, names) -> dict:
         """{name: {jid, state, numRestarts, restarting_ts, exceptions}} of the RUNNING job of each name (Flink REST:
