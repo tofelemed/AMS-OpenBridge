@@ -104,6 +104,11 @@ public sealed record BackfillRecalcPlan(BackfillRunInfo Info, IReadOnlyList<Back
     /// <summary>6.2g: the loop ids of every batch, per segment index, as cut; written on every part and the queue marker (key
     /// <c>peer_batches</c>) so a re-plan cuts the same parts. Null = the sorted 6.2d cut (a plan of the old release): no marker.</summary>
     public IReadOnlyDictionary<int, IReadOnlyList<IReadOnlyList<string>>>? BatchesBySegment { get; init; }
+    /// <summary>CHG-239 (6.2i): the run's loaded range, sent to every job as <c>--gap-from-ms</c> / <c>--gap-to-ms</c> so the System
+    /// Response replay is limited to the gap +/- the longest capture; written on every part (<c>gap_from_ms</c> / <c>gap_to_ms</c>).
+    /// Null = a part planned before this change: none sent (the job replays everything, as before).</summary>
+    public long? GapFromMs { get; init; }
+    public long? GapToMs { get; init; }
 }
 
 /// <summary>The analysis_run.manifest keys a BACKFILL run is written with (CplmRecomputeService.BackfillManifest) and read
@@ -123,6 +128,10 @@ public static class BackfillManifestKeys
     public const string EvidenceEnabled = "evidence_enabled";
     /// <summary>CHG-239 (6.2g): {segment: [[loop ids of batch 0], [batch 1], ...]}; absent = planned by the old release (sorted cut).</summary>
     public const string PeerBatches = "peer_batches";
+    /// <summary>CHG-239 (6.2i): the loaded range sent to the job as --gap-from-ms / --gap-to-ms; absent = a part planned before
+    /// this change (no gap arguments).</summary>
+    public const string GapFromMs = "gap_from_ms";
+    public const string GapToMs = "gap_to_ms";
     public const string BackfillLoopIds = "backfill_loop_ids";
     public const string FromMs = "from_ms";
     public const string ToMs = "to_ms";
@@ -157,6 +166,9 @@ public sealed record BackfillRunRow(Guid AnalysisRunId, string State, string? Fl
     public bool? EvidenceEnabled { get; init; }
     /// <summary>6.2g: the batches the backfill was cut into (<see cref="BackfillManifestKeys.PeerBatches"/>); null = none recorded.</summary>
     public IReadOnlyDictionary<int, IReadOnlyList<IReadOnlyList<string>>>? PeerBatches { get; init; }
+    /// <summary>6.2i: the gap the part was planned with (gap_from_ms / gap_to_ms); null = planned before it existed.</summary>
+    public long? GapFromMs { get; init; }
+    public long? GapToMs { get; init; }
     /// <summary>The submission this run is (BackfillRecalcSegment.Part).</summary>
     public (int Segment, int Chunk) Part => (Segment, Chunk);
     /// <summary>The segment's planned target window ends (written at submission; deterministic).</summary>

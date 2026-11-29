@@ -62,6 +62,8 @@ public static class BackfillRecalcQueue
         [BackfillManifestKeys.MaxLoopsPerJob] = plan.MaxLoopsPerJob,
         [BackfillManifestKeys.EvidenceEnabled] = plan.EvidenceEnabled,
         [BackfillManifestKeys.PeerBatches] = plan.BatchesBySegment,
+        [BackfillManifestKeys.GapFromMs] = plan.GapFromMs,
+        [BackfillManifestKeys.GapToMs] = plan.GapToMs,
         [BackfillManifestKeys.BackfillLoopIds] = plan.Info.LoopIds,
         [BackfillManifestKeys.FromMs] = plan.Info.FromMs,
         [BackfillManifestKeys.ToMs] = plan.Info.ToMs,

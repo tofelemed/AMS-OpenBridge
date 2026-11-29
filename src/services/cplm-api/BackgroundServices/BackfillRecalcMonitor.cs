@@ -147,7 +147,7 @@ public sealed class BackfillRecalcMonitor : BackgroundService
         if (!_allSubmitted.ContainsKey(backfill))
         {
             var plan = await _starter.PlanAsync(runs[0].Info, ct, runs[0].MaxLoopsPerJob ?? 0, runs[0].EvidenceEnabled ?? true,
-                runs[0].PeerBatches, runs[0].PeerBatches is null);
+                runs[0].PeerBatches, runs[0].PeerBatches is null, sendGap: runs[0].GapFromMs is not null);
             try
             {
                 if (await _starter.SubmitNextAsync(plan, runs.Select(r => r.Part).ToHashSet(), ct) is not null) return false;
@@ -215,7 +215,7 @@ public sealed class BackfillRecalcMonitor : BackgroundService
     {
         if (BackfillRecalcQueue.Next(await _store.OpenRunsAsync(ct)) is not { } marker) return false;
         var info = marker.Info;
-        var plan = await _starter.PlanAsync(info, ct, marker.MaxLoopsPerJob ?? 0, marker.EvidenceEnabled ?? true, marker.PeerBatches, marker.PeerBatches is null);
+        var plan = await _starter.PlanAsync(info, ct, marker.MaxLoopsPerJob ?? 0, marker.EvidenceEnabled ?? true, marker.PeerBatches, marker.PeerBatches is null, sendGap: marker.GapFromMs is not null);
         var (noWork, note) = BackfillRecalcQueue.NoWork(plan);
         if (noWork)
         {

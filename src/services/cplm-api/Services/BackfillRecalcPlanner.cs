@@ -58,7 +58,7 @@ public static class BackfillRecalcPlanner
     /// <paramref name="evidenceEnabled"/> = Cplm:Backfill:EvidenceEnabled (CHG-239).</summary>
     public static BackfillRecalcPlan Plan(BackfillRunInfo info, IReadOnlyList<BackfillLoop> loops, int persistenceWindows,
         BackfillBundleHistory bundles, IReadOnlyList<StoredGateWindow> stored, IReadOnlyList<string>? windowKinds = null,
-        int? maxMarkHoursPerJob = null, int? maxLoopsPerJob = null, bool evidenceEnabled = true, BackfillBatchingInput? batching = null)
+        int? maxMarkHoursPerJob = null, int? maxLoopsPerJob = null, bool evidenceEnabled = true, BackfillBatchingInput? batching = null, bool sendGap = true)
     {
         var used = batching is null ? null : new Dictionary<int, IReadOnlyList<IReadOnlyList<string>>>();   // 6.2g: the marker
         var kinds = windowKinds ?? DefaultWindowKinds;
@@ -66,10 +66,12 @@ public static class BackfillRecalcPlanner
         var window = Window(info.FromMs, info.ToMs, info.PlanAtMs, persistenceWindows);
         if (window.HistorianOnly || window.Empty || loops.Count == 0)
             return new BackfillRecalcPlan(info, loops, window, Array.Empty<BackfillRecalcSegment>())
-                { WindowKinds = kinds, MaxLoopsPerJob = recorded, EvidenceEnabled = evidenceEnabled, BatchesBySegment = used };
+                { WindowKinds = kinds, MaxLoopsPerJob = recorded, EvidenceEnabled = evidenceEnabled, BatchesBySegment = used,
+                  GapFromMs = sendGap ? info.FromMs : null, GapToMs = sendGap ? info.ToMs : null };
         var targets = Targets(loops.Select(l => l.LoopId), window.FirstMarkMs, window.LastMarkMs, info.PlanAtMs, info.Mode, stored, kinds);
         return new BackfillRecalcPlan(info, loops, window, Segments(loops, window, bundles, targets, kinds, maxMarkHoursPerJob, maxLoopsPerJob, batching, used))
-            { WindowKinds = kinds, MaxLoopsPerJob = recorded, EvidenceEnabled = evidenceEnabled, BatchesBySegment = used };
+            { WindowKinds = kinds, MaxLoopsPerJob = recorded, EvidenceEnabled = evidenceEnabled, BatchesBySegment = used,
+                  GapFromMs = sendGap ? info.FromMs : null, GapToMs = sendGap ? info.ToMs : null };
     }
 
     /// <summary>CHG-233 (6.2d): a part's loops (ordinal order) cut into batches of at most <paramref name="maxLoopsPerJob"/>, of

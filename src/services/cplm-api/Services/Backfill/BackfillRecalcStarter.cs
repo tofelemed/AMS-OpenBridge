@@ -45,7 +45,7 @@ public sealed class BackfillRecalcStarter
     /// backfill: the current Cplm:Backfill:MaxLoopsPerJob.</summary>
     public async Task<BackfillRecalcPlan> PlanAsync(BackfillRunInfo info, CancellationToken ct, int? recordedMaxLoopsPerJob = null,
         bool? recordedEvidenceEnabled = null, IReadOnlyDictionary<int, IReadOnlyList<IReadOnlyList<string>>>? recordedBatches = null,
-        bool legacyBatching = false)
+        bool legacyBatching = false, bool sendGap = true)
     {
         var maxLoops = recordedMaxLoopsPerJob ?? _maxLoopsPerJob;
         var evidence = recordedEvidenceEnabled ?? _evidenceEnabled;   // CHG-239: a replan keeps the first part's state
@@ -66,10 +66,10 @@ public sealed class BackfillRecalcStarter
             : new BackfillBatchingInput(links, recordedBatches, msg => _logger.LogWarning("Backfill {Backfill}: {Message}", info.BackfillId, msg));
         if (window.HistorianOnly || window.Empty || ids.Count == 0)
             return BackfillRecalcPlanner.Plan(info, loops, p, BackfillBundleHistory.None, Array.Empty<StoredGateWindow>(), _windowKinds,
-                _maxMarkHoursPerJob, maxLoops, evidence, batching);
+                _maxMarkHoursPerJob, maxLoops, evidence, batching, sendGap);
         var bundles = await _store.BundlesAsync(loops.Select(l => l.Site).Distinct(StringComparer.Ordinal).ToList(), window.LastMarkMs, ct);
         var stored = await _store.StoredWindowsAsync(ids, _windowKinds, window.FirstMarkMs, window.LastMarkMs, ct);
-        var plan = BackfillRecalcPlanner.Plan(info, loops, p, bundles, stored, _windowKinds, _maxMarkHoursPerJob, maxLoops, evidence, batching);
+        var plan = BackfillRecalcPlanner.Plan(info, loops, p, bundles, stored, _windowKinds, _maxMarkHoursPerJob, maxLoops, evidence, batching, sendGap);
         if (links.Pairs.Count > 0)
             _logger.LogInformation("Backfill {Backfill}: {Loops} loop(s) in {Components} linked group(s) cut into {Batches} batch(es) over {Segments} segment(s), at most {Max} loop(s) per job",
                 info.BackfillId, ids.Count, BackfillLoopBatching.Components(loops, links).Count,

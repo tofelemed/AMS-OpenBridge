@@ -47,6 +47,7 @@ public sealed partial class CplmRecomputeService
     /// The job's program arguments (plan Task 3.2): --analysis-run-id, --loops-b64, --read-from-ms, --first-mark-ms,
     /// --last-mark-ms, --targets-b64 (left out = every mark), --bundle-hash / --bundle-properties-b64 (left out = no bundle
     /// governs: the class pack does), --parallelism; plus --brokers (the job publishes its rows and reads the peer links).
+    /// CHG-239 (6.2i): <c>--gap-from-ms</c> / <c>--gap-to-ms</c> = the run's loaded range (both or neither).
     /// <c>--loops-b64</c> = base64 UTF-8 JSON <c>[{loop_id, site, loop_type, iotdb_device, asset_uuid}]</c> (asset_uuid null when
     /// the registry has none); <c>--targets-b64</c> = base64
     /// UTF-8 JSON <c>[{loop_id, window_kind, from_ms, to_ms}]</c>, every 15-min mark from from_ms to to_ms inclusive.
@@ -54,7 +55,8 @@ public sealed partial class CplmRecomputeService
     /// 12h,24h), always sent, so a run with every mark targeted (no --targets-b64) calculates exactly the planned kinds.
     /// </summary>
     internal static string BackfillArgs(BackfillRecalcSegment segment, Guid analysisRunId, string brokers, string? historianPrefix, int parallelism,
-        BackfillEvidenceClock evidence, IReadOnlyList<string>? fuseWindowKinds = null, bool evidenceEnabled = true, int seriesCache = 4)
+        BackfillEvidenceClock evidence, IReadOnlyList<string>? fuseWindowKinds = null, bool evidenceEnabled = true, int seriesCache = 4,
+        long? gapFromMs = null, long? gapToMs = null)
     {
         var args = new List<string>
         {
@@ -85,6 +87,9 @@ public sealed partial class CplmRecomputeService
         if (!evidenceEnabled) args.AddRange(new[] { "--evidence-emit", "none" });
         args.AddRange(new[] { "--fuse-window-kinds", string.Join(',', fuseWindowKinds is { Count: > 0 } k ? k : BackfillRecalcPlanner.DefaultWindowKinds) });
         args.AddRange(new[] { "--series-cache", seriesCache.ToString(CultureInfo.InvariantCulture) });   // CHG-239 (3.6): decoded series kept per subtask
+        // CHG-239 (6.2i): the run's loaded range; the job replays System Response only around it. A part planned before this
+        // change has none recorded and sends none (the job then replays everything, as before).
+        if (gapFromMs is { } gf && gapToMs is { } gt) args.AddRange(new[] { "--gap-from-ms", Num(gf), "--gap-to-ms", Num(gt) });
         args.AddRange(new[] { "--parallelism", parallelism.ToString(CultureInfo.InvariantCulture), "--brokers", brokers });
         return string.Join(' ', args);
     }
@@ -114,6 +119,8 @@ public sealed partial class CplmRecomputeService
             [BackfillManifestKeys.MaxLoopsPerJob] = plan.MaxLoopsPerJob,
             [BackfillManifestKeys.EvidenceEnabled] = plan.EvidenceEnabled,
             [BackfillManifestKeys.PeerBatches] = plan.BatchesBySegment,
+            [BackfillManifestKeys.GapFromMs] = plan.GapFromMs,
+            [BackfillManifestKeys.GapToMs] = plan.GapToMs,
             [BackfillManifestKeys.BackfillLoopIds] = plan.Info.LoopIds,
             [BackfillManifestKeys.FromMs] = plan.Info.FromMs,
             [BackfillManifestKeys.ToMs] = plan.Info.ToMs,

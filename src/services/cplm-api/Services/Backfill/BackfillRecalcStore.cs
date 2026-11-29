@@ -203,6 +203,8 @@ public sealed class BackfillRecalcStore : IBackfillRecalcStore
             EvidenceEnabled = m.TryGetProperty(BackfillManifestKeys.EvidenceEnabled, out var ev) && ev.ValueKind is JsonValueKind.True or JsonValueKind.False
                 ? ev.ValueKind == JsonValueKind.True : null,
             PeerBatches = ParsePeerBatches(m),
+            GapFromMs = m.TryGetProperty(BackfillManifestKeys.GapFromMs, out _) && m.TryGetProperty(BackfillManifestKeys.GapToMs, out _) ? Num(m, BackfillManifestKeys.GapFromMs) : null,
+            GapToMs = m.TryGetProperty(BackfillManifestKeys.GapFromMs, out _) && m.TryGetProperty(BackfillManifestKeys.GapToMs, out _) ? Num(m, BackfillManifestKeys.GapToMs) : null,
             FinishedSeenMs = m.TryGetProperty(BackfillManifestKeys.FinishedSeenMs, out _) ? Num(m, BackfillManifestKeys.FinishedSeenMs) : null,
             QueueMarker = m.TryGetProperty(BackfillManifestKeys.RecalcQueue, out var q) && q.ValueKind == JsonValueKind.True,
         };

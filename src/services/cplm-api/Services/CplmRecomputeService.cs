@@ -218,7 +218,8 @@ public sealed partial class CplmRecomputeService : ICplmRecomputeService
         var args = backfill is not null
             ? BackfillArgs(backfill.Segment, analysisRunId, _brokers, _historianPrefix, backfill.Parallelism, EvidenceClock(_config),
                 backfill.Plan.WindowKinds, backfill.Plan.EvidenceEnabled,
-                int.TryParse(_config["Cplm:Backfill:SeriesCache"], out var cache) ? cache : BackfillRecalcOptions.DefaultSeriesCache)
+                int.TryParse(_config["Cplm:Backfill:SeriesCache"], out var cache) ? cache : BackfillRecalcOptions.DefaultSeriesCache,
+                backfill.Plan.GapFromMs, backfill.Plan.GapToMs)
             : string.Join(' ',
             "--input-topic", _options.SamplesTopic,
             "--output-topic", _options.GateResultsTopic,
