@@ -29,7 +29,9 @@ import org.apache.flink.util.OutputTag;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * The control plane of every CPLM job, connected as ONE broadcast: the registry's metadata plane
@@ -198,6 +200,8 @@ public final class CplmParameterSetBroadcastSupport {
         private transient ConfigAck.WorkerIdentity identity;
         private transient String hmacKey;
         private transient long restoredCheckpointId = -1;
+        /** F2 fix (F5): the APPLY NACKs of the restore's re-check, emitted once from the first element's context. */
+        private transient List<BundleBroadcastHandler.RestoredNack> restoredNacks;
 
         ProfileBroadcastFn(CplmJobConfig cfg) {
             this.jobName = cfg.jobName;
@@ -210,9 +214,24 @@ public final class CplmParameterSetBroadcastSupport {
             hmacKey = keyArg != null && !keyArg.isEmpty() ? keyArg : CplmJobConfig.envKey();      // the TaskManager's env, when the arg is absent
         }
 
+        /**
+         * F2 fix (F5): on a restore, the bundles in the broadcast state are checked again under this build's catalogue. The
+         * state is the operator's own (the same descriptor its open() registers; nothing new); the writes go into the next
+         * checkpoint, and under the same catalogue there are none. No context can emit here, so the NACKs wait.
+         */
         @Override
-        public void initializeState(FunctionInitializationContext context) {
+        public void initializeState(FunctionInitializationContext context) throws Exception {
             restoredCheckpointId = context.getRestoredCheckpointId().orElse(-1L);
+            if (context.isRestored()) {
+                restoredNacks = BundleBroadcastHandler.recheckRestored(context.getOperatorStateStore().getBroadcastState(PROFILE_STATE), jobName);
+            }
+        }
+
+        /** F5: the restore's NACKs through the element's side output, once (identity() needs the runtime context, there by now). */
+        void emitRestoredNacks(Consumer<String> sideOutput) {
+            if (restoredNacks == null) return;
+            for (BundleBroadcastHandler.RestoredNack nack : restoredNacks) sideOutput.accept(nack.record(identity()));
+            restoredNacks = null;
         }
 
         @Override
@@ -232,6 +251,7 @@ public final class CplmParameterSetBroadcastSupport {
 
         @Override
         public void processBroadcastElement(String value, Context ctx, Collector<T> out) throws Exception {
+            emitRestoredNacks(nack -> ctx.output(ACKS, nack));
             BroadcastState<String, String> state = ctx.getBroadcastState(PROFILE_STATE);
             JsonNode root;
             try {
@@ -320,6 +340,7 @@ public final class CplmParameterSetBroadcastSupport {
         @Override
         public void processElement(CplmNormalizedSample sample, ReadOnlyContext ctx,
                                    Collector<CplmNormalizedSample> out) throws Exception {
+            emitRestoredNacks(nack -> ctx.output(ACKS, nack));
             sample.resolvedProfile = resolve(sample.loopId, sample.loopType, sample.assetUuid, sample.site, sample.eventTsMs, ctx);
             out.collect(sample);
         }
@@ -333,6 +354,7 @@ public final class CplmParameterSetBroadcastSupport {
         @Override
         public void processElement(CplmLongDiagnosticsResult diagnostic, ReadOnlyContext ctx,
                                    Collector<CplmLongDiagnosticsResult> out) throws Exception {
+            emitRestoredNacks(nack -> ctx.output(ACKS, nack));
             // the fused row shares the long tier's bundle: the same decision time (the window end) selects the same bundle
             diagnostic.resolvedProfile = resolve(diagnostic.loopId, diagnostic.loopType, diagnostic.assetUuid, diagnostic.site, diagnostic.windowEndMs, ctx);
             applyLoopEvidence(diagnostic, ctx.getBroadcastState(PROFILE_STATE));

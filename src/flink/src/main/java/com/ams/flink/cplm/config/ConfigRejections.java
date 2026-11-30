@@ -11,6 +11,11 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class ConfigRejections {
     private static final Map<String, AtomicLong> COUNTS = new ConcurrentHashMap<>();
+    /**
+     * F2 fix (F3): bundles approved under another catalogue whose content passed this build's checks. They are accepted, so
+     * they are counted and logged apart from the rejections (CPLM_CONFIG_REVALIDATED) and never add to {@link #total()}.
+     */
+    private static final AtomicLong REVALIDATED = new AtomicLong();
 
     private ConfigRejections() {}
 
@@ -32,5 +37,15 @@ public final class ConfigRejections {
 
     public static void reset() {
         COUNTS.clear();
+        REVALIDATED.set(0);
+    }
+
+    public static void countRevalidated(String bundleHash, String approvedUnder, String running) {
+        long n = REVALIDATED.incrementAndGet();
+        System.out.println("CPLM_CONFIG_REVALIDATED bundle=" + bundleHash + " approved_under=" + approvedUnder + " running=" + running + " total=" + n);
+    }
+
+    public static long revalidated() {
+        return REVALIDATED.get();
     }
 }

@@ -26,6 +26,13 @@ public final class BackfillBundles {
                 PropertyCatalogue.current().catalogueHash());
     }
 
+    /** F2 fix test support: a SITE-scoped POLICY bundle whose SITE layer holds {@code siteValues} (property, value, ...). */
+    public static ObjectNode siteBundle(String site, Object... siteValues) {
+        return TestBundles.bundle(site, "SITE", site, null, "POLICY",
+                TestBundles.layers(site, "SITE", null, TestBundles.content(siteValues), null, null),
+                PropertyCatalogue.current().catalogueHash());
+    }
+
     /** The PREPARE and APPLY records the control plane publishes on the gate-config topic. */
     public static List<String> deploy(ObjectNode bundle, String deploymentId, long effectiveFromMs) {
         return Arrays.asList(TestBundles.message(bundle, "PREPARE", deploymentId, effectiveFromMs, KEY),

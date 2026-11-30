@@ -15,8 +15,9 @@ import java.util.Map;
  * publishes it on traverse.cpa.context.gate-config.v1 (cplm-api BundleEnvelope) - identity, scope,
  * change class, effective time, the layers (FACTORY / SITE / PROFILE / LOOP / REGIME contents) and
  * the resolved block. {@link #validate(String)} is what a worker checks locally before it ACKs a
- * PREPARE: catalogue identity, content hash, scope this build can select, every property known,
- * typed and in bounds, the execution plan within the compiled capacity.
+ * PREPARE (or an APPLY whose PREPARE it never saw): content hash, scope this build can select, every
+ * property known, typed and in bounds, the execution plan within the compiled capacity. F2 fix (v2.10.1):
+ * a bundle approved under another catalogue is judged by that content against this build's catalogue.
  */
 public final class GateConfigBundle {
     public static final String RESET_TO_INHERITED = "RESET_TO_INHERITED";
@@ -119,13 +120,14 @@ public final class GateConfigBundle {
      * Every reason this build must NACK the bundle on PREPARE; empty = acceptable. Properties the
      * build declares unsupported (unsupported-in-build.json) are accepted and simply not applied -
      * that is stated in the CAPABILITY record, not hidden here.
+     * F2 fix (F3): another {@code requires.catalogue_hash} no longer refuses on its own. The content
+     * checks decide; when they fail, CATALOGUE_CHANGED comes first, and when they pass the bundle is
+     * accepted and counted apart from the rejections (CPLM_CONFIG_REVALIDATED). New deployments stay strict in cplm-api, which
+     * refuses one while any job runs another catalogue.
      */
     public List<String> validate(String jobName) {
         List<String> reasons = new ArrayList<>();
         PropertyCatalogue cat = PropertyCatalogue.current();
-        if (!cat.catalogueHash().equals(catalogueHash)) {
-            reasons.add("CATALOGUE_MISMATCH: bundle validated against catalogue " + head(catalogueHash) + ", this build carries " + head(cat.catalogueHash()));
-        }
         if (hash.isEmpty() || !hash.equals(recomputedHash())) reasons.add("HASH_MISMATCH: the bundle content does not hash to " + head(hash));
         if ("REGIME".equals(scopeKind)) reasons.add("DEPLOYMENT_REQUIRED: REGIME-scoped bundles need a regime selector this build does not have");
         else if (!"SITE".equals(scopeKind) && !"PROFILE".equals(scopeKind) && !"LOOP".equals(scopeKind)) reasons.add("INVALID: scope kind '" + scopeKind + "'");
@@ -157,6 +159,10 @@ public final class GateConfigBundle {
         JsonNode plan = executionPlan();
         if (plan.isObject()) reasons.addAll(ExecutionPlanCapacity.validate(plan));
         else reasons.add("INVALID: resolved.execution_plan must be an object");
+        if (!cat.catalogueHash().equals(catalogueHash)) {
+            if (reasons.isEmpty()) ConfigRejections.countRevalidated(head(hash), head(catalogueHash), head(cat.catalogueHash()));
+            else reasons.add(0, "CATALOGUE_CHANGED: approved under catalogue " + head(catalogueHash) + ", this build carries " + head(cat.catalogueHash()));
+        }
         return reasons;
     }
 

@@ -179,6 +179,26 @@ public class EffectiveBundleSelectorTest {
         assertNull(select("FIC-101", 2_500L).bundle);
     }
 
+    // F2 fix (F4): a version the engine refused holds its slot. From its effective time the scope above governs, never an
+    // older version of the same scope; a decision before that time keeps the older version.
+    @Test
+    public void aRejectedVersionHandsTheDecisionToTheScopeAbove() throws Exception {
+        ObjectNode site = activate("SITE", SITE, "POLICY", TestBundles.content("G4.activity_warn_ratio", 5.0), null, null, 1_000L, "d-site");
+        ObjectNode older = activate("LOOP", "FIC-101", "POLICY", null, null, TestBundles.content("G4.activity_warn_ratio", 7.0), 2_000L, "d-loop-1");
+        ObjectNode refused = TestBundles.bundle(SITE, "LOOP", "FIC-101", "FLOW_FAST_SELF_REG", "POLICY",
+                TestBundles.layers(SITE, "LOOP", "FLOW_FAST_SELF_REG", null, null, TestBundles.content("G4.activity_warn_ratio", -1.0)), CAT);
+        String answer = BundleBroadcastHandler.handle(TestBundles.message(refused, "APPLY", "d-loop-2", 3_000L, TestBundles.KEY), state, TestBundles.SHORT, TestBundles.KEY).get(0);
+        assertEquals("NACK", TestBundles.M.readTree(answer).get("record_kind").asText());
+
+        EffectiveBundleSelector.Selected before = select("FIC-101", 2_999L);
+        assertEquals(older.get("hash").asText(), before.bundle.hash);
+        assertEquals(3_000L, before.validUntilMs);
+        EffectiveBundleSelector.Selected after = select("FIC-101", 3_000L);
+        assertEquals(site.get("hash").asText(), after.bundle.hash);
+        assertEquals(3_000L, after.validFromMs);
+        assertEquals(site.get("hash").asText(), select("FIC-101", 50_000L).bundle.hash);
+    }
+
     @Test
     public void onlyALoopVersionCanUseThePlantWideSettings() {
         assertTrue(GateConfigBundle.parse(marker("FIC-101", "LOOP")).validate("j").isEmpty());

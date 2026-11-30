@@ -74,17 +74,13 @@ public class BundleBroadcastHandlerTest {
         assertTrue(nack.get("reason").asText().contains("UNKNOWN_PROPERTY"));
     }
 
+    // F2 fix: a foreign catalogue alone no longer refuses a bundle (BundleRestartTest covers the changed-catalogue rule)
     @Test
-    public void outOfBoundsWrongTypeAndForeignCatalogueAreRefusedByName() throws Exception {
+    public void outOfBoundsAndWrongTypeAreRefusedByName() throws Exception {
         ObjectNode bad = loopBundle(TestBundles.content("G4.activity_warn_ratio", -1.0, "G5.min_complete_cycles", "five"), "POLICY");
         String reason = only(BundleBroadcastHandler.handle(TestBundles.message(bad, "PREPARE", "dep-3", 0L, TestBundles.KEY), state, TestBundles.SHORT, TestBundles.KEY)).get("reason").asText();
         assertTrue(reason, reason.contains("OUT_OF_BOUNDS: 'G4.activity_warn_ratio'"));
         assertTrue(reason, reason.contains("TYPE: 'G5.min_complete_cycles'"));
-
-        ObjectNode foreign = TestBundles.bundle(SITE, "LOOP", "FIC-101", "FLOW_FAST_SELF_REG", "POLICY",
-                TestBundles.layers(SITE, "LOOP", "FLOW_FAST_SELF_REG", null, null, TestBundles.content("G4.activity_warn_ratio", 4.5)), "0000stale");
-        String r2 = only(BundleBroadcastHandler.handle(TestBundles.message(foreign, "PREPARE", "dep-4", 0L, TestBundles.KEY), state, TestBundles.SHORT, TestBundles.KEY)).get("reason").asText();
-        assertTrue(r2, r2.startsWith("CATALOGUE_MISMATCH"));
     }
 
     @Test
@@ -121,13 +117,10 @@ public class BundleBroadcastHandlerTest {
         assertEquals(3, ConfigRejections.total("REJECTED"));
     }
 
+    // F2 fix: an APPLY without a PREPARE is no longer refused on that ground (BundleRestartTest); the epoch half stays here
     @Test
-    public void applyNeedsAPrepareAndAStateBoundaryOpensANewEpoch() throws Exception {
+    public void applyAfterAPrepareAndAStateBoundaryOpensANewEpoch() throws Exception {
         ObjectNode b = loopBundle(TestBundles.content("G4.activity_warn_ratio", 4.5), "POLICY");
-        JsonNode notPrepared = only(BundleBroadcastHandler.handle(TestBundles.message(b, "APPLY", "dep-9", 1_000L, TestBundles.KEY), state, TestBundles.SHORT, TestBundles.KEY));
-        assertEquals("NACK", notPrepared.get("record_kind").asText());
-        assertTrue(notPrepared.get("reason").asText().startsWith("NOT_PREPARED"));
-
         BundleBroadcastHandler.handle(TestBundles.message(b, "PREPARE", "dep-9", 1_000L, TestBundles.KEY), state, TestBundles.SHORT, TestBundles.KEY);
         JsonNode applied = only(BundleBroadcastHandler.handle(TestBundles.message(b, "APPLY", "dep-9", 1_000L, TestBundles.KEY), state, TestBundles.SHORT, TestBundles.KEY));
         assertEquals("ACK", applied.get("record_kind").asText());

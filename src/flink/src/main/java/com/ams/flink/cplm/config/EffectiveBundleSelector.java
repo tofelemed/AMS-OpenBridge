@@ -19,6 +19,8 @@ import java.util.Map;
  * broadcast state selects the same hash.
  * CHG-223: a LOOP version in force that uses the plant-wide settings ({@link GateConfigBundle#inherits}) governs nothing: the
  * PROFILE (else SITE) bundle in force does, so the loop follows later plant-wide changes; a newer own version governs again.
+ * F2 fix (F4): a version this worker refused ({@code "rejected": true}) holds its slot the same way: from its effective time
+ * the scope above governs, never an older version of the same scope.
  */
 public final class EffectiveBundleSelector {
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -71,6 +73,7 @@ public final class EffectiveBundleSelector {
                 if (best == null || eff >= best.path("effective_from_ms").asLong(0L)) best = e;
             }
             if (best != null && chosen == null) {
+                if (best.path("rejected").asBoolean(false)) continue;             // F2 fix (F4): refused here, the scope above governs
                 String hash = best.path("hash").asText("");
                 GateConfigBundle b = parsed.get(hash);
                 if (b == null) {
