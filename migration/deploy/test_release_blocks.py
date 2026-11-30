@@ -256,7 +256,7 @@ def test_chg226_savepoint_block_stops_long_and_fusion_before_the_cancel_loop():
     assert "lab rehearsal" in blk and "fresh" in blk
 
 
-# ── v2.11.0 (proposed): OT data-gap backfill, CHG-228..237 ──────────────────
+# ── v2.10.1 (proposed): OT data-gap backfill, CHG-228..237 ──────────────────
 def v2110_steps(flags: set[str]) -> str:
     services = ["flink-jobmanager", "cplm-api", "traverse-ingestion-service", "ams-api", "ams-frontend"]
     rows = [(s, s, "PROD") for s in services]
@@ -269,7 +269,7 @@ def test_chg237_backfill_scripts_topics_and_quality_run_before_the_savepoint_and
         for rel in (f"scripts/cpm-{n}.sql", f"scripts/cpm-{n}.rollback.sql"):
             assert rel in br.OPS_FILES and (root / rel).is_file(), rel
     assert "chg237-backfill" in br.release_blocks.PRE_SWAP and "chg237-backfill" not in br.release_blocks.PRE_FLINK
-    services, flags = br.read_manifest("v2.11.0")
+    services, flags = br.read_manifest("v2.10.1")
     assert flags == {"chg237-backfill", "chg226-savepoint"}
     assert set(services) == {"flink-jobmanager", "cplm-api", "traverse-ingestion-service", "ams-api", "ams-frontend"}
     assert "cpm-23-ingestion-backfill.sql" not in v2110_steps(set())

@@ -30,7 +30,7 @@ public sealed class KafkaRecordCursor : IRecordCursor
 }
 
 /// <summary>
-/// CHG-238 (v2.11.0) - the shared record step of every cplm-api Postgres consumer (results, frames, conditions, response,
+/// CHG-238 (v2.10.1) - the shared record step of every cplm-api Postgres consumer (results, frames, conditions, response,
 /// evidence, health mirror, config ACKs, evaluation status).
 /// Their loops used to leave a failed record's offset unstored but read on: the next record's stored offset passed it, so a
 /// Postgres outage (or any transient error) lost rows for good. Now, per record:

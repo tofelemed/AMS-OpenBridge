@@ -5,7 +5,7 @@ measurements and deliberate trade-offs. If this application is deployed on anoth
 below must be decided again for that server, and this file says what we chose here and why. Keep it
 current with every release (`changes_tracker.md` CHG entries are the history; this file is the state).
 
-Last updated: 2026-11-29 (**v2.11.0 proposed, not built**: OT data-gap backfill, CHG-228 to CHG-240; Phase 6 core drills done, the D10 plant-scale extrapolation is still a release risk; v2.10.0 live at Marun since 24 Nov 2026 evening (76bfe55a, jar 7a51c3d1); v2.9.1 before it; v2.9.0 since 2026-11-13). Older notes in this file name v2.7.0 and v2.6.6 as they went live.
+Last updated: 2026-11-29 (**v2.10.1 proposed, not built**: OT data-gap backfill, CHG-228 to CHG-240; Phase 6 core drills done, the D10 plant-scale extrapolation is still a release risk; v2.10.0 live at Marun since 24 Nov 2026 evening (76bfe55a, jar 7a51c3d1); v2.9.1 before it; v2.9.0 since 2026-11-13). Older notes in this file name v2.7.0 and v2.6.6 as they went live.
 
 ## 1. Where it runs
 
@@ -433,7 +433,7 @@ At a new plant: decide who holds SuperAdmin before the first site-wide change; t
 - At a new plant: the edge node (`ams-sparkplug-edge-node`) and EMQX must run, with the same `SPARKPLUG_GROUP` / `SPARKPLUG_EDGE` as the frontend build; without them every
   value reads "from historian". Frontend only: no migration, no Flink, no setting.
 
-## OT data-gap backfill (CHG-228 to CHG-240; proposed v2.11.0, NOT BUILT)
+## OT data-gap backfill (CHG-228 to CHG-240; proposed v2.10.1, NOT BUILT)
 
 Services: `traverse-ingestion-service`, `ams-api`, `cplm-api`, `ams-frontend`, Flink jar. Sources: owner answers of 28 and 29 Nov 2026 (`docs/next-release/data-gap-backfill-plan.md`, Status and section A) and the build ledger (`.superpowers/sdd/data-gap-backfill-plan/progress.md` in the worktree `AMS-open-backfill`). **Lab scenario tests (Phase 6): core drills done (owner's core plan, 29 Nov). What the lab proved is under "Phase 6 lab results" at the end of this section; every other value is not yet proven in the lab or at the plant. Plant-scale recalculation time (D10) is extrapolated, not measured: still a release risk.** DB-tagged tests on the lab test database (port 5436) at `36623a35`, 29-30 Nov: ingestion-service 25/25; cplm-api 61/61 assertions (two fixture classes timed out creating or dropping their throwaway database while Maven loaded the PC; one class at a time every test passes). Flink job-graph tests at parallelism 2: 28/28 (30 Nov). Values are code defaults unless a `.env` / compose line is named. To change one, add its env form (`Backfill__MaxSpanDays`, `Cplm__Backfill__WindowKinds`, ...) to that service in the plant overlay.
 

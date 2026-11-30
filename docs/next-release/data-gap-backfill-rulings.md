@@ -1,6 +1,6 @@
 # Data-gap backfill: decisions made during the build (for owner review)
 
-Build state, 28 Nov 2026: all phases are built and reviewed, and nothing is committed. Release v2.11.0 is proposed but
+Build state, 28 Nov 2026: all phases are built and reviewed, and nothing is committed. Release v2.10.1 is proposed but
 not built. Each line below is a decision I made when the plan or the spec left a choice open. Each one is now in the
 code, and the ones that affect operation are also in `prod_decision.md`. Mark any you want changed.
 
