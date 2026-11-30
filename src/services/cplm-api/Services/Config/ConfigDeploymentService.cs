@@ -100,7 +100,7 @@ public sealed partial class ConfigDeploymentService
         var members = announced.Where(m => m.ReadsProperties).ToList();
         if (members.Count == 0) throw new ConfigStateException("no announced CPLM job reads a catalogue property: nothing can apply the bundle");
         var id = Guid.NewGuid();
-        var effective = scheduledFor ?? DateTimeOffset.UtcNow;
+        var effective = await DistinctEffectiveAsync(b, scheduledFor ?? DateTimeOffset.UtcNow, ct);   // fix round 3: never a tie within the scope
         var required = JsonSerializer.Serialize(members.Select(m => new { job_name = m.JobName, parallelism = 1, jar_sha256 = m.JarSha256 })
             .Concat(announced.Where(m => !m.ReadsProperties).Select(m => new { job_name = m.JobName, parallelism = 0, jar_sha256 = m.JarSha256 })));
         await using var conn = await _db.OpenConnectionAsync(ct);

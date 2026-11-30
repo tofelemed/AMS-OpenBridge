@@ -113,6 +113,36 @@ public sealed partial class ConfigDeploymentService
     private const string NewerConfirmed =
         "(dep.state = 'ACTIVE_VERIFIED' AND dep.bundle_id <> @bundleId AND (COALESCE(dep.scheduled_for, dep.created_at), dep.created_at) > (@effective, @createdAt))";
 
+    /// <summary>The asked millisecond, or the first free one after it when another deployment of the scope holds it.</summary>
+    internal static long FirstFreeMillisecond(long askedMs, IReadOnlySet<long> taken)
+    {
+        var ms = askedMs;
+        while (taken.Contains(ms)) ms++;
+        return ms;
+    }
+
+    /// <summary>
+    /// Fix round 3 (Flink review I1), the one place a deployment's effective time is fixed (CreateAsync): no two deployments of one
+    /// scope share an effective time to the millisecond. The engines break such a tie by deployment id and the screen by creation
+    /// order, so they could disagree; a time already held moves to the first free millisecond after it (invisible on screen), so the
+    /// later-created is always the later-effective. Every state counts: a failed, partial or rolled-back deployment's APPLY stays on
+    /// the topic and in the engines' list (F4 keeps a refused version's slot at its time). An immediate deploy keeps its own time.
+    /// </summary>
+    private async Task<DateTimeOffset> DistinctEffectiveAsync(BundleView b, DateTimeOffset requested, CancellationToken ct)
+    {
+        var askedMs = requested.ToUnixTimeMilliseconds();
+        var from = DateTimeOffset.FromUnixTimeMilliseconds(askedMs);
+        await using var conn = await _db.OpenConnectionAsync(ct);
+        var taken = (await conn.QueryAsync<DateTime>("""
+            SELECT COALESCE(dep.scheduled_for, dep.created_at) FROM cpm.config_deployment dep JOIN cpm.gate_config_bundle g ON g.bundle_id = dep.bundle_id
+             WHERE g.site = @site AND g.scope_kind = @kind AND COALESCE(g.scope_ref, '') = @ref
+               AND COALESCE(dep.scheduled_for, dep.created_at) >= @from AND COALESCE(dep.scheduled_for, dep.created_at) < @to
+            """, new { site = b.Site, kind = b.ScopeKind, @ref = b.ScopeRef ?? "", from = from.UtcDateTime, to = from.AddMinutes(1).UtcDateTime }))
+            .Select(t => new DateTimeOffset(DateTime.SpecifyKind(t, DateTimeKind.Utc)).ToUnixTimeMilliseconds()).ToHashSet();
+        var ms = FirstFreeMillisecond(askedMs, taken);
+        return ms == askedMs ? requested : DateTimeOffset.FromUnixTimeMilliseconds(ms);
+    }
+
     /// <summary>Whether another deployment of d's scope meets <paramref name="condition"/> (SQL over <c>dep</c>).</summary>
     private static Task<bool> ScopeHasAsync(NpgsqlConnection conn, DeploymentView d, BundleView b, string condition) => conn.ExecuteScalarAsync<bool>("""
         SELECT EXISTS (SELECT 1 FROM cpm.config_deployment dep JOIN cpm.gate_config_bundle g ON g.bundle_id = dep.bundle_id

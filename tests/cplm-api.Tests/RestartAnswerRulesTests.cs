@@ -109,4 +109,13 @@ public sealed class RestartAnswerRulesTests
             .Should().BeFalse("the APPLY was never sent");
         ConfigDeploymentService.CanReapply(applied, Array.Empty<string>(), "h1", false).Should().BeFalse("no required member");
     }
+
+    [Fact]
+    public void A_taken_effective_millisecond_moves_to_the_first_free_one_after_it()
+    {
+        ConfigDeploymentService.FirstFreeMillisecond(1000, new HashSet<long>()).Should().Be(1000, "nothing holds the time");
+        ConfigDeploymentService.FirstFreeMillisecond(1000, new HashSet<long> { 999, 1001 }).Should().Be(1000, "only an equal millisecond is a tie");
+        ConfigDeploymentService.FirstFreeMillisecond(1000, new HashSet<long> { 1000 }).Should().Be(1001);
+        ConfigDeploymentService.FirstFreeMillisecond(1000, new HashSet<long> { 1000, 1001, 1003 }).Should().Be(1002, "the first free one, never an earlier time");
+    }
 }

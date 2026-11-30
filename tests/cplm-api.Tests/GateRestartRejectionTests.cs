@@ -34,11 +34,14 @@ public sealed class GateRestartRejectionTests : IAsyncLifetime
     private ConfigDeploymentService _deployments = null!;
     private ConfigDeploymentService _slowProbe = null!;   // a 60 min probe window: a deployment no result carries stays PROBING
     private readonly Audit _audit = new();
+    private readonly Publisher _publisher = new();
     private List<dynamic> _capabilities = new();
 
-    private sealed class NullPublisher : IGateConfigPublisher
+    /// <summary>Keeps every message instead of sending it (no Kafka).</summary>
+    private sealed class Publisher : IGateConfigPublisher
     {
-        public Task PublishAsync(string bundleId, string message, CancellationToken ct) => Task.CompletedTask;
+        public List<JsonElement> Sent { get; } = new();
+        public Task PublishAsync(string bundleId, string message, CancellationToken ct) { Sent.Add(JsonDocument.Parse(message).RootElement.Clone()); return Task.CompletedTask; }
     }
 
     private sealed class Audit : ICplmAuditEmitter
@@ -48,7 +51,7 @@ public sealed class GateRestartRejectionTests : IAsyncLifetime
             Events.Add((eventType, entityId, JsonSerializer.Serialize(after)));
     }
 
-    private ConfigDeploymentService Service(string probeMinutes) => new(_db, _store, new NullPublisher(), _audit,
+    private ConfigDeploymentService Service(string probeMinutes) => new(_db, _store, _publisher, _audit,
         new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             { ["Auth:ServiceKey"] = "test-key", ["Cpm:ConfigAckWindowMinutes"] = "5", ["Cpm:ConfigProbeWindowMinutes"] = probeMinutes }).Build(),
         NullLogger<ConfigDeploymentService>.Instance);
@@ -392,5 +395,27 @@ public sealed class GateRestartRejectionTests : IAsyncLifetime
         (await _store.GetAsync(b.BundleId, default))!.State.Should().Be("ACTIVE_VERIFIED", "before the fix the stand-down wrote ACTIVATION_FAILED on the active bundle");
         (await ActiveRowBundleAsync()).Should().Be(b.BundleId);
         Rejections(d1.DeploymentId).Should().Be(1, "only the original stop");
+    }
+
+    // fix round 3 (Flink review I1): the engines break a tie on the effective time by deployment id, the screen by creation order.
+    // Two versions of one scope scheduled for the same minute (the Deploy input has minute precision) get distinct effective times,
+    // the later-created one the later; an immediate deploy keeps its own time
+    [Fact]
+    public async Task Versions_scheduled_for_the_same_minute_get_distinct_ordered_effective_times()
+    {
+        var at = new DateTimeOffset(DateTime.UtcNow.Date.AddDays(1).AddHours(6), TimeSpan.Zero);   // tomorrow 06:00, as the UI sends it
+        var d13 = await _deployments.CreateAsync((await ApprovedAsync(2.5)).BundleId, "ACTIVATE", at, null, "carol", default);
+        var d14 = await _deployments.CreateAsync((await ApprovedAsync(2.0)).BundleId, "ACTIVATE", at, null, "carol", default);
+        var d15 = await _deployments.CreateAsync((await ApprovedAsync(1.5)).BundleId, "ACTIVATE", at, null, "carol", default);
+
+        d13.ScheduledFor.Should().Be(at, "the first keeps the time asked for");
+        d14.ScheduledFor.Should().Be(at.AddMilliseconds(1), "the later-created is the later-effective");
+        d15.ScheduledFor.Should().Be(at.AddMilliseconds(2));
+        long SentMs(Guid id) => _publisher.Sent.Single(m => m.GetProperty("deployment_id").GetGuid() == id).GetProperty("effective_from_ms").GetInt64();
+        SentMs(d14.DeploymentId).Should().Be(at.AddMilliseconds(1).ToUnixTimeMilliseconds(), "the engines get the same time as the screen");
+
+        var before = DateTimeOffset.UtcNow.AddMilliseconds(-1);
+        var now = await _deployments.CreateAsync((await ApprovedAsync(3.0)).BundleId, "ACTIVATE", null, null, "carol", default);
+        now.ScheduledFor.Should().BeOnOrAfter(before).And.BeOnOrBefore(DateTimeOffset.UtcNow, "an immediate deploy is unaffected");
     }
 }
