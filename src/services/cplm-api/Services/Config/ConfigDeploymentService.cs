@@ -43,6 +43,8 @@ public sealed class KafkaGateConfigPublisher : IGateConfigPublisher, IDisposable
 /// version - the previous bundle SUPERSEDED). Any
 /// NACK → ACTIVATION_FAILED (audited CONFIG_REJECTED). A rollback is a new deployment of the
 /// previously active bundle; history is kept. Membership = the jobs that announced a capability.
+/// F2 (v2.10.1, ConfigDeploymentService.Restart.cs): after a Flink start a NACK on the current version fails it and removes its
+/// config_active row; a failed or partial version every engine applies again is probed and verified again.
 /// </summary>
 public sealed partial class ConfigDeploymentService
 {
@@ -199,7 +201,16 @@ public sealed partial class ConfigDeploymentService
                 break;
             }
             case "PROBING":
+                // F2 case 12: a NACK while probing; fix round 1: a newer version of the scope was confirmed first
+                if (await StopIfRefusedAsync(conn, d, b, afterVerification: false, ct) || await StandDownIfNewerConfirmedAsync(conn, d, b, ct)) break;
                 await ProbeAsync(conn, d, b, ct);
+                break;
+            // F2 (ConfigDeploymentService.Restart.cs): the screen follows the engines' answers after a Flink start
+            case "ACTIVE_VERIFIED":
+                await StopIfRefusedAsync(conn, d, b, afterVerification: true, ct);
+                break;
+            case "ACTIVATION_FAILED" or "PARTIALLY_ACKNOWLEDGED":
+                await ReapplyIfEveryEngineAppliedAsync(conn, d, b, required, ct);
                 break;
         }
         return await GetAsync(deploymentId, ct);
@@ -215,11 +226,17 @@ public sealed partial class ConfigDeploymentService
         }
     }
 
-    private async Task FailAsync(NpgsqlConnection conn, DeploymentView d, BundleView b, string reason, CancellationToken ct)
+    /// <summary>ACTIVATION_FAILED on the deployment and the bundle, audited. F2: <paramref name="engineReasons"/> keeps the engines' raw words
+    /// in the audit; <paramref name="dropActiveRow"/> deletes the deployment's config_active row in the same statement batch (one implicit
+    /// transaction) as the state, before the bundle state and the audit.</summary>
+    private async Task FailAsync(NpgsqlConnection conn, DeploymentView d, BundleView b, string reason, CancellationToken ct, string? engineReasons = null, bool dropActiveRow = false)
     {
-        await conn.ExecuteAsync("UPDATE cpm.config_deployment SET state = 'ACTIVATION_FAILED', error = @reason, updated_at = now() WHERE deployment_id = @id", new { id = d.DeploymentId, reason });
+        await conn.ExecuteAsync((dropActiveRow ? "DELETE FROM cpm.config_active WHERE deployment_id = @id; " : "")
+            + "UPDATE cpm.config_deployment SET state = 'ACTIVATION_FAILED', error = @reason, updated_at = now() WHERE deployment_id = @id", new { id = d.DeploymentId, reason });
         await _store.SetStateAsync(b.BundleId, "ACTIVATION_FAILED", ct);
-        _audit.Emit("CONFIG_REJECTED", "system", "config_deployment", d.DeploymentId.ToString(), new { bundleId = b.BundleId, contentHash = b.ContentHash, reason });
+        _audit.Emit("CONFIG_REJECTED", "system", "config_deployment", d.DeploymentId.ToString(), engineReasons is null
+            ? (object)new { bundleId = b.BundleId, contentHash = b.ContentHash, reason }
+            : new { bundleId = b.BundleId, contentHash = b.ContentHash, reason, engineReasons });
         _logger.LogWarning("Configuration deployment {Deployment} failed: {Reason}", d.DeploymentId, reason);
     }
 
