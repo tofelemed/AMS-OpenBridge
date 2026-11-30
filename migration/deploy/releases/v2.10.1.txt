@@ -20,7 +20,7 @@
 #                      F2 (9437a60e, 731ee771): the screen follows the engines' answers (a refused version shows "Activation
 #                      failed" with a plain reason, and comes back when every engine applies it); one effective millisecond per scope.
 #   traverse-ingestion-service  CHG-228 backfill from the OT IoTDB (preview, runs, late live messages routed to the backfill path);
-#                      CHG-236 gap register, automatic runs (ON, owner decision A14), daily historian check, gap list endpoints.
+#                      CHG-236 gap register, automatic runs (A14 ON; deployed OFF until tested, owner 30 Nov), daily historian check, gap list endpoints.
 #   ams-api            CHG-229 the historian writes quality and reads the backfill samples topic (own consumer group).
 #   ams-frontend       CHG-234 backfill panel (Administration > Data sources), "Recalculated after backfill" note, Pipeline Health gaps.
 #
