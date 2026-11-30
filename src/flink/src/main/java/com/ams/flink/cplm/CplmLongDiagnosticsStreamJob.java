@@ -9,7 +9,6 @@ import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.metrics.Counter;
-import org.apache.flink.streaming.api.CheckpointingMode;
 import org.apache.flink.streaming.api.datastream.BroadcastStream;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
@@ -70,14 +69,24 @@ public class CplmLongDiagnosticsStreamJob {
         cfg = cfg.forJob("AMS - CPLM Long Diagnostics Engine", "-long", null);
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
-        env.enableCheckpointing(300_000, CheckpointingMode.EXACTLY_ONCE);
-        env.getCheckpointConfig().setMinPauseBetweenCheckpoints(120_000);
-        env.getCheckpointConfig().setCheckpointTimeout(600_000);
-        env.getCheckpointConfig().setExternalizedCheckpointCleanup(
-                CheckpointConfig.ExternalizedCheckpointCleanup.RETAIN_ON_CANCELLATION);
+        configureCheckpointing(env);
 
         build(env, cfg, args);
         env.execute(cfg.jobName);
+    }
+
+    /**
+     * v2.10.1 savepoint rehearsal (lab, 30 Nov): restored with a 10 h backlog, the job's first checkpoint waited behind
+     * the mark timers past its 600 s timeout; with zero tolerated failures the job restarted from the savepoint and the
+     * next checkpoint expired the same way - the loop CHG-038 fixed for the Short job. Long now takes the same settings
+     * ({@link CplmCheckpointing}): an expired checkpoint is tolerated, the barrier overtakes a backlog, 15 min per
+     * checkpoint; the 5 min cadence stays. RETAIN_ON_CANCELLATION stays for this job only: the savepoint procedure's
+     * fallback (option A2) restores Long from a retained checkpoint.
+     */
+    static void configureCheckpointing(StreamExecutionEnvironment env) {
+        CplmCheckpointing.configureBusyTolerant(env, 300_000, 120_000);
+        env.getCheckpointConfig().setExternalizedCheckpointCleanup(
+                CheckpointConfig.ExternalizedCheckpointCleanup.RETAIN_ON_CANCELLATION);
     }
 
     /** The job graph without execution (a test inspects its operator order). */
