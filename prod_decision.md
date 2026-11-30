@@ -5,7 +5,7 @@ measurements and deliberate trade-offs. If this application is deployed on anoth
 below must be decided again for that server, and this file says what we chose here and why. Keep it
 current with every release (`changes_tracker.md` CHG entries are the history; this file is the state).
 
-Last updated: 2026-11-30 (**v2.10.1 approved to build, not built**: OT data-gap backfill, CHG-228 to CHG-240, plus F2, gate configuration kept across Flink starts, and the Long checkpoint fix found by the savepoint rehearsal; Long and Fusion move by a savepoint swap; Phase 6 core drills done, the D10 plant-scale extrapolation is still a release risk; v2.10.0 live at Marun since 24 Nov 2026 evening (76bfe55a, jar 7a51c3d1); v2.9.1 before it; v2.9.0 since 2026-11-13). Older notes in this file name v2.7.0 and v2.6.6 as they went live.
+Last updated: 2026-11-30 (**v2.10.1 built 30 Nov (bundle `v2.10.1-20261130`, `c435f895`, jar `8ba5d201`), not deployed**: OT data-gap backfill, CHG-228 to CHG-240, plus F2, gate configuration kept across Flink starts, and the Long checkpoint fix found by the savepoint rehearsal; Long and Fusion move by a savepoint swap; Phase 6 core drills done, the D10 plant-scale extrapolation is still a release risk; v2.10.0 live at Marun since 24 Nov 2026 evening (76bfe55a, jar 7a51c3d1); v2.9.1 before it; v2.9.0 since 2026-11-13). Older notes in this file name v2.7.0 and v2.6.6 as they went live.
 
 ## 1. Where it runs
 
@@ -433,7 +433,7 @@ At a new plant: decide who holds SuperAdmin before the first site-wide change; t
 - At a new plant: the edge node (`ams-sparkplug-edge-node`) and EMQX must run, with the same `SPARKPLUG_GROUP` / `SPARKPLUG_EDGE` as the frontend build; without them every
   value reads "from historian". Frontend only: no migration, no Flink, no setting.
 
-## OT data-gap backfill (CHG-228 to CHG-240; v2.10.1, approved to build 30 Nov, NOT BUILT)
+## OT data-gap backfill (CHG-228 to CHG-240; v2.10.1, built 30 Nov, NOT DEPLOYED)
 
 Services: `traverse-ingestion-service`, `ams-api`, `cplm-api`, `ams-frontend`, Flink jar. Sources: owner answers of 28 and 29 Nov 2026 (`docs/next-release/data-gap-backfill-plan.md`, Status and section A) and the build ledger (`.superpowers/sdd/data-gap-backfill-plan/progress.md` in the worktree `AMS-open-backfill`). **Lab scenario tests (Phase 6): core drills done (owner's core plan, 29 Nov). What the lab proved is under "Phase 6 lab results" at the end of this section; every other value is not yet proven in the lab or at the plant. Plant-scale recalculation time (D10) is extrapolated, not measured: still a release risk.** DB-tagged tests on the lab test database (port 5436) at `36623a35`, 29-30 Nov: ingestion-service 25/25; cplm-api 61/61 assertions (two fixture classes timed out creating or dropping their throwaway database while Maven loaded the PC; one class at a time every test passes). Flink job-graph tests at parallelism 2: 28/28 (30 Nov). Values are code defaults unless a `.env` / compose line is named. To change one, add its env form (`Backfill__MaxSpanDays`, `Cplm__Backfill__WindowKinds`, ...) to that service in the plant overlay.
 
@@ -706,7 +706,7 @@ Why: finding F2 (24 Nov). A deployed gate configuration could be lost at a later
 **Flink swap of this release**
 - Owner, 30 Nov: Long Diagnostics and Gate Fusion move by a **savepoint swap** from the plant jar `7a51c3d12f591284`; Short, Condition, Instrument Context, Live RBE, On-Demand and Response start fresh. Why: a fresh start leaves about 11.4 h (12 h windows) and 22.8 h (24 h windows) without new verdicts.
 - F2 is savepoint-compatible: no state descriptor, serializer, uid, operator or source-order change. The new Long source `cplm-long-backfill-source` (CHG-231) starts empty.
-- Rehearsals. Lab 6.1a (28 Nov): strict restore of both jobs from a savepoint of the v2.10.0 code (lab jar `ba52e367`); stop 18 s and 17 s; savepoints 1.1 MB and 312 KB. Lab L1 (30 Nov), from the plant jar file itself: strict restore of both jobs; Long stop 76 s, savepoint 350 MB (its rolling buffer is migrated to the new class layout at the restore, about 3 min); Fusion 11-16 s, 356-372 KB; Fusion's first checkpoint about 2 min after the restore; Long completed none while it caught up a 10 h lab backlog (0 restarts after the fix `96058764`).
+- Rehearsals. Lab 6.1a (28 Nov): strict restore of both jobs from a savepoint of the v2.10.0 code (lab jar `ba52e367`); stop 18 s and 17 s; savepoints 1.1 MB and 312 KB. Lab L1 (30 Nov), from the plant jar file itself: strict restore of both jobs; Long stop 76 s, savepoint 350 MB (its rolling buffer is migrated to the new class layout at the restore, about 3 min); Fusion 11-16 s, 356-372 KB; Fusion's first checkpoint 2-3 min after the restore; Long completed none while it caught up a 10 h lab backlog (0 restarts after the fix `96058764`).
 - 04b always adds `--allowNonRestoredState` for Fusion (its Kafka sources have no uid). The 6.1a restore ran without it and L1 ran strict (every state mapped, 30 Nov), so for this jar the flag drops nothing. Long runs strict.
 - A rollback to v2.10.0 is a fresh start: the old jar cannot restore a savepoint taken by the new one.
 - Check after every Flink start: the gate configuration queries in `docs/next-release/v2.10.1-PROD-RUNBOOK.md` (B3 / D3); they replace the v2.10.0 check D3.

@@ -1,4 +1,4 @@
-# Release v2.10.1 - APPROVED to build (owner 30 Nov), not built yet - OT data-gap backfill CHG-228..240 + F2 (gate configuration
+# Release v2.10.1 - BUILT 30 Nov (v2.10.1-20261130, c435f895, jar 8ba5d201), not deployed - OT data-gap backfill CHG-228..240 + F2 (gate configuration
 # kept across Flink starts), on top of plant v2.10.0 (76bfe55a, jar 7a51c3d12f591284, deployed 24 Nov 2026). Branch
 # feat/data-gap-backfill (worktree AMS-open-backfill), committed locally, not pushed. Version confirmed by the owner, 30 Nov.
 # Consumed by: python migration/deploy/build-release.py --release v2.10.1        (the jar IS rebuilt: no --skip-jar)
