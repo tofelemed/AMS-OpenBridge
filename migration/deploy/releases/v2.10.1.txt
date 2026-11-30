@@ -1,25 +1,35 @@
-# Release v2.10.1 - PROPOSED, NOT BUILT (the owner confirms the number) - OT data-gap backfill, CHG-228..237, on top of plant v2.10.0
-# (76bfe55a, jar 7a51c3d12f591284, deployed 24 Nov 2026). Branch feat/data-gap-backfill (worktree AMS-open-backfill), uncommitted.
+# Release v2.10.1 - APPROVED to build (owner 30 Nov), not built yet - OT data-gap backfill CHG-228..240 + F2 (gate configuration
+# kept across Flink starts), on top of plant v2.10.0 (76bfe55a, jar 7a51c3d12f591284, deployed 24 Nov 2026). Branch
+# feat/data-gap-backfill (worktree AMS-open-backfill), committed locally, not pushed. Version confirmed by the owner, 30 Nov.
 # Consumed by: python migration/deploy/build-release.py --release v2.10.1        (the jar IS rebuilt: no --skip-jar)
-# Do NOT build before: the owner's explicit yes; the Phase 6 lab scenario tests and the DB-tagged tests (both NOT YET RUN); the F2
-# fix (gate configuration lost at a fresh Flink start) in this release or deployed before it. Build box migration/.env keeps
-# LOOP_ROOT_PREFIX=root.hdpe.cpm (the frontend bakes it). scripts/otsim/ (lab only) never ships: build-release.py excludes it.
+# Build after the lab proof L1 (savepoint swap from the plant jar 7a51c3d1 to this jar, plus the F2 proof). Build box
+# migration/.env keeps LOOP_ROOT_PREFIX=root.hdpe.cpm (the frontend bakes it). scripts/otsim/ (lab only) never ships:
+# build-release.py excludes it.
 #
 #   flink-jobmanager   (the TaskManager uses the same image) CHG-231 the Long job also reads the backfill samples topic (memory only,
 #                      a source that never holds the clock); the Short job counts late samples. CHG-232 new bounded job
 #                      backfill.CplmBackfillRecalcJob, submitted by cplm-api per backfill, never by 04b. CHG-235 its recalculated
-#                      conditions and System Response events go to the two backfill topics only.
+#                      conditions and System Response events go to the two backfill topics only. CHG-239 real parallelism.
+#                      F2 (71346c59): an APPLY validates the bundle it carries; the active list is kept by deployment and effective
+#                      time; a changed catalogue is judged by content; a refused version holds its slot; restored state is checked
+#                      again. No state, uid or topology change: Long and Fusion restore from a v2.10.0 savepoint.
+#                      Long checkpoints (96058764, found by L1): a slow checkpoint is tolerated, as in Short (CHG-038).
 #   cplm-api           CHG-233 recalculated results replace the stored ones (old version kept 90 d), KPI days stored again, evidence
-#                      follows; CHG-235 episodes of the range rebuilt, backfill condition / response consumers; CHG-234 recalculatedAt.
+#                      follows; CHG-235 episodes of the range rebuilt, backfill condition / response consumers; CHG-234
+#                      recalculatedAt; CHG-238 consumers wait out a Postgres outage; CHG-239 settings; CHG-240 evidence reconcile.
+#                      F2 (9437a60e, 731ee771): the screen follows the engines' answers (a refused version shows "Activation
+#                      failed" with a plain reason, and comes back when every engine applies it); one effective millisecond per scope.
 #   traverse-ingestion-service  CHG-228 backfill from the OT IoTDB (preview, runs, late live messages routed to the backfill path);
-#                      CHG-236 gap register, automatic runs (OFF by default), daily historian check, gap list endpoints.
+#                      CHG-236 gap register, automatic runs (ON, owner decision A14), daily historian check, gap list endpoints.
 #   ams-api            CHG-229 the historian writes quality and reads the backfill samples topic (own consumer group).
 #   ams-frontend       CHG-234 backfill panel (Administration > Data sources), "Recalculated after backfill" note, Pipeline Health gaps.
 #
 # Schema, topics, IoTDB (all online, BEFORE the swaps; directive below, step 4l): ops/cpm-23, cpm-24 (count condition_event first:
 # its index is built without CONCURRENTLY), cpm-25; migration/04-create-kafka-topics.sh (4 topics); migration/iotdb-add-quality.sh.
-# Flink: one swap from a savepoint (CHG-226 step 4k, docs/next-release/flink-savepoint-procedure.md) after the lab rehearsal of this
-# jar; without the rehearsal, a fresh submit. Records: changes_tracker.md "Release v2.10.1", prod_decision.md "OT data-gap backfill".
+# Flink: a savepoint swap of Long Diagnostics + Gate Fusion from the plant jar (owner 30 Nov; CHG-226 step 4k,
+# docs/next-release/flink-savepoint-procedure.md; rehearsed in lab task L1); the other jobs start fresh.
+# Plant runbook: docs/next-release/v2.10.1-PROD-RUNBOOK.md. Records: changes_tracker.md "Release v2.10.1", prod_decision.md
+# "OT data-gap backfill" and "F2: gate configuration kept across Flink starts (v2.10.1)".
 !chg237-backfill
 !chg226-savepoint
 flink-jobmanager

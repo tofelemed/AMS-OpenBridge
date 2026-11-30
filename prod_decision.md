@@ -5,7 +5,7 @@ measurements and deliberate trade-offs. If this application is deployed on anoth
 below must be decided again for that server, and this file says what we chose here and why. Keep it
 current with every release (`changes_tracker.md` CHG entries are the history; this file is the state).
 
-Last updated: 2026-11-29 (**v2.10.1 proposed, not built**: OT data-gap backfill, CHG-228 to CHG-240; Phase 6 core drills done, the D10 plant-scale extrapolation is still a release risk; v2.10.0 live at Marun since 24 Nov 2026 evening (76bfe55a, jar 7a51c3d1); v2.9.1 before it; v2.9.0 since 2026-11-13). Older notes in this file name v2.7.0 and v2.6.6 as they went live.
+Last updated: 2026-11-30 (**v2.10.1 approved to build, not built**: OT data-gap backfill, CHG-228 to CHG-240, plus F2, gate configuration kept across Flink starts, and the Long checkpoint fix found by the savepoint rehearsal; Long and Fusion move by a savepoint swap; Phase 6 core drills done, the D10 plant-scale extrapolation is still a release risk; v2.10.0 live at Marun since 24 Nov 2026 evening (76bfe55a, jar 7a51c3d1); v2.9.1 before it; v2.9.0 since 2026-11-13). Older notes in this file name v2.7.0 and v2.6.6 as they went live.
 
 ## 1. Where it runs
 
@@ -387,7 +387,7 @@ Services: Flink jar (`CplmResponseAnalysisJob`) and `ams-frontend` (two labels).
 
 | Setting | Where | Rule | Why |
 |---|---|---|---|
-| Operating region per loop (`G2r.pv_region_min` / `_max`, PV units) | Gate Configuration, one LOOP bundle per loop; many loops at once with `POST /api/v1/cpm/configuration/regions`, then `batches/{id}/approve` (a second person; an Admin or SuperAdmin may approve their own, recorded as a self-approval) and `batches/{id}/deploy` | none until set (rule off); Marun: the 9 recommended priority-A regions (`docs/next-release/system-response-plant-queries.md`) are loaded with the release, **the SME confirms them later** (owner, 22 Nov) | a region drives gate G2r (a window more than 20 % outside fails G2r and loses its fused verdict) and System Response censoring (REGION_EXIT) |
+| Operating region per loop (`G2r.pv_region_min` / `_max`, PV units) | Gate Configuration, one LOOP bundle per loop; many loops at once with `POST /api/v1/cpm/configuration/regions`, then `batches/{id}/approve` (a second person; an Admin or SuperAdmin may approve their own, recorded as a self-approval) and `batches/{id}/deploy` | none until set (rule off); Marun: the 9 recommended priority-A regions (`docs/next-release/system-response-plant-queries.md`) are **not deployed**: held until F2 was fixed; deploying them after v2.10.1 is the owner's and SME's decision (pending; section "F2: gate configuration kept across Flink starts") | a region drives gate G2r (a window more than 20 % outside fails G2r and loses its fused verdict) and System Response censoring (REGION_EXIT) |
 | Plant-wide settings vs per-loop settings | SITE / PROFILE bundles (plant-wide) and LOOP bundles (per loop) | one bundle governs a loop; a LOOP bundle carries the plant-wide layers it was built on | every result names the one configuration it ran under |
 | After a plant-wide change | `GET .../loop-settings/stale?site=` lists the loops with their own settings on the old base; `POST .../loop-settings/restack` makes one batch that re-stacks them (current plant-wide layers + their own layer), approved and deployed like any batch | run it after every SITE / PROFILE deployment | otherwise the change does not reach loops that have their own settings |
 
@@ -433,7 +433,7 @@ At a new plant: decide who holds SuperAdmin before the first site-wide change; t
 - At a new plant: the edge node (`ams-sparkplug-edge-node`) and EMQX must run, with the same `SPARKPLUG_GROUP` / `SPARKPLUG_EDGE` as the frontend build; without them every
   value reads "from historian". Frontend only: no migration, no Flink, no setting.
 
-## OT data-gap backfill (CHG-228 to CHG-240; proposed v2.10.1, NOT BUILT)
+## OT data-gap backfill (CHG-228 to CHG-240; v2.10.1, approved to build 30 Nov, NOT BUILT)
 
 Services: `traverse-ingestion-service`, `ams-api`, `cplm-api`, `ams-frontend`, Flink jar. Sources: owner answers of 28 and 29 Nov 2026 (`docs/next-release/data-gap-backfill-plan.md`, Status and section A) and the build ledger (`.superpowers/sdd/data-gap-backfill-plan/progress.md` in the worktree `AMS-open-backfill`). **Lab scenario tests (Phase 6): core drills done (owner's core plan, 29 Nov). What the lab proved is under "Phase 6 lab results" at the end of this section; every other value is not yet proven in the lab or at the plant. Plant-scale recalculation time (D10) is extrapolated, not measured: still a release risk.** DB-tagged tests on the lab test database (port 5436) at `36623a35`, 29-30 Nov: ingestion-service 25/25; cplm-api 61/61 assertions (two fixture classes timed out creating or dropping their throwaway database while Maven loaded the PC; one class at a time every test passes). Flink job-graph tests at parallelism 2: 28/28 (30 Nov). Values are code defaults unless a `.env` / compose line is named. To change one, add its env form (`Backfill__MaxSpanDays`, `Cplm__Backfill__WindowKinds`, ...) to that service in the plant overlay.
 
@@ -665,5 +665,57 @@ Services: `traverse-ingestion-service`, `ams-api`, `cplm-api`, `ams-frontend`, F
 
 - **Open plant access question:** the OT IoTDB runs as `piarchiver-iotdb` (IoTDB 1.3.2) in another compose project (`traverseproxyserv`). REST is enabled on port 18080 (owner, 28 Nov). Still to come from the plant, after the lab tests (owner, 29 Nov): the network path from ingestion-service (a published port or a shared Docker network) and a read-only user (READ_DATA + READ_SCHEMA on `root.traverse.ua.**`). Until then no OT source is entered: gaps are recorded, nothing is loaded.
 - Before the first backfill the plant confirms one NTP clock for the OT IoTDB and the gateway (decision 7; the gateway measured +132 s).
-- **Dependency:** the gate-configuration restart fix (F2) ships in this release or before it.
+- **F2 ships in this release** (section "F2: gate configuration kept across Flink starts (v2.10.1)"): the recalculation applies the deployed gate configuration as cplm-api records it, and F2 keeps the live jobs on that configuration after every Flink start.
 - At a new server: set `Backfill:MaxAgeDays` from that historian's TTL; keep `Cplm:Backfill:WindowKinds` equal to the Fusion job's kinds; run one ingestion-service; size the TaskManager for `BackfillParallelism` x `MaxMarkHoursPerJob`; sign the automatic values before `Gaps:AutoEnabled`.
+
+## F2: gate configuration kept across Flink starts (v2.10.1)
+
+Services: Flink jar (`71346c59`) and cplm-api (`9437a60e`, `731ee771`). No database script, no frontend change, no setting. Sources: the design `task-F2.1-design.md`, its two reviews and the controller's rulings Q1-Q4 (ledger `progress.md`, 30 Nov), all in `.superpowers/sdd/data-gap-backfill-plan/` of the worktree `AMS-open-backfill`.
+Why: finding F2 (24 Nov). A deployed gate configuration could be lost at a later fresh Flink start while the screen still said active. Compaction leaves only the APPLY record, which a fresh job answered NOT_PREPARED; a changed catalogue refused the old PREPARE. Marun has no Flink HA, so every Docker or JobManager restart is a fresh start.
+
+**Rules**
+
+| Rule | Value | Why / cost if wrong |
+|---|---|---|
+| APPLY validates itself | an APPLY whose PREPARE the engine never saw is checked from the bundle it carries (the same checks as PREPARE), then applied and answered ACK; a failing one is answered NACK with its reasons | after compaction a fresh job sees the APPLY only |
+| Validity under a changed catalogue | the content checks against the running catalogue: known setting, type, bounds, allowed values, scope, change class, capacity, hash. A different catalogue hash no longer refuses on its own; a refusal names `CATALOGUE_CHANGED` first. An accepted one is logged `CPLM_CONFIG_REVALIDATED` | ruling Q1. Cost if wrong: a setting whose meaning changed without a change of bounds is accepted. A new deployment stays strict: cplm-api refuses to deploy while any job runs another catalogue |
+| The engines' list of versions | kept per deployment, not per content; at most 4 per scope, the newest effective times kept; a re-delivered APPLY changes nothing (no epoch bump) | the old list depended on the read order of 3 partitions: an older version with the same content could govern, and the current one could be evicted |
+| A refused version | keeps its slot as refused. From its effective time the engines use the scope above (PROFILE, SITE, class pack), never an older version of the same scope | the engines then match the screen, which no longer shows it |
+| Restored state (savepoint) | checked again only when a bundle's catalogue differs from the running one; the same catalogue = nothing to do (v2.10.0 and v2.10.1 both carry `aee93593`) | a later release that changes the catalogue must not keep applying a version the fresh jobs refuse |
+| The screen follows the engines | an engine's NACK on the current version sets it ACTIVATION_FAILED and removes it from "active", with a short plain reason, e.g. "Stopped after the engines restarted on <time>: a value is outside what this software version allows. Deploy a corrected version." A NACK during PROBING also fails it. The raw reason stays in `cpm.config_worker_ack` and the audit (CONFIG_REJECTED) | ruling Q2: the existing "Activation failed - NOT active (<reason>)" text, no frontend change. Before, cplm-api stored the NACK and changed nothing |
+| Self-restore (C2) | a stopped version comes back without a person when every engine's newest answer is an APPLY ACK for it, no NACK remains and no newer deployment of its scope exists. It is probed again and audited (CONFIG_ACTIVE_VERIFIED) | ruling Q4: the screen equals the engines both ways. Cost if wrong: a version returns without a person's action (audited) |
+| Stand-down | a version stands down when a newer version of its scope (effective time, then creation) was confirmed first: "A newer version of these settings was confirmed first. No action needed." | cplm-api uses the engines' order |
+| One effective millisecond per scope | a new deployment whose effective millisecond is already taken in its scope (any state) gets the next free millisecond; an immediate deploy keeps its own time | review I1: the engines broke a tie by deployment id, cplm-api by creation time, and scheduled deploys have minute precision. Now the engines, the screen and the backfill planner agree |
+| Boundary rule | a second version scheduled for a minute its scope already holds takes effect 1 ms later. A window ending exactly at that minute runs on the earlier version, the same in the engines, the screen and the backfill | accepted (re-review N1): one result per window kind and loop of the scope carries the earlier version |
+| Service key changed | every stored message was signed with the old key, so the engines refuse them all (UNSIGNED). Now visible: "the engines could not confirm who sent it (security key)". Recovery: a new change with the same settings, submitted for approval ("Start a new change with the same settings and submit it for approval."). Restoring the old key and restarting also brings the versions back (C2) | ruling Q3 as amended in review: "deploy it again" dead-ends once the approval has expired (72 h), and a failed version can be neither approved nor validated again |
+
+**Parked limitations (none reachable at Marun today: no bundles)**
+
+| Limitation | When it matters | What to do |
+|---|---|---|
+| I2: the backfill planner after a refused version | only in a release that changes the gate catalogue (v2.10.1 does not; cplm-api validates before a deploy, so no refused slot can arise). There, a recalculated window after the refused version's time applies the older version of the same scope, while the live engines use the scope above | fix the planner (keep the refused slot) before the next catalogue-changing release, or accept |
+| F5 NACK loss | a catalogue-changing release that restores every consuming job from a savepoint: a checkpoint completes before the first element, then a failover; the restored job does not send its NACK again | keep at least one consuming job (Short, Condition or Response) on a fresh start in such a release; the standard runbook does |
+| An evicted STATE_BOUNDARY entry still bumps the epoch | a re-read with 5 or more deployments in one scope, the evicted one STATE_BOUNDARY: later STATE_BOUNDARY entries carry other `context_revision` numbers than in the other jobs | fix with the next Flink change in this area |
+| Old subtask rows can block C2 | a job's parallelism drops (for example 2 to 1) after its higher subtask answered NACK: that subtask never answers again, the version fails and cannot come back by itself | latent: the plant and the lab run parallelism 1. If it happens: a new change with the same settings |
+| Scheduled-deploy race (pre-existing) | a scheduled deployment, the stand-down race and a later NACK on the newer version, all three together: the screen can show the older version while the engines use the scope above. Two deployments created at the same moment for one scope can also race (no lock; the deploy paths run one at a time) | narrow; accepted |
+
+**Operating regions**
+- v2.10.0 runbook check B4 (any active bundle = STOP) is **no longer a STOP** after v2.10.1 and the lab proof L1 (passed 30 Nov). The gate configuration state is information only.
+- Deploying the 9 recommended regions is the **owner's and SME's decision after the release (pending)**. No Flink restart is needed. Gate Configuration is SuperAdmin-only at Marun (v2.10.0 runbook F1).
+
+**Flink swap of this release**
+- Owner, 30 Nov: Long Diagnostics and Gate Fusion move by a **savepoint swap** from the plant jar `7a51c3d12f591284`; Short, Condition, Instrument Context, Live RBE, On-Demand and Response start fresh. Why: a fresh start leaves about 11.4 h (12 h windows) and 22.8 h (24 h windows) without new verdicts.
+- F2 is savepoint-compatible: no state descriptor, serializer, uid, operator or source-order change. The new Long source `cplm-long-backfill-source` (CHG-231) starts empty.
+- Rehearsals. Lab 6.1a (28 Nov): strict restore of both jobs from a savepoint of the v2.10.0 code (lab jar `ba52e367`); stop 18 s and 17 s; savepoints 1.1 MB and 312 KB. Lab L1 (30 Nov), from the plant jar file itself: strict restore of both jobs; Long stop 76 s, savepoint 350 MB (its rolling buffer is migrated to the new class layout at the restore, about 3 min); Fusion 11-16 s, 356-372 KB; Fusion's first checkpoint about 2 min after the restore; Long completed none while it caught up a 10 h lab backlog (0 restarts after the fix `96058764`).
+- 04b always adds `--allowNonRestoredState` for Fusion (its Kafka sources have no uid). The 6.1a restore ran without it and L1 ran strict (every state mapped, 30 Nov), so for this jar the flag drops nothing. Long runs strict.
+- A rollback to v2.10.0 is a fresh start: the old jar cannot restore a savepoint taken by the new one.
+- Check after every Flink start: the gate configuration queries in `docs/next-release/v2.10.1-PROD-RUNBOOK.md` (B3 / D3); they replace the v2.10.0 check D3.
+
+**Long checkpoints (v2.10.1, Flink `96058764`, found by L1)**
+
+| Setting | Value | Why / cost if wrong |
+|---|---|---|
+| Long job checkpoints | every 5 min, at least 2 min apart (unchanged); **timeout 15 min (was 10); failed checkpoints tolerated (was 0); aligned for 30 s, then unaligned** (the shared `CplmCheckpointing`, as Short and Response) | L1, 30 Nov: Long was restored with a 10 h backlog. Its mark timers kept the checkpoint waiting past 600 s, and with 0 tolerated failures the job restarted from the savepoint and looped; the same loop hit Short at Marun 3 times (CHG-038). Now a slow checkpoint only waits, and the job keeps its progress |
+| Keep the checkpoint on cancel | **kept for Long only** (RETAIN_ON_CANCELLATION; the other jobs delete theirs, CHG-039) | the savepoint procedure's fallback A2 restores Long from a retained checkpoint. Cost: a cancelled Long leaves its checkpoint tree in MinIO; the orphan sweep removes it |
+| Unaligned checkpoints carry data in flight | a Long checkpoint can hold queued records | restoring such a checkpoint into a jar with a changed job graph can fail. Releases use savepoints, which are always aligned |
+| Before a savepoint swap | Long must be caught up (newest long result within 30 min of now) | a lagging Long carries its backlog into the restore; with the fix it recovers, but the first checkpoint comes later than the 15 min check |
