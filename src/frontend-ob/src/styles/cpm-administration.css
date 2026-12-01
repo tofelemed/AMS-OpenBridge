@@ -139,8 +139,9 @@
 .cpm-admin-steps__foot > * { white-space: nowrap; }
 .cpm-admin-steps__grow { flex: 1 1 auto; }
 .cpm-admin-ro { display: flex; align-items: center; min-height: var(--traverse-size-control-min-height); color: var(--traverse-text-primary); }
-.cpm-admin-total { margin: 0 0 var(--traverse-space-3); color: var(--traverse-text-secondary); }
-.cpm-admin-total strong { color: var(--traverse-text-primary); font-size: var(--traverse-type-key); font-weight: 600; }
+/* CHG-251 (owner, 1 Dec): What's missing totals as spaced OpenBridge tags, clear of the table below. */
+.cpm-admin-totals { display: flex; flex-wrap: wrap; gap: var(--traverse-space-2); margin: var(--traverse-space-2) 0 var(--traverse-space-4); padding: 0; list-style: none; }
+.cpm-admin-totals > li { margin: 0; }
 .cpm-admin-preview .cpm-num { text-align: end; }
 .cpm-admin-preview tbody tr[title] { cursor: help; }
 .cpm-admin-preview tbody tr[title]:hover { background: var(--traverse-surface-hover); }

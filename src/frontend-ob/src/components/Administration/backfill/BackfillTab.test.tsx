@@ -12,6 +12,10 @@ const api = vi.hoisted(() => ({
 vi.mock('@oicl/openbridge-webcomponents-react/components/button/button', () => ({
   ObcButton: (p: { children?: React.ReactNode; onClick?: () => void; disabled?: boolean }) => React.createElement('button', { onClick: p.onClick, disabled: p.disabled }, p.children),
 }));
+// The OpenBridge tag: its label renders as the tag's text (one tag per total).
+vi.mock('@oicl/openbridge-webcomponents-react/components/tag/tag', () => ({
+  ObcTag: (p: { label?: string }) => React.createElement('span', { 'data-testid': 'total-tag' }, p.label),
+}));
 // The OpenBridge checkbox item: its label is part of the control, so a click on the text ticks it (modelled with a <label>).
 vi.mock('@oicl/openbridge-webcomponents-react/components/checkbox-item/checkbox-item', () => ({
   ObcCheckboxItem: (p: { status?: string; label?: string; onChange?: (e: { detail: { status: string } }) => void }) =>
@@ -134,17 +138,19 @@ describe("Backfill tab, What's missing", () => {
     });
     await open();
     await toMissing();
-    expect(screen.getByText(/ · /).textContent).toBe('1 loop · 1 hour · 1 slot missing · 2,384 samples on the plant history');
+    expect(screen.getAllByTestId('total-tag').map(t => t.textContent)).toEqual(['1 loop', '1 hour', '1 slot missing', '2,384 samples available']);
   });
 
   it('shows the totals first, then each loop, then the loops not loaded', async () => {
     api.previewBackfill.mockResolvedValue(bigPreview());
     await open();
     await toMissing();
-    expect(screen.getByText(/loops ·/).textContent).toBe('58 loops · 19 hours · 95,612 slots missing · 2,661,840 samples on the plant history');
+    expect(screen.getAllByTestId('total-tag').map(t => t.textContent)).toEqual(['58 loops', '19 hours', '95,612 slots missing', '2,661,840 samples available']);
+    expect(screen.getByRole('list', { name: 'Totals' })).toBeTruthy();
     expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Loop', 'Missing', 'Available', 'Hours with gaps']);
     expect(screen.getByText('LIC00000').closest('tr')?.title.split('\n')[0]).toBe('29 Nov 18:00 · 87 missing · 2,416 available');
-    expect(screen.getAllByRole('listitem').map(i => i.textContent)).toEqual(['Not loaded: PIC51208 — no data on the plant history']);
+    expect(screen.getAllByRole('listitem').filter(i => !i.closest('[aria-label="Totals"]')).map(i => i.textContent))
+      .toEqual(['Not loaded: PIC51208 — no data on the plant history']);
     fireEvent.click(button('+ 52 more'));
     expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(59);
   });
