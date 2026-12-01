@@ -124,8 +124,10 @@ public class BackfillRunnerStartTests
         var one = JsonDocument.Parse(Json(Value(await Api().GetAsync(id, default)))).RootElement;
         BackfillPreviewTests.Keys(one).Should().Equal("backfillId", "state", "trigger", "fromUtc", "toUtc", "loopIds",
             "readCount", "publishedCount", "skippedCount", "resultsUpdated", "daysUpdated", "error", "createdBy",
-            "createdAt", "finishedAt", "mode", "dataSourceId", "gapIds");   // v2.10.2: both added, last
+            "createdAt", "finishedAt", "mode", "dataSourceId", "gapIds", "loopsTotal", "loopsDone");   // v2.10.2: additive, last
         one.GetProperty("state").GetString().Should().Be("QUEUED");
+        one.GetProperty("loopsTotal").GetInt32().Should().Be(1);   // CHG-252
+        one.GetProperty("loopsDone").GetInt32().Should().Be(0);
         one.GetProperty("fromUtc").GetString().Should().Be("2026-11-27T08:00:00.000Z");
         one.GetProperty("toUtc").GetString().Should().Be("2026-11-27T10:00:00.000Z");
         one.GetProperty("resultsUpdated").ValueKind.Should().Be(JsonValueKind.Null);

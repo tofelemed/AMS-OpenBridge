@@ -153,20 +153,44 @@ public sealed class BackfillCursor
 
 public sealed record BackfillProgress(BackfillCursor Cursor, long Read, long Published, long Skipped);
 
+/// <summary>v2.10.2 (CHG-252): how many of a run's loops finished loading, for the Backfill tab's "N of M loops".</summary>
+public static class BackfillLoopCounts
+{
+    /// <summary>The rule follows the runner's cursor (<see cref="BackfillRunner"/> LoadAsync): per loop it holds the START
+    /// of the last loop-hour Kafka acknowledged (MarkDone(loop, from)), never to_ms, and the runner walks loops outer,
+    /// hours inner over <see cref="BackfillTime.Hours"/>. So a loop is done when its cursor reached the start of the run's
+    /// last hour (the runner's own IsDone test for that hour). Loops dropped mid-run or not on the OT side never move their
+    /// cursor: in QUEUED (a resume takes over the cursor), LOADING, FAILED and CANCELLED they count as not done. Once the
+    /// run is past LOADING (VERIFYING, LOADED, RECALCULATING, DONE) every loop on the run counts as done.</summary>
+    public static int Done(BackfillRunRow run)
+    {
+        if (run.State is BackfillStates.Verifying or BackfillStates.Loaded or BackfillStates.Recalculating or BackfillStates.Done)
+            return run.LoopIds.Length;
+        if (run.ToMs <= run.FromMs) return 0;
+        var lastHourMs = run.FromMs + (run.ToMs - 1 - run.FromMs) / BackfillTime.HourMs * BackfillTime.HourMs;
+        var cursor = BackfillCursor.FromJson(run.Cursor);
+        return run.LoopIds.Count(loopId => cursor.IsDone(loopId, lastHourMs));
+    }
+}
+
 /// <summary>The run on the REST wire (camelCase; lane contract "Backfill REST JSON").</summary>
 /// <param name="DataSourceId">v2.10.2 (review M-7), additive: the plant history source of the run, so the panel can find
 /// its own source's run in GET /backfills.</param>
 /// <param name="GapIds">v2.10.2, additive: the data gaps the run was started for (null when none). A gap-list Retry is a
 /// MANUAL run too; this tells the panel it is not the panel's own run.</param>
+/// <param name="LoopsTotal">v2.10.2 (CHG-252), additive: the number of loop ids on the run.</param>
+/// <param name="LoopsDone">v2.10.2 (CHG-252), additive: the loops that finished loading (<see cref="BackfillLoopCounts.Done"/>).</param>
 public sealed record BackfillRunDto(
     Guid BackfillId, string State, string Trigger, string FromUtc, string ToUtc, IReadOnlyList<string> LoopIds,
     long ReadCount, long PublishedCount, long SkippedCount, long? ResultsUpdated, long? DaysUpdated, string? Error,
-    string CreatedBy, string CreatedAt, string? FinishedAt, string Mode, Guid DataSourceId, IReadOnlyList<Guid>? GapIds)
+    string CreatedBy, string CreatedAt, string? FinishedAt, string Mode, Guid DataSourceId, IReadOnlyList<Guid>? GapIds,
+    int LoopsTotal, int LoopsDone)
 {
     public static BackfillRunDto From(BackfillRunRow r) => new(
         r.BackfillId, r.State, r.Trigger, BackfillTime.Iso(r.FromMs), BackfillTime.Iso(r.ToMs), r.LoopIds,
         r.ReadCount, r.PublishedCount, r.SkippedCount, r.ResultsUpdated, r.DaysUpdated, r.Error, r.CreatedBy,
-        BackfillTime.Iso(r.CreatedAt), r.FinishedAt is { } f ? BackfillTime.Iso(f) : null, r.Mode, r.DataSourceId, r.GapIds);
+        BackfillTime.Iso(r.CreatedAt), r.FinishedAt is { } f ? BackfillTime.Iso(f) : null, r.Mode, r.DataSourceId, r.GapIds,
+        r.LoopIds.Length, BackfillLoopCounts.Done(r));
 }
 
 /// <summary>Hour chunks, grid counts and the UTC text form shared by preview and runner.</summary>
