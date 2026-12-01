@@ -3,11 +3,16 @@
 -- Source: database/scripts/48_hdpe_plant_hierarchy.sql (no \c; no CREATE DATABASE).
 -- 1 site, 8 areas (7 sections + Unassigned), 25 units. No devices/measurements.
 -- Unit slugs use a 'u' prefix so IoTDB path nodes do not start with a digit.
--- Idempotent: ON CONFLICT DO NOTHING throughout.
+-- Idempotent, and it honours soft deletes (R-21 / CHG-249, v2.10.2): every assets.assets INSERT skips a path that
+-- exists in ANY state. The unique path index covers live rows only (WHERE NOT is_deleted), so ON CONFLICT alone
+-- never fired for a row the plant had soft-deleted through asset-model, and each deploy created a new live twin.
+-- 03-seed.sh applies this file only to an asset model without any 'hdpe' row (HDPE_SEED_FORCE=yes overrides).
+-- Check: migration/sql/check-hdpe-seed.sh (lab only).
 
 -- --- Site --------------------------------------------------------------------
 INSERT INTO assets.assets (contextual_path, name, asset_type, description)
-VALUES ('hdpe', 'HDPE Plant', 1, 'High-density polyethylene plant')
+SELECT 'hdpe', 'HDPE Plant', 1, 'High-density polyethylene plant'
+WHERE NOT EXISTS (SELECT 1 FROM assets.assets x WHERE x.contextual_path = 'hdpe')
 ON CONFLICT DO NOTHING;
 
 -- --- Areas (sections) --------------------------------------------------------
@@ -24,6 +29,7 @@ FROM (VALUES
     ('hdpe/unassigned', 'Unassigned', 'Catch-all area for tags and loops not yet located in the plant tree')
 ) AS v(path, nm, descr)
 JOIN assets.assets p ON p.contextual_path = 'hdpe' AND NOT p.is_deleted
+WHERE NOT EXISTS (SELECT 1 FROM assets.assets x WHERE x.contextual_path = v.path)   -- deleted rows included
 ON CONFLICT DO NOTHING;
 
 -- --- Units -------------------------------------------------------------------
@@ -58,6 +64,7 @@ FROM (VALUES
     ('hdpe/unassigned/unassigned', 'Unassigned', 'Catch-all unit for tags and loops not yet located in the plant tree')
 ) AS v(path, nm, descr)
 JOIN assets.assets p ON p.contextual_path = substring(v.path from '^(.*)/[^/]+$') AND NOT p.is_deleted
+WHERE NOT EXISTS (SELECT 1 FROM assets.assets x WHERE x.contextual_path = v.path)   -- deleted rows included
 ON CONFLICT DO NOTHING;
 
 -- --- Origin-ID aliases (Instrumental Pro -> UNS path) ------------------------

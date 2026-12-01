@@ -425,7 +425,7 @@ cp /tmp/{release}/{FLINK_JAR.name} /opt/AMS-open/src/flink/target/{FLINK_JAR.nam
 #    CHG-039 and Response since CHG-075 delete theirs), swept after the resubmit
 for id in $(docker exec ams-flink-jobmanager flink list -m localhost:8081 2>/dev/null | grep -oE '[0-9a-f]{{32}}'); do docker exec ams-flink-jobmanager flink cancel -m localhost:8081 $id 2>/dev/null; done
 docker rm -f ams-flink-taskmanager ams-flink-jobmanager
-{zk_guard}{ams_api_env}bash migration/deploy/deploy.sh --prod 2>&1 | tail -8          # 04b resubmits all {job_count} jobs
+{zk_guard}{ams_api_env}bash migration/deploy/deploy.sh --prod --skip-migration 2>&1 | tail -8          # 04b resubmits all {job_count} jobs
 docker exec ams-flink-jobmanager flink list -m localhost:8081  # 8 x RUNNING (4 + Condition, Instrument Context, Response, On-Demand Evaluation), start times = now
 #
 #    orphaned checkpoints of the jobs just replaced (running ids are excluded; run it ~2 min after the resubmit):
@@ -728,7 +728,7 @@ df -h /
 {flink}
 # 6. sync repo files that changed (compose/env/scripts) - rule 1: the repo is the truth
 #    then recreate only what changed:
-{ams_api_env}bash migration/deploy/deploy.sh --prod 2>&1 | tail -8{rename_trap}
+{ams_api_env}bash migration/deploy/deploy.sh --prod --skip-migration 2>&1 | tail -8{rename_trap}
 {v25_config_block}{v26_post_block}{v262_post_block}{chg049_block}{data_block}
 # 8. post-update checks (UPDATE-RUNBOOK sec.1 table) - for {release} specifically:
 {checks}

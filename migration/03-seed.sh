@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Phase 4 — HDPE hierarchy + full RBAC catalog + optional bootstrap Admin.
-# Re-runnable (ON CONFLICT DO NOTHING). No houston/dallas. No loop registry rows.
+# Re-runnable. No houston/dallas. No loop registry rows.
+# HDPE hierarchy (R-21 / CHG-249, v2.10.2): applied only while traverse_assets holds no 'hdpe' site row at all,
+# live or soft-deleted, so plant edits made through asset-model survive every deploy. HDPE_SEED_FORCE=yes applies
+# it anyway (a fresh install whose site row already exists); even then the SQL adds only paths that never existed.
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -17,8 +20,19 @@ psql_db_file traverse_auth "$MIGRATION_ROOT/sql/03-auth-rbac.sql"
 ok "RBAC catalog applied"
 
 info "seeding HDPE site/areas/units → traverse_assets"
-psql_db_file traverse_assets "$MIGRATION_ROOT/sql/03-hdpe-hierarchy.sql"
-ok "HDPE hierarchy applied"
+# deleted rows count too: the plant soft-deletes areas / units, and the unique path index skips deleted rows
+hdpe_rows="$(psql_scalar traverse_assets "SELECT COUNT(*) FROM assets.assets WHERE contextual_path = 'hdpe'")"
+[[ "$hdpe_rows" =~ ^[0-9]+$ ]] || die "could not count the 'hdpe' site rows in traverse_assets (got '${hdpe_rows}')"
+if [[ "$hdpe_rows" == 0 ]]; then
+  psql_db_file traverse_assets "$MIGRATION_ROOT/sql/03-hdpe-hierarchy.sql"
+  ok "HDPE hierarchy applied (empty asset model)"
+elif [[ "${HDPE_SEED_FORCE:-}" == yes ]]; then
+  warn "HDPE_SEED_FORCE=yes - re-applying the HDPE seed over ${hdpe_rows} 'hdpe' site row(s); it adds only paths that never existed"
+  psql_db_file traverse_assets "$MIGRATION_ROOT/sql/03-hdpe-hierarchy.sql"
+  ok "HDPE hierarchy re-applied (forced)"
+else
+  ok "HDPE hierarchy already seeded (${hdpe_rows} 'hdpe' site row(s), deleted included) - not re-applied, plant edits kept (HDPE_SEED_FORCE=yes overrides)"
+fi
 
 hash_admin_password() {
   local pw="$1" out=""

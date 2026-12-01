@@ -20,6 +20,7 @@ usage: $0 [--compose] [--prod] [--no-build] [--skip-migration] [--skip-compose]
 
   (default)  00 → 01 → 02 → 03 → 05
              + 04 if ALLOW_CREATE_PREFIXED_TOPICS=yes
+             with --compose / --prod: 00 → 01 → 02 → 03, compose up, 04b (ALLOW_FLINK_SUBMIT=yes), then 05 once
   --compose  docker compose --profile cpa (may build if images missing)
   --prod     plant start: implies --compose --no-build (never npm / registry)
   --no-build skip image build; pass --no-build to compose up
@@ -99,6 +100,11 @@ if (( SKIP_MIGRATION == 0 )); then
   else
     warn "ALLOW_FLINK_SUBMIT not yes — skipping Flink submit (04b)"
   fi
+  # R-21 / CHG-249: with compose to follow, 05 runs once at the very end (after compose up and 04b), never between
+  # a release's Flink cancel and the resubmit - a failed check there used to leave the plant with no jobs.
+  if (( WITH_COMPOSE == 1 && SKIP_COMPOSE == 0 )); then
+    mig_args+=(--no-validate)
+  fi
   info "===== run-migration ${mig_args[*]:-(db/schema/seed only)} ====="
   bash "$MIGRATION_ROOT/run-migration.sh" ${mig_args[@]+"${mig_args[@]}"}
 else
@@ -124,15 +130,27 @@ if (( WITH_COMPOSE == 1 && SKIP_COMPOSE == 0 )); then
   fi
   info "HTTP: gateway host port ${GATEWAY_HOST_PORT:-8081} (Instrumental keeps :80). Frontend ${FRONTEND_HOST_PORT:-8090}."
 
+  val=()
+  run_validate=0
   if [[ "${ALLOW_FLINK_SUBMIT:-}" == yes ]]; then
     if [[ "${ALLOW_CREATE_PREFIXED_TOPICS:-}" != yes ]]; then
       warn "ALLOW_FLINK_SUBMIT=yes but topics were not created this run — 04b still submits"
     fi
     info "===== 04b after JobManager is up ====="
     bash "$MIGRATION_ROOT/04b-submit-flink-jobs.sh"
-    val=(--require-flink)
-    [[ "${ALLOW_CREATE_PREFIXED_TOPICS:-}" == yes ]] && val+=(--require-kafka)
-    bash "$MIGRATION_ROOT/05-validate.sh" "${val[@]}"
+    val+=(--require-flink)
+    run_validate=1
+  fi
+  # the migration above ran with --no-validate: its 05 is this one
+  if (( SKIP_MIGRATION == 0 )); then
+    run_validate=1
+  fi
+  if (( run_validate == 1 )); then
+    if [[ "${ALLOW_CREATE_PREFIXED_TOPICS:-}" == yes ]]; then
+      val+=(--require-kafka)
+    fi
+    info "===== 05-validate ${val[*]:-} (once, after compose up and 04b) ====="
+    bash "$MIGRATION_ROOT/05-validate.sh" ${val[@]+"${val[@]}"}
   fi
 else
   info "compose skipped (pass --compose when overlay + secrets are ready)"

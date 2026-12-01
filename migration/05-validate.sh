@@ -9,6 +9,20 @@ load_env
 
 FAILS=0
 hit() { fail "$1"; FAILS=$((FAILS + 1)); }
+# at_least_one <count> <label>: ok and status 0 when the count is a whole number >= 1
+at_least_one() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= 1 )) && ok "$2=$1"; }
+# expect_exact <ENV_NAME> <count> <label>: exact count, enforced only when migration/.env sets ENV_NAME
+expect_exact() {
+  local want="${!1:-}"
+  [[ -z "$want" ]] && return 0
+  if [[ ! "$want" =~ ^[0-9]+$ ]]; then
+    hit "$1='$want' in migration/.env is not a whole number"
+  elif [[ "$2" == "$want" ]]; then
+    ok "$3=$2 ($1)"
+  else
+    hit "expected $want $3 ($1 in migration/.env), got ${2:-0}"
+  fi
+}
 
 require_kafka="${REQUIRE_KAFKA:-0}"
 require_flink="${REQUIRE_FLINK:-0}"
@@ -53,13 +67,28 @@ if (( FAILS == 0 )); then
     && ok "ingestion.data_source_configs" || hit "ingestion.data_source_configs missing"
 
   if table_exists traverse_assets assets assets; then
+    # R-21 / CHG-249 (v2.10.2): the plant edits its model through asset-model (areas / units added and soft-deleted),
+    # so the structure is checked, not the seed's numbers. Exact counts only when migration/.env sets EXPECT_AREAS /
+    # EXPECT_UNITS. Live rows only (NOT is_deleted) throughout.
     sites="$(psql_scalar traverse_assets "SELECT COUNT(*) FROM assets.assets WHERE contextual_path = 'hdpe' AND NOT is_deleted")"
     areas="$(psql_scalar traverse_assets "SELECT COUNT(*) FROM assets.assets WHERE asset_type = 2 AND NOT is_deleted")"
     units="$(psql_scalar traverse_assets "SELECT COUNT(*) FROM assets.assets WHERE asset_type = 3 AND NOT is_deleted")"
-    [[ "$sites" == 1 ]] && ok "HDPE site row present" || hit "expected 1 HDPE site, got ${sites:-0}"
-    [[ "$areas" == 8 ]] && ok "HDPE areas=$areas" || hit "expected 8 HDPE areas, got ${areas:-0}"
-    # 25 plant units + the hdpe/unassigned catch-all (03-hdpe-hierarchy.sql)
-    [[ "$units" == 26 ]] && ok "HDPE units=$units" || hit "expected 26 HDPE units (25 plant + unassigned), got ${units:-0}"
+    # a live area / unit whose parent is missing or soft-deleted
+    orphans="$(psql_scalar traverse_assets "SELECT COUNT(*) FROM assets.assets c LEFT JOIN assets.assets p ON p.id = c.parent_id WHERE NOT c.is_deleted AND c.asset_type IN (2, 3) AND (p.id IS NULL OR p.is_deleted)")"
+    # a live site / area / unit that shares its path with a soft-deleted row: the R-21 re-seed left such twins
+    twins="$(psql_scalar traverse_assets "SELECT DISTINCT a.contextual_path FROM assets.assets a WHERE NOT a.is_deleted AND a.asset_type IN (1, 2, 3) AND EXISTS (SELECT 1 FROM assets.assets d WHERE d.contextual_path = a.contextual_path AND d.is_deleted) ORDER BY 1")"
+    [[ "$sites" == 1 ]] && ok "HDPE site row present (live)" || hit "expected 1 live HDPE site, got ${sites:-0}"
+    at_least_one "$areas" "live areas" || hit "expected at least 1 live area, got ${areas:-0}"
+    at_least_one "$units" "live units" || hit "expected at least 1 live unit, got ${units:-0}"
+    [[ "$orphans" == 0 ]] && ok "no orphaned areas / units" \
+      || hit "${orphans:-?} live area(s) / unit(s) under a missing or deleted parent"
+    expect_exact EXPECT_AREAS "$areas" "live areas"
+    expect_exact EXPECT_UNITS "$units" "live units"
+    if [[ -n "$twins" ]]; then
+      n_twins="$(grep -c . <<<"$twins")"
+      warn "$n_twins live site/area/unit path(s) also have a soft-deleted row (re-seed twins?): $(head -5 <<<"$twins" | paste -sd, -)$( (( n_twins > 5 )) && echo ', ...')"
+      warn "  if they were not re-created on purpose, delete them through asset-model (units before areas); see prod_decision.md"
+    fi
   fi
 
   if table_exists traverse_auth public roles; then

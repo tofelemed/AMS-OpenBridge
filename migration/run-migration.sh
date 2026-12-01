@@ -9,15 +9,17 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 FROM=00
 WITH_KAFKA=0
 WITH_FLINK=0
+NO_VALIDATE=0
 
 usage() {
   cat <<EOF
-usage: $0 [--from 00|01|02|03|04|04b|05] [--with-kafka] [--with-flink]
+usage: $0 [--from 00|01|02|03|04|04b|05] [--with-kafka] [--with-flink] [--no-validate]
 
 Default runs 00, 01, 02, 03, then 05 (DBs + schema + HDPE/RBAC; topics optional).
 --with-kafka  also runs 04 (script still refuses unless ALLOW_CREATE_PREFIXED_TOPICS=yes)
 --with-flink  also runs 04 and 04b (refuses unless ALLOW_FLINK_SUBMIT=yes; JobManager must be up)
 --from N      resume at that step
+--no-validate skip 05: the caller validates once at the end (deploy.sh does, after compose up and 04b)
 
 Does not compose-up Instrumental. Does not DROP anything.
 EOF
@@ -32,6 +34,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --with-kafka) WITH_KAFKA=1; shift ;;
     --with-flink) WITH_FLINK=1; shift ;;
+    --no-validate) NO_VALIDATE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown arg: $1" ;;
   esac
@@ -80,9 +83,15 @@ fi
 val_args=()
 (( WITH_KAFKA == 1 )) && val_args+=(--require-kafka)
 (( WITH_FLINK == 1 )) && val_args+=(--require-flink)
+# R-21 / CHG-249: deploy.sh passes --no-validate when compose follows. Validating here, before compose up, aborted a
+# release deploy between its Flink cancel and the 04b resubmit and left the plant with no jobs.
 if should_run 05; then
-  info "===== 05 05-validate.sh ${val_args[*]:-} ====="
-  bash "$MIGRATION_ROOT/05-validate.sh" ${val_args[@]+"${val_args[@]}"}
+  if (( NO_VALIDATE == 1 )); then
+    info "skipping 05 (--no-validate: the caller validates once, at the end)"
+  else
+    info "===== 05 05-validate.sh ${val_args[*]:-} ====="
+    bash "$MIGRATION_ROOT/05-validate.sh" ${val_args[@]+"${val_args[@]}"}
+  fi
 fi
 
 ok "run-migration finished"
