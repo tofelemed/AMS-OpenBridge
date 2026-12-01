@@ -1,0 +1,28 @@
+# Release v2.10.2 - NOT BUILT (bundle only on the owner's yes) - fix revision for the v2.10.1 backfill defects of the plant test
+# report CPA-TST-BF-001 Rev A (1 Dec), on top of plant v2.10.1 (c435f895, jar 8ba5d201c5875458, deployed 1 Dec 2026). Branch
+# fix/v2.10.2-backfill (worktree AMS-open-backfill), committed locally, not pushed. Owner decisions Q1-Q4 of 1 Dec.
+# Consumed by: python migration/deploy/build-release.py --release v2.10.2 --skip-jar   (no Flink change: the jar is not rebuilt)
+# Build box migration/.env keeps LOOP_ROOT_PREFIX=root.hdpe.cpm (the frontend bakes it). The tree must be clean: an untracked
+# file also counts.
+#
+#   traverse-ingestion-service  CHG-241 one 5 s slot rule (Check, run, late messages, daily check: only empty slots filled, one
+#                      sample each); CHG-243 a retried open gap that loaded nothing is recorded NOT_ON_OT; CHG-245 All loops
+#                      (server expands to the active loops), Check in parallel within a 40 s budget (10 s per statement).
+#   cplm-api           CHG-242 a recalculated result over history without quality replaces the stored one when it holds more
+#                      samples (compose CPLM_BACKFILL_ASSUMED_REPLACE, default true; false = the v2.10.1 rule); plain Done note.
+#   ams-api            CHG-250 the shelve-expiry worker runs only with the alarm module (Alarms:ShelveExpiry:Enabled, default
+#                      AlarmIngestion:Enabled, false at Marun).
+#   ams-frontend       CHG-245/246/247 All loops tick box, plant-time range with the zone, the server's messages, the panel finds
+#                      its run again, Start off when nothing can be loaded, gap list Retry / Dismiss side by side.
+#
+# Not images: CHG-248 edge-node log level (plant overlay + infra/docker/sparkplug-logback-plant.xml; deploy.sh recreates the
+# container from its present image); CHG-249 migration tooling (deploy.sh, run-migration.sh, 03-seed.sh, 05-validate.sh,
+# sql/03-hdpe-hierarchy.sql); new migration/ops/remove-backfill-rows.sh (DEF-1 clean-up, run BEFORE the new cplm-api starts).
+# All of these ship in src-<commit>.tar.gz. CHG-244 dropped.
+# No SQL, no topic, no historian change. Flink untouched: no flink-jobmanager line, so no jar, no savepoint, no job restart.
+# Plant runbook: docs/next-release/v2.10.2-PROD-RUNBOOK.md (every deploy.sh with --skip-migration, ALLOW_FLINK_SUBMIT unset).
+# Records: changes_tracker.md "Release v2.10.2", prod_decision.md "OT data-gap backfill" (v2.10.2 rules).
+traverse-ingestion-service
+cplm-api
+ams-api
+ams-frontend
