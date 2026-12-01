@@ -24,6 +24,9 @@ public sealed class OtDeviceDirectory
 
     private readonly TimeProvider _clock;
     private readonly ConcurrentDictionary<string, Listing> _listings = new(StringComparer.Ordinal);
+    /// <summary>CHG-245 (F4): the listing being read right now per key, so concurrent cold callers (a Check, the runner, the
+    /// automatic backfill) share one SHOW DEVICES.</summary>
+    private readonly ConcurrentDictionary<string, Task<Listing>> _loading = new(StringComparer.Ordinal);
 
     public OtDeviceDirectory(TimeProvider? clock = null) => _clock = clock ?? TimeProvider.System;
 
@@ -40,11 +43,53 @@ public sealed class OtDeviceDirectory
         var key = scope + "|" + prefix;
         var now = _clock.GetUtcNow();
         if (!_listings.TryGetValue(key, out var listing) || now - listing.LoadedAt >= (listing.ByLoop.Count == 0 ? EmptyRefreshEvery : RefreshEvery))
-        {
-            var devices = await client.ColumnAsync($"SHOW DEVICES {prefix}.{OtIotDbLayout.AnyLevels}", "Device", ct);
-            _listings[key] = listing = new Listing(now, Index(devices));
-        }
+            listing = await ListOnceAsync(key, prefix, now, client, ct);
         return listing.ByLoop.TryGetValue(loopId, out var found) ? found : Array.Empty<string>();
+    }
+
+    /// <summary>The time one shared SHOW DEVICES may take. It is the listing's own limit, never a caller's.</summary>
+    public static readonly TimeSpan ListingTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>One SHOW DEVICES per key at a time. Review M-12: the listing runs on its own (no caller's token,
+    /// <see cref="ListingTimeout"/> as its statement limit), so one caller's cancel or time-out never reaches the others.
+    /// Each caller only stops waiting: on its own token, or after its client's statement timeout (the preview's 10 s),
+    /// which it sees as a statement time-out. A failed listing is not kept, so the next call lists again.</summary>
+    private async Task<Listing> ListOnceAsync(string key, string prefix, DateTimeOffset now, IotDbRestQueryClient client,
+        CancellationToken ct)
+    {
+        var mine = new TaskCompletionSource<Listing>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shared = _loading.GetOrAdd(key, mine.Task);
+        if (shared == mine.Task) _ = ListAsync(key, prefix, now, client.WithStatementTimeout(ListingTimeout), mine);
+        try
+        {
+            return client.StatementTimeout is { } limit ? await shared.WaitAsync(limit, ct) : await shared.WaitAsync(ct);
+        }
+        catch (TimeoutException ex) when (client.StatementTimeout is not null)   // this caller's wait, not the listing
+        {
+            throw IotDbRestQueryClient.StatementTimedOut(client.StatementTimeout!.Value, ex);
+        }
+    }
+
+    /// <summary>The shared listing itself; it completes <paramref name="done"/> and never throws.</summary>
+    private async Task ListAsync(string key, string prefix, DateTimeOffset now, IotDbRestQueryClient client,
+        TaskCompletionSource<Listing> done)
+    {
+        try
+        {
+            var devices = await client.ColumnAsync($"SHOW DEVICES {prefix}.{OtIotDbLayout.AnyLevels}", "Device", CancellationToken.None);
+            var listing = new Listing(now, Index(devices));
+            _listings[key] = listing;
+            done.SetResult(listing);
+        }
+        catch (Exception ex)
+        {
+            done.SetException(ex);
+            _ = done.Task.Exception;   // observed: every caller may have stopped waiting
+        }
+        finally
+        {
+            _loading.TryRemove(new KeyValuePair<string, Task<Listing>>(key, done.Task));
+        }
     }
 
     private static IReadOnlyDictionary<string, IReadOnlyList<string>> Index(IEnumerable<string> devices)

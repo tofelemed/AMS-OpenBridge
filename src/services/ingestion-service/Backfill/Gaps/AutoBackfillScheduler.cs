@@ -18,14 +18,15 @@ namespace Traverse.IngestionService.Backfill.Gaps;
 /// <item>Open gaps (Gaps:BackfillOpenGaps): [start, now - 10 min), at most one run long, is loaded once the OT side holds
 /// 95 % of it, and the start moves to that run's end once it has loaded. An open row never gets a run id or another state, so a source-wide
 /// merge can always delete it (no orphan rows). The start also follows a person's Retry of the open gap (final review
-/// I1), whatever the switches.</item>
+/// I1), whatever the switches. CHG-243: when that load published nothing for the gap, the range it covered is kept as a
+/// CLOSED row in NOT_ON_OT carrying the run id (AutoBackfillScheduler.NotOnOt.cs).</item>
 /// <item>The ready gaps go into AUTO runs: gaps of one live source whose ranges overlap or lie at most 1 h apart share a
 /// run (loops joined, the union of the ranges, at most Backfill:MaxSpanDays); every other gap gets a run of its own
 /// (final review I3). The run register queues them behind any active run.</item>
 /// </list>
 /// Gaps:AutoEnabled=false (shipped) keeps everything but the run starts. Gaps:Enabled=false turns the check off.
 /// </summary>
-public sealed class AutoBackfillScheduler : BackgroundService
+public sealed partial class AutoBackfillScheduler : BackgroundService
 {
     public const string CreatedBy = "automatic";
     private static readonly TimeSpan FirstCheckDelay = TimeSpan.FromMinutes(1);
@@ -190,8 +191,11 @@ public sealed class AutoBackfillScheduler : BackgroundService
                 }, ct);
                 return null;
             }
+            // CHG-243: decided before the start moves (a failed read leaves the row as it was, checked again next time).
+            var notOnOt = open ? await NotOnOtPartAsync(gap, last, ct) : null;
             var moved = gap with { StartMs = last.ToMs, OtCountLast = null, OtChecks = 0 };
             if (!await WriteAsync(gap, moved, ct)) return null;
+            if (notOnOt is not null) await RecordNotOnOtAsync(notOnOt, ct);
             gap = moved;
         }
         if (open && !(_options.AutoEnabled && _options.BackfillOpenGaps)) return null;

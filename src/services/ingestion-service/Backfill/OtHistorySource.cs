@@ -27,6 +27,12 @@ public interface IOtHistorySource
     /// <summary>CHG-228 Task 1.2b: why this loop cannot be read on the OT side (its device is missing or found twice), or
     /// null when it can. The preview and the runner skip it with this reason.</summary>
     Task<string?> SkipReasonAsync(RegistryLoop loop, CancellationToken ct) => Task.FromResult<string?>(null);
+    /// <summary>CHG-241: the grid slots meeting [from, to) (<see cref="BackfillSlots"/>) that hold at least one OT PV point
+    /// (CHG-236 ruling: PV only). The preview's "to load" is the slots empty on our side that are in this set.</summary>
+    Task<IReadOnlySet<long>> PvSlotsAsync(RegistryLoop loop, long fromMs, long toMs, int gridSeconds, CancellationToken ct);
+    /// <summary>CHG-245 (F1): the same reader with every statement cut off after <paramref name="timeout"/> (the
+    /// preview's 10 s). A stand-in without statements returns itself.</summary>
+    IOtHistorySource WithStatementTimeout(TimeSpan timeout) => this;
 }
 
 /// <summary>
@@ -46,7 +52,7 @@ public sealed partial class OtHistorySource : IOtHistorySource
     /// <summary>The signals whose first and last time the preview shows (<see cref="FirstLastAsync"/>).</summary>
     public static readonly string[] RangeParameters = { "PV", "SP", "OP" };
 
-    private readonly IotDbRestQueryClient _client;
+    private IotDbRestQueryClient _client;   // replaced only on a fresh copy (WithStatementTimeout)
     private readonly OtIotDbLayout _layout;
     private readonly string _value;
     private readonly string _quality;

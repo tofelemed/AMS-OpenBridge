@@ -14,8 +14,9 @@ namespace Traverse.IngestionService.Backfill;
 /// is active it blocks manual starts (BackfillStartRule).</item>
 /// <item>Every LateRouting:FlushSeconds each loop's waiting samples are joined by <see cref="BackfillJoiner"/> over
 /// their own span, seeded with OUR historian's last row before the earliest one (late MQTT has no OT IoTDB source).
-/// Timestamps we hold, or this run already published, are skipped; the rest goes to the backfill topic with the run's
-/// id. Samples count as published only after FlushAsync: a failed flush leaves them waiting for the next one.</item>
+/// CHG-241: a joined sample goes to the backfill topic, with the run's id, only when its grid slot is empty on our side
+/// and this run has not sent a sample into it yet (<see cref="BackfillSlots"/>); the rest is skipped. Samples count as
+/// published only after FlushAsync: a failed flush leaves them waiting for the next one.</item>
 /// <item>After LateRouting:QuietMinutes with no late message the run goes VERIFYING -> LOADED through the runner's own
 /// <see cref="BackfillVerifier"/>, which publishes the LOADED event. LateRouting:MaxOpenMinutes closes a run that
 /// never goes quiet. A cancelled run is never reopened: its waiting samples are dropped.</item>
@@ -230,16 +231,22 @@ public sealed class LateSampleRouter : BackgroundService, ILateSampleRouter
         var loopId = batch.Loop.LoopId;
         var settings = batch.Source.Settings;
         var seeds = SeedsFor(await _ours.LastRowBeforeAsync(loopId, batch.FirstTs, ct), settings);
-        // Whole hours: the held set also gives each hour's HeldBefore for verification.
-        var held = await _ours.TimestampsAsync(loopId, LateRun.HourOf(batch.FirstTs),
-            LateRun.HourOf(batch.LastTs) + BackfillTime.HourMs, ct);
+        // CHG-241: our slots over the batch's whole hours (per-slot counts, the preview's and the runner's rule), and each
+        // hour's rows in the buckets the verifier reads (HeldBefore).
+        var grid = settings.GridSeconds;
+        var (hoursFrom, hoursTo) = (LateRun.HourOf(batch.FirstTs), LateRun.HourOf(batch.LastTs) + BackfillTime.HourMs);
+        var occupied = BackfillSlots.Occupied(await _ours.SlotCountsAsync(loopId, hoursFrom, hoursTo, grid, ct));
+        var held = await _ours.CountPerHourAsync(loopId, hoursFrom, hoursTo, ct);
+        var claimed = new HashSet<long>();
         var toSend = new List<LoopTuple>();
         var skipped = 0;
         // BackfillJoiner's grid rule: seeds before the window, then every point up to toMs + grid (all we have).
         foreach (var tuple in BackfillJoiner.Join(batch.Loop, batch.SourceFcs,
                      seeds.Concat(batch.Points.Select(p => p.Point)), batch.FirstTs, batch.LastTs + 1, settings, run.Id.ToString()))
         {
-            if (held.Contains(tuple.EventTsMs) || run.Sent(loopId, tuple.EventTsMs)) { skipped++; continue; }   // fill gaps only
+            // CHG-241, fill gaps only: one sample per slot that is empty on our side and not yet sent by this run.
+            if (run.SentSlot(loopId, BackfillSlots.SlotOf(tuple.EventTsMs, grid))
+                || !BackfillSlots.TryClaim(tuple.EventTsMs, grid, occupied, claimed)) { skipped++; continue; }
             toSend.Add(tuple);
         }
         try
@@ -251,7 +258,7 @@ public sealed class LateSampleRouter : BackgroundService, ILateSampleRouter
         {
             throw new DeliveryFailedException(ex);
         }
-        run.Commit(batch, skipped, toSend.Select(t => t.EventTsMs).ToList(), held);
+        run.Commit(batch, skipped, toSend.Select(t => t.EventTsMs).ToList(), held, grid);
     }
 
     /// <summary>Range, counts and hour rows of the run. Not cancellable: Kafka already holds what they describe.</summary>

@@ -78,6 +78,21 @@ internal sealed class FakeHistory : IOtHistorySource
         return Task.FromResult<IReadOnlyList<HourCount>>(list);
     }
 
+    /// <summary>CHG-241: the slots meeting [from, to) with a PV point, cut slots by the run's rule (review M-11); not a read
+    /// (Reads is untouched).</summary>
+    public Task<IReadOnlySet<long>> PvSlotsAsync(RegistryLoop loop, long fromMs, long toMs, int gridSeconds, CancellationToken ct)
+    {
+        var (a, b) = BackfillSlots.Cover(fromMs, toMs, gridSeconds);
+        var pv = Of(loop).Where(p => p.Parameter == OtHistorySource.CountParameter && p.TsMs >= a && p.TsMs < b + 1)
+            .Select(p => p.TsMs).ToList();
+        var slots = BackfillSlots.Occupied(pv.Where(t => t < b), gridSeconds);
+        foreach (var cut in BackfillSlots.CutSlots(fromMs, toMs, gridSeconds))
+            if (!BackfillSlots.Fillable(pv.Any(t => t >= cut.InsideFromMs && t < cut.InsideToMs),
+                    cut.AfterFromMs is { } f && pv.Any(t => t >= f && t <= cut.AfterToMs!.Value)))
+                slots.Remove(cut.Slot);
+        return Task.FromResult<IReadOnlySet<long>>(slots);
+    }
+
     public Task<OtDataRange> FirstLastAsync(RegistryLoop loop, long fromMs, long toMs, CancellationToken ct)
     {
         var inRange = Of(loop).Where(p => OtHistorySource.RangeParameters.Contains(p.Parameter)
@@ -98,9 +113,13 @@ internal sealed class FakeHistory : IOtHistorySource
         await Task.CompletedTask;
     }
 
+    /// <summary>CHG-241 (F5a): ReadSeedAsync calls.</summary>
+    public int SeedReads;
+
     public async IAsyncEnumerable<OtParameterPoint> ReadSeedAsync(RegistryLoop loop, long fromMs,
         [EnumeratorCancellation] CancellationToken ct)
     {
+        SeedReads++;
         var seeds = OtHistorySource.ReadParameters
             .Select(p => Of(loop).Where(x => x.Parameter == p && x.TsMs < fromMs).LastOrDefault())
             .Where(x => x is not null).OrderBy(x => x!.TsMs);
@@ -141,6 +160,19 @@ internal sealed class FakeHistorian : IHistorianPresence
         ct.ThrowIfCancellationRequested();
         return Task.FromResult<IReadOnlySet<long>>(new HashSet<long>(Of(loopId).GetViewBetween(fromMs, toMs - 1)));
     }
+
+    /// <summary>CHG-241: rows per slot over the whole slots meeting [from, to) (empty slots left out); SlotReads counts the calls.</summary>
+    public Task<IReadOnlyDictionary<long, int>> SlotCountsAsync(string loopId, long fromMs, long toMs, int gridSeconds,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        Interlocked.Increment(ref SlotReads);
+        var (a, b) = BackfillSlots.Cover(fromMs, toMs, gridSeconds);
+        return Task.FromResult<IReadOnlyDictionary<long, int>>(Of(loopId).GetViewBetween(a, b - 1)
+            .GroupBy(t => BackfillSlots.SlotOf(t, gridSeconds)).ToDictionary(g => g.Key, g => g.Count()));
+    }
+
+    public int SlotReads;
 
     /// <summary>CHG-228 Task 1.7: our rows as seed points (PV/SP/OP/VP/MODE), per loop.</summary>
     public readonly Dictionary<string, List<OtParameterPoint>> Rows = new(StringComparer.OrdinalIgnoreCase);
@@ -377,7 +409,7 @@ internal sealed class FakeRunStore : IBackfillRunStore
         r.State = BackfillStates.Done;
         r.ResultsUpdated = resultsUpdated;
         r.DaysUpdated = daysUpdated;
-        if (note is not null) r.Error = note;
+        r.Error = BackfillRunNotes.Join(r.Error, note);   // as the SQL (review M-4)
         r.FinishedAt = Now();
         return Task.FromResult(true);
     }

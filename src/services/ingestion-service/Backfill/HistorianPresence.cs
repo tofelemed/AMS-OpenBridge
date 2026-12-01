@@ -14,6 +14,17 @@ public interface IHistorianPresence
     /// <summary>The pv timestamps in [from, to).</summary>
     Task<IReadOnlySet<long>> TimestampsAsync(string loopId, long fromMs, long toMs, CancellationToken ct);
 
+    /// <summary>CHG-241: pv rows per grid slot (<see cref="BackfillSlots"/>) over the whole slots that meet [from, to),
+    /// keyed by slot start; a slot left out or at 0 is empty. Read as <c>count(pv) GROUP BY ([a, b), {g}s)</c> in spans of
+    /// at most 12 h (<see cref="BackfillSlots.QuerySpans"/>), never as raw rows. The preview, the runner, the late-sample
+    /// router and the daily historian check judge occupancy by it. A loop never written yields an empty map.</summary>
+    Task<IReadOnlyDictionary<long, int>> SlotCountsAsync(string loopId, long fromMs, long toMs, int gridSeconds,
+        CancellationToken ct);
+
+    /// <summary>CHG-245 (F1): the same reader with every statement cut off after <paramref name="timeout"/> (the
+    /// preview's 10 s). A stand-in without statements returns itself.</summary>
+    IHistorianPresence WithStatementTimeout(TimeSpan timeout) => this;
+
     /// <summary>CHG-228 Task 1.7: our newest row before <paramref name="beforeMs"/> as seed points named PV, SP, OP,
     /// VP and MODE (a null measurement is left out), each carrying the row's time and quality. Empty when there is
     /// no older row.</summary>
@@ -28,10 +39,13 @@ public interface IHistorianPresence
 public sealed class HistorianPresence : IHistorianPresence
 {
     public const string DefaultLoopRootPrefix = "root.site1.cpm";
+    /// <summary>CHG-245 (F1): our IoTDB's HTTP timeout. The default 100 s outlived nginx's 60 s, so a hung call ended as an
+    /// HTML 504 instead of a plain answer.</summary>
+    public static readonly TimeSpan ClientTimeout = TimeSpan.FromSeconds(30);
     private const string Measurement = "pv";
     private static readonly Regex PrefixShape = new(@"^root(\.[A-Za-z0-9_]+)+$");
 
-    private readonly IotDbRestQueryClient _client;
+    private IotDbRestQueryClient _client;   // replaced only on a fresh copy (WithStatementTimeout)
     private readonly int _pageRows;
 
     public string LoopRootPrefix { get; }
@@ -59,8 +73,13 @@ public sealed class HistorianPresence : IHistorianPresence
         Value(config["IotDb:Username"], "root"),
         config["IotDb:Password"] ?? "root");   // the writer's own code defaults (IotDbWriteOptions)
 
-    public static HistorianPresence FromConfig(IConfiguration config, HttpClient http) =>
-        new(new IotDbRestQueryClient(http, EndpointFrom(config)), config["IotDb:LoopRootPrefix"]);
+    /// <summary>CHG-245 (F2): at most <see cref="IotDbGates.OursMaxInFlight"/> statements in flight to our IoTDB.</summary>
+    public static HistorianPresence FromConfig(IConfiguration config, HttpClient http)
+    {
+        var endpoint = EndpointFrom(config);
+        return new(new IotDbRestQueryClient(http, endpoint).WithGate(IotDbGates.For(endpoint.RestUrl, IotDbGates.OursMaxInFlight)),
+            config["IotDb:LoopRootPrefix"]);
+    }
 
     private static string Value(string? v, string fallback) => string.IsNullOrWhiteSpace(v) ? fallback : v.Trim();
 
@@ -112,6 +131,37 @@ public sealed class HistorianPresence : IHistorianPresence
             lower = $"time > {page.Timestamps[^1]}";   // paged by time, never OFFSET
         }
     }
+
+    public async Task<IReadOnlyDictionary<long, int>> SlotCountsAsync(string loopId, long fromMs, long toMs, int gridSeconds,
+        CancellationToken ct)
+    {
+        var counts = new Dictionary<long, int>();
+        var g = BackfillSlots.GridMs(gridSeconds);
+        foreach (var (a, b) in BackfillSlots.QuerySpans(fromMs, toMs, gridSeconds))
+        {
+            IotDbRows rows;
+            try
+            {
+                rows = await _client.QueryAsync($"SELECT count({Measurement}) FROM {DeviceOf(loopId)} GROUP BY ([{a}, {b}), {g / 1000}s)",
+                    ct, (int)((b - a) / g) + 1);
+            }
+            catch (IotDbException ex) when (ex.IsMissingPath) { return counts; }
+            for (var i = 0; i < rows.Timestamps.Count; i++)
+                if (rows.Values[i].Count > 0 && ToInt(rows.Values[i][0]) is var n and > 0)
+                    counts[BackfillSlots.SlotOf(rows.Timestamps[i], gridSeconds)] = n;
+        }
+        return counts;
+    }
+
+    /// <summary>CHG-245 (F1): a copy whose client cuts every statement off after <paramref name="timeout"/>.</summary>
+    public HistorianPresence WithStatementTimeout(TimeSpan timeout)
+    {
+        var copy = (HistorianPresence)MemberwiseClone();
+        copy._client = _client.WithStatementTimeout(timeout);
+        return copy;
+    }
+
+    IHistorianPresence IHistorianPresence.WithStatementTimeout(TimeSpan timeout) => WithStatementTimeout(timeout);
 
     /// <summary>Our measurements and the seed parameter each becomes (the historian writer's names).</summary>
     private static readonly (string Measurement, string Parameter)[] SeedColumns =

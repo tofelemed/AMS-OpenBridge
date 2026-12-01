@@ -43,7 +43,14 @@ public static class BackfillEndpoints
 public sealed class BackfillApi
 {
     public const string RunningMessage = "Another backfill is running";
+    /// <summary>Review M-3: a history that ran out of time, in plain words (no backend terms).</summary>
+    public const string NoAnswerInTime = "The history did not answer in time";
+    /// <summary>Review M-8: "All loops" on a source whose registry has no active loop.</summary>
+    public const string NoActiveLoops = "This source has no active loops";
     private const int ListLimit = 50;
+    private static readonly IReadOnlySet<string> NoLoops = new HashSet<string>();
+    /// <summary>What the loops get when the loop list and device lookup used up most of the budget.</summary>
+    private static readonly TimeSpan MinBuildTime = TimeSpan.FromSeconds(1);
 
     private readonly IBackfillRunStore _store;
     private readonly IBackfillSourceFactory _sources;
@@ -65,13 +72,22 @@ public sealed class BackfillApi
         _audit = audit;
     }
 
+    /// <summary>CHG-245 (F1): within Backfill:PreviewBudgetSeconds overall (the loop list and device lookup included) and
+    /// Backfill:PreviewStatementSeconds per statement; loops not finished in time are listed as skipped (200).</summary>
     public async Task<IResult> PreviewAsync(BackfillRequest request, CancellationToken ct)
     {
-        var (bad, source, selection) = await PrepareAsync(request, ct);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var (bad, source, selection) = await PrepareAsync(request, ct, TimeSpan.FromSeconds(_options.PreviewStatementSeconds));
         if (bad is not null) return bad;
+        var left = TimeSpan.FromSeconds(_options.PreviewBudgetSeconds) - watch.Elapsed;
         try
         {
-            return Results.Ok(await _previewer.BuildAsync(source!, selection!, request.FromMs, request.ToMs, ct));
+            return Results.Ok(await _previewer.BuildAsync(source!, selection!, request.FromMs, request.ToMs, ct,
+                left > MinBuildTime ? left : MinBuildTime));
+        }
+        catch (IotDbException ex) when (ex.IsStatementTimeout)   // review M-3
+        {
+            return NotInTime();
         }
         catch (IotDbException ex)
         {
@@ -79,7 +95,7 @@ public sealed class BackfillApi
         }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested)   // HttpClient timeout, not unwrapped
         {
-            return Results.Json(new { error = "The history did not answer in time" }, statusCode: 502);
+            return NotInTime();
         }
     }
 
@@ -101,7 +117,7 @@ public sealed class BackfillApi
         var id = started.BackfillId!.Value;
         _audit.Emit("ingestion.backfill.started", user, id.ToString(), new
         {
-            dataSourceId = request.DataSourceId, loops = loopIds.Length,
+            dataSourceId = request.DataSourceId, loops = loopIds.Length, allLoops = request.AllLoops,
             fromUtc = BackfillTime.Iso(request.FromMs), toUtc = BackfillTime.Iso(request.ToMs),
         });
         return Results.Accepted($"/backfills/{id}", new { backfillId = id });
@@ -124,9 +140,10 @@ public sealed class BackfillApi
         return Results.Ok(BackfillRunDto.From((await _store.GetAsync(id, ct))!));
     }
 
-    /// <summary>Range rules, the data source and the loop classification: shared by preview and start.</summary>
+    /// <summary>Range rules, the data source and the loop classification: shared by preview and start. The preview passes
+    /// <paramref name="statementTimeout"/> for the OT device lookup (CHG-245 F1); the start keeps the client's own.</summary>
     private async Task<(IResult? Bad, BackfillSource? Source, LoopSelection? Selection)> PrepareAsync(
-        BackfillRequest request, CancellationToken ct)
+        BackfillRequest request, CancellationToken ct, TimeSpan? statementTimeout = null)
     {
         if (BackfillRules.Validate(request, _clock.UtcNow, _options) is { } invalid)
             return (Results.BadRequest(new { error = invalid.Error, field = invalid.Field }), null, null);
@@ -147,14 +164,26 @@ public sealed class BackfillApi
         {
             return (Results.Json(new { error = "The loop list is not available right now" }, statusCode: 502), null, null);
         }
-        try { return (null, source, await BackfillPreviewer.ClassifyAsync(request.NormalizedLoopIds(), registry, source, ct)); }
+        // CHG-245: "All loops" is expanded here, so the preview lists and a start stores every loop it stands for.
+        var loopIds = request.AllLoops ? AutoBackfillRules.ActiveLoops(registry, NoLoops) : request.NormalizedLoopIds();
+        if (request.AllLoops && loopIds.Length == 0)   // review M-8: never an empty answer
+            return (Results.BadRequest(new { error = NoActiveLoops, field = "loopIds" }), null, null);
+        var lookup = statementTimeout is { } t ? source with { History = source.History.WithStatementTimeout(t) } : source;
+        try { return (null, source, await BackfillPreviewer.ClassifyAsync(loopIds, registry, lookup, ct)); }
+        catch (IotDbException ex) when (ex.IsStatementTimeout)   // review M-3: plain text, no backend terms
+        {
+            return (NotInTime(), null, null);
+        }
         catch (IotDbException ex)   // Task 1.2b: the OT device lookup of a ** pattern
         {
             return (Results.Json(new { error = "The history could not be read: " + ex.Message }, statusCode: 502), null, null);
         }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested)
         {
-            return (Results.Json(new { error = "The history did not answer in time" }, statusCode: 502), null, null);
+            return (NotInTime(), null, null);
         }
     }
+
+    /// <summary>A history that did not answer within its time, in the screen's words.</summary>
+    private static IResult NotInTime() => Results.Json(new { error = NoAnswerInTime }, statusCode: 502);
 }

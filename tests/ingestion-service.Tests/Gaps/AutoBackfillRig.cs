@@ -148,6 +148,9 @@ internal sealed class CountingOtSource : IBackfillSourceFactory, IOtHistorySourc
     public Task<OtDataRange> FirstLastAsync(RegistryLoop loop, long fromMs, long toMs, CancellationToken ct) =>
         throw new NotSupportedException();
 
+    public Task<IReadOnlySet<long>> PvSlotsAsync(RegistryLoop loop, long fromMs, long toMs, int gridSeconds, CancellationToken ct) =>
+        throw new NotSupportedException();
+
     public async IAsyncEnumerable<OtParameterPoint> ReadAsync(RegistryLoop loop, long fromMs, long toMs,
         [EnumeratorCancellation] CancellationToken ct)
     {

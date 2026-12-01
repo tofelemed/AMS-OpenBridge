@@ -111,6 +111,16 @@ public sealed class BackfillRunRow
     public Guid[]? GapIds { get; set; }
 }
 
+/// <summary>v2.10.2 (review M-4): a later note on a run is added to the earlier one, never put in its place, so a DONE
+/// note from cplm-api keeps "Skipped during the load: ..." beside it. BackfillRunStore's SQL does the same.</summary>
+public static class BackfillRunNotes
+{
+    public const string Separator = "; ";
+
+    public static string? Join(string? earlier, string? note) =>
+        string.IsNullOrEmpty(note) ? earlier : string.IsNullOrEmpty(earlier) ? note : earlier + Separator + note;
+}
+
 /// <summary>One loaded loop-hour (ingestion.backfill_run_hour): what we held before and what was published.
 /// VERIFYING waits until our historian holds HeldBefore + Published in that hour.</summary>
 public sealed record BackfillRunHour(Guid BackfillId, string LoopId, long HourMs, int HeldBefore, int Published)
@@ -144,15 +154,19 @@ public sealed class BackfillCursor
 public sealed record BackfillProgress(BackfillCursor Cursor, long Read, long Published, long Skipped);
 
 /// <summary>The run on the REST wire (camelCase; lane contract "Backfill REST JSON").</summary>
+/// <param name="DataSourceId">v2.10.2 (review M-7), additive: the plant history source of the run, so the panel can find
+/// its own source's run in GET /backfills.</param>
+/// <param name="GapIds">v2.10.2, additive: the data gaps the run was started for (null when none). A gap-list Retry is a
+/// MANUAL run too; this tells the panel it is not the panel's own run.</param>
 public sealed record BackfillRunDto(
     Guid BackfillId, string State, string Trigger, string FromUtc, string ToUtc, IReadOnlyList<string> LoopIds,
     long ReadCount, long PublishedCount, long SkippedCount, long? ResultsUpdated, long? DaysUpdated, string? Error,
-    string CreatedBy, string CreatedAt, string? FinishedAt, string Mode)
+    string CreatedBy, string CreatedAt, string? FinishedAt, string Mode, Guid DataSourceId, IReadOnlyList<Guid>? GapIds)
 {
     public static BackfillRunDto From(BackfillRunRow r) => new(
         r.BackfillId, r.State, r.Trigger, BackfillTime.Iso(r.FromMs), BackfillTime.Iso(r.ToMs), r.LoopIds,
         r.ReadCount, r.PublishedCount, r.SkippedCount, r.ResultsUpdated, r.DaysUpdated, r.Error, r.CreatedBy,
-        BackfillTime.Iso(r.CreatedAt), r.FinishedAt is { } f ? BackfillTime.Iso(f) : null, r.Mode);
+        BackfillTime.Iso(r.CreatedAt), r.FinishedAt is { } f ? BackfillTime.Iso(f) : null, r.Mode, r.DataSourceId, r.GapIds);
 }
 
 /// <summary>Hour chunks, grid counts and the UTC text form shared by preview and runner.</summary>

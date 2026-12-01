@@ -99,9 +99,13 @@ public static class AutoBackfillRules
     /// source delivers (<paramref name="sourceLoops"/>: ingestion.loop_state of the gap's data_source_id), or every active
     /// loop when that source has no loop_state rows yet (review Important 1).</summary>
     public static IReadOnlyList<string> LoopsOf(DataGap gap, IReadOnlyList<RegistryLoop> registry,
-        IReadOnlySet<string> sourceLoops) => gap.LoopId is { } id
-        ? new[] { id }
-        : BackfillRequest.Normalize(registry
+        IReadOnlySet<string> sourceLoops) => gap.LoopId is { } id ? new[] { id } : ActiveLoops(registry, sourceLoops);
+
+    /// <summary>The active registry loops a source delivers (<paramref name="sourceLoops"/>), or every active loop when
+    /// the set is empty; normalised as a run stores them. A whole-source gap uses it, and so does CHG-245's "All loops" of
+    /// the backfill panel (its history source has no loop_state rows, so every active loop).</summary>
+    public static string[] ActiveLoops(IReadOnlyList<RegistryLoop> registry, IReadOnlySet<string> sourceLoops) =>
+        BackfillRequest.Normalize(registry
             .Where(l => l.IsActive && (sourceLoops.Count == 0 || sourceLoops.Contains(l.LoopId))).Select(l => l.LoopId));
 
     /// <summary>The loops and range a backfill of the gap loads: [start, end), or for an open gap up to

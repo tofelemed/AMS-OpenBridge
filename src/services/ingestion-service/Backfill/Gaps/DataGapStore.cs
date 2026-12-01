@@ -92,14 +92,15 @@ public sealed class DataGapStore : IDataGapStore
             var g = change.Gap;
             var args = new
             {
-                g.GapId, g.DataSourceId, g.LoopId, g.StartMs, g.EndMs, g.State, g.Origin, g.Reason, end = change.EndMs,
-                marker = GapReasons.MergedAway,
+                g.GapId, g.DataSourceId, g.LoopId, g.StartMs, g.EndMs, g.State, g.Origin, g.Reason, g.BackfillId,
+                end = change.EndMs, marker = GapReasons.MergedAway,
             };
             if (change.Kind == GapChangeKind.Open)
             {
+                // CHG-243: backfill_id is set only by the scheduler's NOT_ON_OT record; the detector's rows carry none.
                 await conn.ExecuteAsync(new CommandDefinition("""
-                    INSERT INTO ingestion.data_gap (gap_id, data_source_id, loop_id, start_ms, end_ms, state, origin, reason)
-                    VALUES (@GapId, @DataSourceId, @LoopId, @StartMs, @EndMs, @State, @Origin, @Reason)
+                    INSERT INTO ingestion.data_gap (gap_id, data_source_id, loop_id, start_ms, end_ms, state, origin, reason, backfill_id)
+                    VALUES (@GapId, @DataSourceId, @LoopId, @StartMs, @EndMs, @State, @Origin, @Reason, @BackfillId)
                     ON CONFLICT DO NOTHING
                     """, args, tx, cancellationToken: ct));
                 continue;

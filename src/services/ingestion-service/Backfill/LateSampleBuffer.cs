@@ -166,7 +166,8 @@ internal sealed class LateSampleBuffer
 /// </summary>
 internal sealed class LateRun
 {
-    private readonly Dictionary<string, HashSet<long>> _sent = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>CHG-241: per loop, the grid slots this run sent a sample into.</summary>
+    private readonly Dictionary<string, HashSet<long>> _sentSlots = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Loop, long Hour), BackfillRunHour> _hours = new();
     private readonly HashSet<(string Loop, long Hour)> _dirtyHours = new();
 
@@ -194,12 +195,15 @@ internal sealed class LateRun
 
     public static long HourOf(long ms) => ms / BackfillTime.HourMs * BackfillTime.HourMs;
 
-    /// <summary>A timestamp this run already published (its sample may not be in our historian yet).</summary>
-    public bool Sent(string loopId, long ts) => _sent.TryGetValue(loopId, out var s) && s.Contains(ts);
+    /// <summary>CHG-241: a grid slot this run already sent a sample into (that sample may not be in our historian yet).</summary>
+    public bool SentSlot(string loopId, long slot) => _sentSlots.TryGetValue(loopId, out var s) && s.Contains(slot);
 
-    /// <summary>Called only after the publisher's FlushAsync acknowledged the batch. <paramref name="held"/> is what our
-    /// historian held over the batch's whole hours: an hour's HeldBefore is taken when this run first publishes in it.</summary>
-    public void Commit(LateBatch batch, int skipped, IReadOnlyList<long> sent, IReadOnlySet<long> held)
+    /// <summary>Called only after the publisher's FlushAsync acknowledged the batch. <paramref name="heldPerHour"/> is our
+    /// historian's row count per whole hour of the batch (keys: hour starts): an hour's HeldBefore is taken when this run
+    /// first publishes in it. <paramref name="gridSeconds"/>: the loop's grid, whose slots the sent samples are recorded
+    /// under.</summary>
+    public void Commit(LateBatch batch, int skipped, IReadOnlyList<long> sent, IReadOnlyDictionary<long, int> heldPerHour,
+        int gridSeconds)
     {
         var loopId = batch.Loop.LoopId;
         LoopIds.Add(loopId);
@@ -209,17 +213,13 @@ internal sealed class LateRun
         Skipped += skipped;
         Published += sent.Count;
         Dirty = true;
-        if (!_sent.TryGetValue(loopId, out var set)) _sent[loopId] = set = new HashSet<long>();
-        Dictionary<long, int>? heldPerHour = null;
+        if (!_sentSlots.TryGetValue(loopId, out var set)) _sentSlots[loopId] = set = new HashSet<long>();
         foreach (var ts in sent)
         {
-            set.Add(ts);
+            set.Add(BackfillSlots.SlotOf(ts, gridSeconds));
             var key = (loopId, HourOf(ts));
             if (!_hours.TryGetValue(key, out var hour))
-            {
-                heldPerHour ??= held.GroupBy(HourOf).ToDictionary(g => g.Key, g => g.Count());
                 hour = new BackfillRunHour(Id, loopId, key.Item2, heldPerHour.GetValueOrDefault(key.Item2), 0);
-            }
             _hours[key] = hour with { Published = hour.Published + 1 };
             _dirtyHours.Add(key);
         }

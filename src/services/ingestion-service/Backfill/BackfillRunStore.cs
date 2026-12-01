@@ -200,7 +200,10 @@ public sealed class BackfillRunStore : IBackfillRunStore
         return await conn.ExecuteAsync(new CommandDefinition("""
             UPDATE ingestion.backfill_run
             SET state = 'DONE', results_updated = @resultsUpdated, days_updated = @daysUpdated,
-                error = COALESCE(CAST(@note AS text), error), finished_at = NOW()
+                error = CASE WHEN COALESCE(CAST(@note AS text), '') = '' THEN error
+                             WHEN COALESCE(error, '') = '' THEN CAST(@note AS text)
+                             ELSE error || '; ' || CAST(@note AS text) END,   -- review M-4: BackfillRunNotes.Join
+                finished_at = NOW()
             WHERE backfill_id = @id AND state IN ('VERIFYING','LOADED','RECALCULATING')
             """, new { id, resultsUpdated, daysUpdated, note }, cancellationToken: ct)) > 0;
     }

@@ -81,7 +81,8 @@ public sealed class BackfillSourceFactory : IBackfillSourceFactory
         http.Timeout = TimeSpan.FromSeconds(Math.Max(60, row.TimeoutSeconds));
         var restUrl = (string.IsNullOrWhiteSpace(h.RestUrl) ? row.ConnectionUrl : h.RestUrl).Trim();
         var password = _cipher.Decrypt(row.PasswordEncrypted);
-        var client = new IotDbRestQueryClient(http, new IotDbEndpoint(restUrl, row.Username, password)).WithTimePrecision(h.TimestampPrecision ?? "ms");
+        var client = new IotDbRestQueryClient(http, new IotDbEndpoint(restUrl, row.Username, password)).WithTimePrecision(h.TimestampPrecision ?? "ms")
+            .WithGate(IotDbGates.For(restUrl, IotDbGates.OtMaxInFlight));   // CHG-245 (F2): at most 4 statements in flight
         // Task 1.2e: per loop, the settings of the live source that feeds it (read at every open, as the source is).
         var loops = await BackfillLoopSettings.ResolveAsync(profile, await _repo.ListAsync(activeOnly: true), _loopState, ct);
         return Assemble(row.ConfigId, h, client, loops, _devices,

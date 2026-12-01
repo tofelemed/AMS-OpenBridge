@@ -31,6 +31,9 @@ public sealed class IotDbException : Exception
     /// 708 and the other 4xx/7xx codes are permanent: only a timeout, a dropped connection or HTTP 5xx is transient.</summary>
     public int? Code { get; }
 
+    /// <summary>CHG-245 (F1): the statement ran past the client's statement timeout (the preview's 10 s).</summary>
+    public bool IsStatementTimeout => InnerException is TimeoutException;
+
     /// <summary>A select over a path IoTDB has never seen is "no rows", not an outage.</summary>
     public bool IsMissingPath =>
         Message.Contains("does not exist", StringComparison.OrdinalIgnoreCase)
@@ -51,6 +54,22 @@ public sealed class IotDbException : Exception
 }
 
 /// <summary>
+/// CHG-245 (rca-F F2): one in-flight limit per IoTDB endpoint for the whole service, shared by the preview, the runner, the
+/// automatic backfill and the daily check, so features running together cannot stack load on the shared VM (the OT IoTDB
+/// is another product's production historian). Keyed by REST URL; the first size asked for an endpoint stays.
+/// </summary>
+public static class IotDbGates
+{
+    public const int OtMaxInFlight = 4;
+    public const int OursMaxInFlight = 8;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> Gates =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    public static SemaphoreSlim For(string restUrl, int maxInFlight) =>
+        Gates.GetOrAdd(restUrl.Trim().TrimEnd('/'), _ => new SemaphoreSlim(maxInFlight, maxInFlight));
+}
+
+/// <summary>
 /// CHG-228 — minimal IoTDB REST v2 client (<c>/rest/v2/query</c>, <c>/rest/v2/nonQuery</c>, basic auth); also reads SHOW
 /// answers (<see cref="ColumnAsync"/>).
 /// The reply shape (column-oriented <c>expressions[]</c>, <c>timestamps[]</c>, <c>values[col][row]</c>) is the
@@ -63,14 +82,31 @@ public sealed class IotDbRestQueryClient
     private readonly string _auth;
 
     private readonly IotDbTimeGuard _guard;
+    private readonly TimeSpan? _statementTimeout;
+    private readonly SemaphoreSlim? _gate;
 
-    public IotDbRestQueryClient(HttpClient http, IotDbEndpoint endpoint, IotDbTimeGuard? guard = null)
+    public IotDbRestQueryClient(HttpClient http, IotDbEndpoint endpoint, IotDbTimeGuard? guard = null,
+        TimeSpan? statementTimeout = null, SemaphoreSlim? gate = null)
     {
         _http = http;
         _endpoint = endpoint;
         _guard = guard ?? new IotDbTimeGuard();
+        _statementTimeout = statementTimeout;
+        _gate = gate;
         _auth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{endpoint.User}:{endpoint.Password}"));
     }
+
+    /// <summary>CHG-245 (F1): the same client with every statement cut off after <paramref name="timeout"/>; it then
+    /// throws an <see cref="IotDbException"/> with <see cref="IotDbException.IsStatementTimeout"/>. The preview uses it
+    /// (10 s), so one stalled statement cannot use up the proxy's 60 s; the runner keeps the HttpClient's own timeout.</summary>
+    public IotDbRestQueryClient WithStatementTimeout(TimeSpan timeout) => new(_http, _endpoint, _guard, timeout, _gate);
+
+    /// <summary>The statement timeout of this client, if any (the device directory bounds a caller's wait with it).</summary>
+    public TimeSpan? StatementTimeout => _statementTimeout;
+
+    /// <summary>CHG-245 (F2): the same client sharing the endpoint's in-flight limit (<see cref="IotDbGates"/>). The wait
+    /// for a free place does not count towards the statement timeout; the caller's token still bounds it.</summary>
+    public IotDbRestQueryClient WithGate(SemaphoreSlim gate) => new(_http, _endpoint, _guard, _statementTimeout, gate);
 
     /// <summary>Rows per page of every history read (the server's own default, 10000, fails a full page: see
     /// <see cref="DefaultRowLimit"/>).</summary>
@@ -95,7 +131,8 @@ public sealed class IotDbRestQueryClient
         Parse(await PostAsync("query", sql, ct, RowLimitFor(sql, rowLimit)));
 
     /// <summary>The same client (connection, credentials) judging time bounds in the server's own unit (ms, us or ns).</summary>
-    public IotDbRestQueryClient WithTimePrecision(string? precision) => new(_http, _endpoint, _guard.WithPrecision(precision));
+    public IotDbRestQueryClient WithTimePrecision(string? precision) =>
+        new(_http, _endpoint, _guard.WithPrecision(precision), _statementTimeout, _gate);
 
     /// <summary>The oldest time a statement may reach back to, in the server's unit (now - MaxLookbackDays).</summary>
     public long LookbackFloorRaw => _guard.FloorRaw;
@@ -173,10 +210,22 @@ public sealed class IotDbRestQueryClient
                 Encoding.UTF8, "application/json"),
         };
         req.Headers.Authorization = new AuthenticationHeaderValue("Basic", _auth);
+        var acquired = false;
+        CancellationTokenSource? statement = null;
         try
         {
-            using var res = await _http.SendAsync(req, ct);
-            var body = await res.Content.ReadAsStringAsync(ct);
+            // CHG-245 (F2): the endpoint's in-flight limit. Taken inside the try and released only when taken (review
+            // M-13): the gate is static per endpoint, so a lost place would be lost for good.
+            if (_gate is not null)
+            {
+                await _gate.WaitAsync(ct);
+                acquired = true;
+            }
+            statement = _statementTimeout is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
+            statement?.CancelAfter(_statementTimeout!.Value);   // started once a place is free
+            var token = statement?.Token ?? ct;
+            using var res = await _http.SendAsync(req, token);
+            var body = await res.Content.ReadAsStringAsync(token);
             if (!res.IsSuccessStatusCode && !LooksLikeIotDbError(body))
                 throw new IotDbException($"IoTDB HTTP {(int)res.StatusCode}: {Trim(body)}");
             return body;
@@ -185,7 +234,21 @@ public sealed class IotDbRestQueryClient
         {
             throw new IotDbException("IoTDB unreachable: " + ex.Message, ex);
         }
+        catch (OperationCanceledException ex) when (statement is { IsCancellationRequested: true } && !ct.IsCancellationRequested)
+        {
+            throw StatementTimedOut(_statementTimeout!.Value, ex);
+        }
+        finally
+        {
+            statement?.Dispose();
+            if (acquired) _gate!.Release();
+        }
     }
+
+    /// <summary>A statement past its timeout. The text can reach the screen (a run's note), so it names no backend
+    /// (review M-3); <see cref="IotDbException.IsStatementTimeout"/> tells it apart.</summary>
+    internal static IotDbException StatementTimedOut(TimeSpan timeout, Exception inner) =>
+        new($"The history did not answer within {timeout.TotalSeconds:0.#} s", new TimeoutException(inner.Message, inner));
 
     private static bool LooksLikeIotDbError(string body) => body.Contains("\"code\"", StringComparison.Ordinal);
 

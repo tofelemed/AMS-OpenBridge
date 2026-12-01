@@ -11,9 +11,12 @@ public static class BackfillRunWiring
         services.AddSingleton(sp => BackfillOptions.From(sp.GetRequiredService<IConfiguration>()));
         services.AddSingleton<IBackfillRunStore, BackfillRunStore>();
         // Built at first use: a bad IotDb:LoopRootPrefix fails previews and runs, never the live ingestion host.
-        services.AddSingleton<IHistorianPresence>(sp => new DeferredHistorianPresence(() => HistorianPresence.FromConfig(
-            sp.GetRequiredService<IConfiguration>(),
-            sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(HistorianPresence)))));
+        services.AddSingleton<IHistorianPresence>(sp => new DeferredHistorianPresence(() =>
+        {
+            var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(HistorianPresence));
+            http.Timeout = HistorianPresence.ClientTimeout;   // CHG-245 (F1): 30 s, not the 100 s default
+            return HistorianPresence.FromConfig(sp.GetRequiredService<IConfiguration>(), http);
+        }));
         services.AddSingleton<IBackfillRegistry, CplmBackfillRegistry>();
         services.AddSingleton(_ => new OtDeviceDirectory());   // Task 1.2b: OT device lookups, cached for an hour
         // Task 1.2e: which live source feeds each loop (ingestion.loop_state), for its grid.
@@ -21,7 +24,8 @@ public static class BackfillRunWiring
         services.AddSingleton<IBackfillSourceFactory, BackfillSourceFactory>();
         services.AddSingleton<IBackfillRunClock, SystemBackfillRunClock>();
         services.TryAddSingleton<IRollupRebuilder, NoOpRollupRebuilder>();   // Task 1.5b registers the real one
-        services.AddSingleton<BackfillPreviewer>();
+        services.AddSingleton(sp => new BackfillPreviewer(sp.GetRequiredService<IHistorianPresence>(),
+            sp.GetRequiredService<BackfillOptions>()));   // CHG-245: the preview's time limits
         services.AddSingleton<BackfillApi>();
         services.AddSingleton(sp => new BackfillRunner(
             sp.GetRequiredService<IBackfillRunStore>(), sp.GetRequiredService<IBackfillSourceFactory>(),
@@ -48,6 +52,13 @@ internal sealed class DeferredHistorianPresence : IHistorianPresence
 
     public Task<IReadOnlySet<long>> TimestampsAsync(string loopId, long fromMs, long toMs, CancellationToken ct) =>
         _inner.Value.TimestampsAsync(loopId, fromMs, toMs, ct);
+
+    public Task<IReadOnlyDictionary<long, int>> SlotCountsAsync(string loopId, long fromMs, long toMs, int gridSeconds,
+        CancellationToken ct) => _inner.Value.SlotCountsAsync(loopId, fromMs, toMs, gridSeconds, ct);
+
+    /// <summary>Still built at first use, so a configuration error stays a preview error, never a start-up one.</summary>
+    public IHistorianPresence WithStatementTimeout(TimeSpan timeout) =>
+        new DeferredHistorianPresence(() => _inner.Value.WithStatementTimeout(timeout));
 
     public Task<IReadOnlyList<OtParameterPoint>> LastRowBeforeAsync(string loopId, long beforeMs, CancellationToken ct) =>
         _inner.Value.LastRowBeforeAsync(loopId, beforeMs, ct);

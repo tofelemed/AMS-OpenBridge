@@ -1,10 +1,13 @@
 namespace Traverse.IngestionService.Backfill.Gaps;
 
 /// <summary>
-/// CHG-236 Task 5.3: once a day at Gaps:ReconcileAtUtc, counts our historian's PV per loop and hour over the last
-/// Gaps:ReconcileDays days (the last two hours left out) and records every hour below 95 % of the grid's expected count as
-/// a RECONCILE gap. It finds what the live detector cannot see, such as a historian write failure; the scheduler (Task 5.2)
-/// then handles the rows like any other gap. One GROUP BY count query per loop. Hours that any gap row already covers are
+/// CHG-236 Task 5.3: once a day at Gaps:ReconcileAtUtc, counts per loop and hour over the last Gaps:ReconcileDays days
+/// (the last two hours left out) the grid slots our historian holds a PV row in, and records every hour below 95 % of the
+/// grid's slots as a RECONCILE gap. CHG-241 (v2.10.2): slots, the same rule the backfill fills by
+/// (<see cref="BackfillSlots"/>), not rows: an hour where live put two rows in some slots and none in others looked
+/// complete by its row count, and an hour a backfill filled reads complete afterwards. It finds what the live detector
+/// cannot see, such as a historian write failure; the scheduler (Task 5.2) then handles the rows like any other gap. One
+/// per-slot count per loop and 12 h (<see cref="IHistorianPresence.SlotCountsAsync"/>). Hours that any gap row already covers are
 /// skipped, adjacent hours of a loop join into one row, and an hour 90 % of a source's loops miss becomes one
 /// whole-source row (loop_id NULL). A loop the historian cannot be read for is left out (never reported as missing), and
 /// so is a loop that reaches 95 % of the grid in no hour of the window (stored on change, final review 5.3 #3).
@@ -127,7 +130,9 @@ public sealed class HistorianReconciler : BackgroundService
         {
             try
             {
-                var counts = await _ours.CountPerHourAsync(loop, from, to, ct);
+                // CHG-241: slots held per hour, from per-slot counts (12 h per statement), not rows.
+                var counts = BackfillSlots.PerHour(
+                    BackfillSlots.Occupied(await _ours.SlotCountsAsync(loop, from, to, source.GridSeconds, ct)), from, to, source.GridSeconds);
                 if (!counts.Values.Any(c => c > 0)) continue;
                 if (ReconcileRules.NeverFull(counts, expected)) { onChange.Add(loop); continue; }   // final review 5.3 #3
                 missing[loop] = ReconcileRules.MissingHours(counts, from, to, expected);

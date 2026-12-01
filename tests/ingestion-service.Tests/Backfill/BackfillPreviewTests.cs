@@ -131,14 +131,27 @@ public class BackfillPreviewTests
     }
 
     [Fact]
-    public async Task Preview_reports_a_history_that_does_not_answer_in_time_as_502()
+    public async Task Preview_lists_a_loop_whose_history_does_not_answer_in_time_as_not_checked()
     {
+        // CHG-245 (F1, v2.10.2): was a 502 for the whole Check; now the loop is skipped and the answer is still 200.
         _registry.Loops.Add(Bf.Loop("FIC101"));
         _sources.History.CountFails = new TaskCanceledException("HttpClient.Timeout");
 
         var r = await Api().PreviewAsync(Bf.Request(Bf.From, Bf.From.AddHours(1), "FIC101"), default);
 
-        Status(r).Should().Be(502);
+        Status(r).Should().Be(200);
+        var p = Value<BackfillPreviewResult>(r);
+        p.Loops.Should().BeEmpty();
+        p.Skipped.Should().Equal(new SkippedLoop("FIC101", BackfillPreviewer.NotCheckedInTime));
+    }
+
+    [Fact]
+    public async Task Preview_reports_a_history_that_refuses_the_statement_as_502()
+    {
+        _registry.Loops.Add(Bf.Loop("FIC101"));
+        _sources.History.CountFails = new IotDbException("IoTDB 708: row_limit exceeded", code: 708);
+
+        Status(await Api().PreviewAsync(Bf.Request(Bf.From, Bf.From.AddHours(1), "FIC101"), default)).Should().Be(502);
     }
 
     [Fact]

@@ -112,7 +112,8 @@ public sealed partial class OtHistorySource
     }
 
     /// <summary>Per measurement, its newest usable row before fromMs: SP, OP and MODE change rarely, so their last value
-    /// can be hours older than PV's and an aligned query would not reach it.</summary>
+    /// can be hours older than PV's and an aligned query would not reach it. CHG-241 (F5b): only the measurements the
+    /// device has; each seed statement reaches back up to IotDb:MaxLookbackDays, and an absent one is a wasted call.</summary>
     private async IAsyncEnumerable<OtParameterPoint> DeviceReadSeedAsync(
         RegistryLoop loop, long fromMs, [EnumeratorCancellation] CancellationToken ct)
     {
@@ -120,7 +121,7 @@ public sealed partial class OtHistorySource
         if (skip is not null) throw new OtDeviceUnresolvedException(loop.LoopId, skip);
         if (device is null) yield break;
         var seeds = new List<OtParameterPoint>();
-        foreach (var m in _measurements)
+        foreach (var m in await PresentMeasurementsAsync(device, ct))
         {
             var sql = $"SELECT {m} FROM {device} WHERE time >= {_client.LookbackFloorRaw} AND time < {_layout.FromEpochMs(fromMs)} ORDER BY time DESC LIMIT {SeedRows}";
             var isMode = _roles.TryGetValue(m, out var role) && role.Trim().Equals("mode", StringComparison.OrdinalIgnoreCase);
@@ -134,6 +135,19 @@ public sealed partial class OtHistorySource
             catch (IotDbException ex) when (ex.IsMissingPath) { /* measurement never written */ }
         }
         foreach (var p in seeds.OrderBy(p => p.TsMs)) yield return p;
+    }
+
+    /// <summary>The mapped measurements the device has (<c>SHOW TIMESERIES {device}.*</c>, schema only, no data read). An
+    /// answer that names none of them (no schema rights, or a reply without that column) or a refusal falls back to every
+    /// mapped measurement, as before: a missing seed would stop the loop's samples, an extra statement only costs time.</summary>
+    private async Task<IReadOnlyList<string>> PresentMeasurementsAsync(string device, CancellationToken ct)
+    {
+        IReadOnlyList<string> series;
+        try { series = await _client.ColumnAsync($"SHOW TIMESERIES {device}.*", "Timeseries", ct); }
+        catch (IotDbException ex) when (!ex.IsTransient) { return _measurements; }
+        var names = series.Select(s => OtDeviceDirectory.Nodes(s) is { Count: > 0 } n ? n[^1] : "").ToHashSet(StringComparer.Ordinal);
+        var present = _measurements.Where(names.Contains).ToList();
+        return present.Count > 0 ? present : _measurements;
     }
 
     /// <summary>One point per measurement with a value in each aligned row. A column is matched on its last node,

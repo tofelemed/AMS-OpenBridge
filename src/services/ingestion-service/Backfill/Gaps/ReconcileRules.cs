@@ -1,6 +1,7 @@
 namespace Traverse.IngestionService.Backfill.Gaps;
 
-/// <summary>CHG-236 Task 5.3: the pure rules of the daily historian check.</summary>
+/// <summary>CHG-236 Task 5.3: the pure rules of the daily historian check. CHG-241: the counts are grid slots held per
+/// hour (<see cref="BackfillSlots"/>), and expected is the hour's slots (720 at 5 s).</summary>
 public static class ReconcileRules
 {
     public const long HourMs = 3_600_000;

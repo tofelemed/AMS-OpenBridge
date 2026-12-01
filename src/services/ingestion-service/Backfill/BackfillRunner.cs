@@ -8,11 +8,12 @@ namespace Traverse.IngestionService.Backfill;
 /// <list type="number">
 /// <item>QUEUED -> LOADING. The publisher is resolved here, at run start, so a missing Kafka fails the run, never the
 /// host. The preview is stored once.</item>
-/// <item>LOADING: per loop, per hour of the range. An hour our historian already holds (count >= expected) is
-/// skipped whole. Otherwise the OT side is read (seeds before the prior boundary, then up to one grid step past the
-/// hour), joined like live, and every sample whose timestamp we do not hold is published. FlushAsync comes before the
-/// cursor moves: a failed delivery fails the run with the cursor where it was. Cancel is honoured at each loop-hour
-/// boundary.</item>
+/// <item>LOADING: per loop, per hour of the range, on the loop's grid slots (CHG-241, <see cref="BackfillSlots"/>). An
+/// hour whose every slot our historian already holds is skipped whole. Otherwise the OT side is read (seeds before the
+/// prior boundary, then up to one grid step past the hour) and joined like live; a joined sample is published only when
+/// its slot is empty on our side and nothing was published into that slot earlier in the run, with its raw OT time.
+/// FlushAsync comes before the cursor moves: a failed delivery fails the run with the cursor where it was. Cancel is
+/// honoured at each loop-hour boundary.</item>
 /// <item>VERIFYING: <see cref="BackfillVerifier"/> (shared with the late-sample router, Task 1.7): poll our counts
 /// until every loaded hour holds what it held before plus what was published (timeout
 /// Backfill:VerifyTimeoutMinutes), run the rollup hook, publish the LOADED run event, then set LOADED. An AUTO run that
@@ -183,6 +184,10 @@ public sealed class BackfillRunner : BackgroundService
         IBackfillPublisher publisher, CancellationToken ct)
     {
         var backfillId = run.Id.ToString();
+        // CHG-241: per loop, the slots this run published into (a slot cut by an hour edge is met by two hours), and the
+        // seeds carried to the loop's next hour (F5a: the OT seeds are read once per loop per run).
+        var claimedByLoop = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
+        var carries = new Dictionary<string, SeedCarry>(StringComparer.Ordinal);
         foreach (var loop in loops)
         foreach (var (from, to) in BackfillTime.Hours(run.Row.FromMs, run.Row.ToMs))
         {
@@ -200,7 +205,8 @@ public sealed class BackfillRunner : BackgroundService
             HourRead read;
             try
             {
-                read = await ReadAsync(() => ReadHourAsync(source, loop, gridSeconds, from, to, ct),
+                var carry = carries.GetValueOrDefault(loop.LoopId);
+                read = await ReadAsync(() => ReadHourAsync(source, loop, settings, from, to, carry, ct),
                     $"reading {loop.LoopId} at {BackfillTime.Iso(from)}", ct);
             }
             catch (OtDeviceUnresolvedException ex)
@@ -215,16 +221,18 @@ public sealed class BackfillRunner : BackgroundService
                 SkipLoop(run, loop.LoopId, reason, from, to, gridSeconds);
                 continue;
             }
-            var held = read.Held;
             var published = 0;
             if (read.Points is null)
-                run.Skipped += held.Count;   // held in full: those samples count as already here, the OT side is not read
+                run.Skipped += read.Slots;   // every slot held: those samples count as already here, the OT side is not read
             else
             {
                 run.Read += read.Read;
+                carries[loop.LoopId] = read.Carry!;
+                if (!claimedByLoop.TryGetValue(loop.LoopId, out var claimed)) claimedByLoop[loop.LoopId] = claimed = new HashSet<long>();
                 foreach (var tuple in BackfillJoiner.Join(loop, "", read.Points, from, to, settings, backfillId))
                 {
-                    if (held.Contains(tuple.EventTsMs)) { run.Skipped++; continue; }   // fill gaps only
+                    // CHG-241, fill gaps only: one sample per empty slot, never into a slot we hold.
+                    if (!BackfillSlots.TryClaim(tuple.EventTsMs, gridSeconds, read.Occupied, claimed)) { run.Skipped++; continue; }
                     await publisher.PublishAsync(tuple, ct);
                     published++;
                 }
@@ -233,7 +241,9 @@ public sealed class BackfillRunner : BackgroundService
             await publisher.FlushAsync(ct);
             run.Published += published;
             run.Cursor.MarkDone(loop.LoopId, from);
-            var hour = published > 0 ? new BackfillRunHour(run.Id, loop.LoopId, from, held.Count, published) : null;
+            // HeldBefore is our ROW count in [from, to): no published sample shares a time with a held row (its slot was
+            // empty) or with another published one (one per slot), so the verifier's target rows = held + published.
+            var hour = published > 0 ? new BackfillRunHour(run.Id, loop.LoopId, from, read.HeldRows, published) : null;
             // Not cancellable: Kafka already holds this hour, so a host stop must not lose the cursor move.
             await _store.SaveProgressAsync(run.Id, run.Progress, hour, CancellationToken.None);
         }
@@ -242,25 +252,37 @@ public sealed class BackfillRunner : BackgroundService
     }
 
     /// <summary>Every read of one loop-hour, before anything of it is published, so the whole read is retried as one
-    /// (final review I4). Points is null when our historian holds the hour in full (the OT side is not read); Skip is
-    /// the OT side's reason when the loop's device vanished or doubled.</summary>
-    private sealed record HourRead(IReadOnlySet<long> Held, List<OtParameterPoint>? Points, int Read, string? Skip);
+    /// (final review I4). Occupied: the slots our historian holds (per-slot counts over the whole slots that meet the hour,
+    /// the preview's own rule); HeldRows: our rows inside the hour; Slots: the slots that meet the hour. Points is null when
+    /// every slot is held (the OT side is not read); Skip is the OT side's reason when the loop's device vanished or
+    /// doubled; Carry: the seeds of the loop's next hour.</summary>
+    private sealed record HourRead(IReadOnlySet<long> Occupied, int HeldRows, int Slots, List<OtParameterPoint>? Points,
+        int Read, string? Skip, SeedCarry? Carry = null);
 
-    private async Task<HourRead> ReadHourAsync(BackfillSource source, RegistryLoop loop, int gridSeconds, long from, long to,
-        CancellationToken ct)
+    private async Task<HourRead> ReadHourAsync(BackfillSource source, RegistryLoop loop, Models.LoopIngestSettings settings,
+        long from, long to, SeedCarry? carry, CancellationToken ct)
     {
-        var held = await _ours.TimestampsAsync(loop.LoopId, from, to, ct);
-        if (held.Count >= BackfillTime.Expected(from, to, gridSeconds)) return new HourRead(held, null, 0, null);
-        if (await source.History.SkipReasonAsync(loop, ct) is { } reason) return new HourRead(held, null, 0, reason);
+        var gridSeconds = settings.GridSeconds;
+        var counts = await _ours.SlotCountsAsync(loop.LoopId, from, to, gridSeconds, ct);
+        var occupied = BackfillSlots.Occupied(counts);
+        var slots = BackfillSlots.Meeting(from, to, gridSeconds).Count();
+        // CHG-241: skipped whole only when no slot is empty (an hour of 725 rows in 700 slots is read, not skipped).
+        if (BackfillSlots.AllOccupied(from, to, gridSeconds, occupied)) return new HourRead(occupied, 0, slots, null, 0, null);
+        if (await source.History.SkipReasonAsync(loop, ct) is { } reason) return new HourRead(occupied, 0, slots, null, 0, reason);
+        // Our rows in [from, to) before the load: on the grid the hour's slots tile it exactly; off the grid (a gap range)
+        // the hour's own count, the bucket the verifier reads.
+        var heldRows = BackfillSlots.Cover(from, to, gridSeconds) == (from, to) ? counts.Values.Sum()
+            : (await _ours.CountPerHourAsync(loop.LoopId, from, to, ct)).GetValueOrDefault(from);
         // BackfillJoiner contract: each parameter's last point at or before the boundary preceding the hour (seeds
         // first), then every point up to one grid step past the hour. OtDeviceUnresolvedException passes through.
         var grid = gridSeconds * 1000L;
         var prior = LoopJoiner.NextGridBoundary(from - 1, gridSeconds) - grid;
         var points = new List<OtParameterPoint>();
-        await foreach (var p in source.History.ReadSeedAsync(loop, prior + 1, ct)) points.Add(p);
+        if (carry is not null && carry.NextFromMs == from) points.AddRange(carry.Seeds);   // F5a: carried, not read again
+        else await foreach (var p in source.History.ReadSeedAsync(loop, prior + 1, ct)) points.Add(p);
         var seeds = points.Count;
         await foreach (var p in source.History.ReadAsync(loop, prior + 1, to + grid, ct)) points.Add(p);
-        return new HourRead(held, points, points.Count - seeds, null);
+        return new HourRead(occupied, heldRows, slots, points, points.Count - seeds, null, SeedCarry.After(points, to, settings));
     }
 
     private static void SkipLoop(RunState run, string loopId, string reason, long from, long to, int gridSeconds)

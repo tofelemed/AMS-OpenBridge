@@ -272,6 +272,15 @@ public class HistorianReconcilerTests
             return Task.FromResult<IReadOnlyDictionary<long, int>>(d);
         }
 
+        /// <summary>CHG-241: the check reads slots held; Count(loop, hour) slots of the hour hold one row (720 = every 5 s slot).</summary>
+        public async Task<IReadOnlyDictionary<long, int>> SlotCountsAsync(string loopId, long fromMs, long toMs, int gridSeconds,
+            CancellationToken ct)
+        {
+            var perHour = await CountPerHourAsync(loopId, fromMs, toMs, ct);
+            var g = gridSeconds * 1000L;
+            return perHour.SelectMany(h => Enumerable.Range(0, h.Value).Select(k => h.Key + k * g)).ToDictionary(s => s, _ => 1);
+        }
+
         public Task<IReadOnlySet<long>> TimestampsAsync(string loopId, long fromMs, long toMs, CancellationToken ct) =>
             throw new NotSupportedException();
 
