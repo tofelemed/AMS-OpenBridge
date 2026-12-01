@@ -7158,7 +7158,7 @@ jar; plant side: the 18 non-PID tags, PV ranges for the loops whose P / I / D we
 **Scripts to run (version), in order:**
 - Build box, only after the owner's yes: `python migration/deploy/build-release.py --release v2.10.2 --skip-jar` (manifest `migration/deploy/releases/v2.10.2.txt`; four images, no jar). The tree must be clean (untracked files count).
 - Plant VM, `docs/next-release/v2.10.2-PROD-RUNBOOK.md`, any time of day:
-  1. B2 (traverse_ingestion): `select backfill_id, loop_id, to_timestamp(hour_ms/1000) hour, held_before, published from ingestion.backfill_run_hour where published > 0` returns only the T2 row; otherwise STOP.
+  1. B2 (traverse_ingestion): `select backfill_id, loop_id, to_timestamp(hour_ms/1000) AS hour_utc, held_before, published from ingestion.backfill_run_hour where published > 0` returns only the T2 row; otherwise STOP.
   2. C1 rollback point (image list, compose tgz, `.env` backup); C2 source extract + `RELEASE-COMMIT`.
   3. C3 DEF-1 clean-up: dry run, then `ALLOW_HISTORIAN_DELETE=yes bash migration/ops/remove-backfill-rows.sh --backfill-id 0d3fdf3f-2f3b-46e3-8912-4616b0849d6e --loop TIC30206 --expect 548 --apply`.
   4. C4 load the four images; C5 `START_AMS_API=yes bash migration/deploy/deploy.sh --prod --skip-migration` with `ALLOW_FLINK_SUBMIT` unset (recreates the four services and the edge node; Flink untouched).
