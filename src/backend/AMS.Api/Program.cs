@@ -193,7 +193,10 @@ services.AddHostedService<AMS.Api.BackgroundServices.BackfillRawLoopIotDbConsume
 // DriftAlertConsumerService removed (audit-jobs.md Phase G): StateDriftDetectionJob retired.
 // DOM-02: ShelveExpiryService was implemented but never registered, so the
 // ISA-18.2 shelving timeout never ran — a shelved alarm stayed shelved forever.
-services.AddHostedService<ShelveExpiryService>();
+// CHG-250 (v2.10.2): Alarms:ShelveExpiry:Enabled, default = AlarmIngestion:Enabled (default true). Off where the alarm
+// module is off (Marun: AlarmIngestion__Enabled=false), so no minute-by-minute call of a function that plant DB lacks.
+if (config.GetValue("Alarms:ShelveExpiry:Enabled", config.GetValue("AlarmIngestion:Enabled", true)))
+    services.AddHostedService<ShelveExpiryService>();
 services.AddSingleton<TelemetryIngestState>();
 services.AddSingleton<ReadinessHistoryStore>();
 services.AddSingleton<PipelineHealthService>();
