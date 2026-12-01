@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  CHG-248 (v2.10.2, DEF-6): plant log levels for ams-sparkplug-edge-node. No image rebuild.
+  Mounted read-only by migration/deploy/docker-compose.marun.yml at /app/logback-plant.xml and selected with
+  JAVA_TOOL_OPTIONS=-Dlogback.configurationFile=/app/logback-plant.xml (that property beats any logback.xml on the
+  classpath).
+  Why: the 1.0-SNAPSHOT image carries tahu-core 1.0.7's own logback.xml (root TRACE) in its shaded jar, so Kafka's
+  NetworkClient wrote a DEBUG line for every fetch (2,400 lines per 10 min while idle) and `docker logs` reached back
+  only 4-6 h inside the 10m x 3 json-file cap.
+  Trap: when this file is missing, logback falls back to tahu's TRACE file without a word. Prove the result by the
+  level count in `docker logs`, not by the mount. Use only fixed level names here (INFO / WARN / ERROR), never a
+  variable: an unknown level name maps to DEBUG in logback 1.2.
+  The durable fix (own logback.xml, tahu's excluded from the jar) is in src/services/sparkplug-edge-node and ships
+  with the next edge-node image; this file can stay after that.
+-->
+<configuration>
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <logger name="org.apache.kafka" level="WARN"/>
+  <logger name="org.eclipse.tahu" level="WARN"/>
+  <logger name="redis.clients" level="WARN"/>
+
+  <root level="INFO">
+    <appender-ref ref="STDOUT"/>
+  </root>
+</configuration>

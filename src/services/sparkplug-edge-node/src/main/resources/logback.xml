@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  CHG-248 (DEF-6) durable fix: the edge node's own log config, packed at the jar root.
+  The jar used to carry tahu-core 1.0.7's logback.xml (root TRACE), so every logger, Kafka's included, ran at TRACE.
+  pom.xml now excludes that file from the shaded jar, so this one is the only logback.xml inside it.
+  The plant overlay can still select infra/docker/sparkplug-logback-plant.xml with -Dlogback.configurationFile.
+  Fixed level names only (an unknown name maps to DEBUG in logback 1.2).
+-->
+<configuration>
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <logger name="org.apache.kafka" level="WARN"/>
+  <logger name="org.eclipse.tahu" level="WARN"/>
+  <logger name="redis.clients" level="WARN"/>
+
+  <root level="INFO">
+    <appender-ref ref="STDOUT"/>
+  </root>
+</configuration>

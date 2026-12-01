@@ -250,6 +250,15 @@ services:
       KAFKA_GROUP_ID: traverse-sparkplug-edge
       MQTT_CLIENT_ID: ams-edge-node-1
       REDIS_HOST: ams-redis-contract   # dual-homed: never resolve the bare `redis-contract`
+      # CHG-248 (v2.10.2, DEF-6): plant log levels without an image rebuild. The 1.0-SNAPSHOT jar carries tahu-core's
+      # own logback.xml (root TRACE); this property makes logback read the mounted file instead (root INFO, Kafka /
+      # tahu / jedis WARN). The base file sets no JAVA_TOOL_OPTIONS, so nothing is replaced. If the file is missing,
+      # logback falls back to TRACE silently: prove it by the level count in `docker logs`.
+      JAVA_TOOL_OPTIONS: -Dlogback.configurationFile=/app/logback-plant.xml
+    volumes:
+      # relative to the compose project directory infra/docker (deploy.sh --project-directory); ships in src-<commit>.tar.gz
+      - ./sparkplug-logback-plant.xml:/app/logback-plant.xml:ro
+    # logging: inherited from the base service (json-file 10m x 3) - keep it; CHG-248 changes only the level
 
   flink-jobmanager:
     <<: *cpa-shared
