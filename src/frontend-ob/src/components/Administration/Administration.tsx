@@ -8,7 +8,7 @@
  * tabs' lone ? texts) and the open tab's own actions. Five plain tabs, then Audit log ↗ as a link at the end of the row
  * (Governance holds the audit trail; the tab that only redirected there is gone). System settings is hidden until a settings
  * service exists; its old address lands on the first tab the role may open. Each tab is one list with a panel for the selected
- * item (a drawer below 1280 px).
+ * item (a drawer below 1280 px). CHG-251: Backfill after Tag aliases (the steps Range, What's missing and Result on the page).
  */
 import React, { useState } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
@@ -20,6 +20,7 @@ import { AlarmRulesConfig }      from './AlarmRulesConfig';
 import { DataSourcesConfig }     from './DataSourcesConfig';
 import { PlantModelConfig }      from './PlantModelConfig';
 import { AliasConfig }           from './AliasConfig';
+import { BackfillTab }           from './backfill/BackfillTab';
 import { NotificationsConfig }   from './NotificationsConfig';
 import { AdminActionsSlot }      from './AdminActions';
 import { AdminHowToRead }        from './AdminHowToRead';
@@ -79,6 +80,7 @@ const Administration: React.FC = () => {
             <Route path="data-sources" element={guarded('ingestion.view', <DataSourcesConfig />)} />
             <Route path="plant-model" element={guarded('asset.view', <PlantModelConfig />)} />
             <Route path="aliases" element={guarded('asset.view', <AliasConfig />)} />
+            <Route path="backfill" element={guarded('ingestion.manage', <BackfillTab />)} />
             <Route path="alarm-rules"   element={sliceOnly('/admin/alarm-rules', <AlarmRulesConfig />)} />
             <Route path="notifications" element={sliceOnly('/admin/notifications', <NotificationsConfig />)} />
             <Route index element={<Navigate to={fallback} replace />} />

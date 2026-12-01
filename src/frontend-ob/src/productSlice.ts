@@ -34,6 +34,7 @@ export const SLICE_ADMIN_TABS = new Set([
   '/admin/data-sources',
   '/admin/plant-model',
   '/admin/aliases',
+  '/admin/backfill',
   '/admin/audit',
 ]);
 

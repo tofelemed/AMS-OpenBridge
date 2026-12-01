@@ -127,6 +127,37 @@
 .cpm-admin-node__level { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); letter-spacing: 0.06em; text-transform: uppercase; }
 .cpm-admin-node__note { margin: 0; padding-block: var(--traverse-space-1); }
 
+/* ── Backfill (CHG-251, the owner's approved sample backfill-tab-proposal.html): one card, the step tabs, the step, its buttons ── */
+.cpm-admin-steps { max-width: 52rem; }
+.cpm-admin-steps > .ui-tabs { margin-bottom: var(--traverse-space-4); }
+.cpm-admin-steps__fields { display: flex; flex-direction: column; gap: var(--traverse-space-3); }
+.cpm-admin-steps .cpm-reg-form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+.cpm-admin-steps__foot {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-2);
+  margin-top: var(--traverse-space-5); padding-top: var(--traverse-space-3); border-top: 1px solid var(--border-divider-color);
+}
+.cpm-admin-steps__foot > * { white-space: nowrap; }
+.cpm-admin-steps__grow { flex: 1 1 auto; }
+.cpm-admin-ro { display: flex; align-items: center; min-height: var(--traverse-size-control-min-height); color: var(--traverse-text-primary); }
+.cpm-admin-total { margin: 0 0 var(--traverse-space-3); color: var(--traverse-text-secondary); }
+.cpm-admin-total strong { color: var(--traverse-text-primary); font-size: var(--traverse-type-key); font-weight: 600; }
+.cpm-admin-preview .cpm-num { text-align: end; }
+.cpm-admin-preview tbody tr[title] { cursor: help; }
+.cpm-admin-preview tbody tr[title]:hover { background: var(--traverse-surface-hover); }
+.cpm-admin-preview__more td { border-bottom: 0; padding-inline: 0; }
+.cpm-admin-notes { margin: var(--traverse-space-3) 0 0; padding: 0; list-style: none; color: var(--traverse-text-secondary); }
+.cpm-admin-note { margin: var(--traverse-space-2) 0 0; color: var(--traverse-text-secondary); }
+.cpm-admin-result { margin: 0; padding: var(--traverse-space-2) var(--traverse-space-3); border-radius: var(--traverse-radius-control); color: var(--traverse-text-primary); }
+.cpm-admin-result strong { font-weight: 600; }
+.cpm-admin-result--run { background: var(--traverse-status-info-bg); }
+.cpm-admin-result--run strong { color: var(--traverse-status-info-fg); }
+.cpm-admin-result--ok { background: var(--traverse-status-success-bg); }
+.cpm-admin-result--ok strong { color: var(--traverse-status-success-fg); }
+.cpm-admin-result--bad { background: var(--traverse-status-danger-bg); }
+.cpm-admin-result--bad strong { color: var(--traverse-status-danger-fg); }
+.cpm-admin-result--off { background: var(--traverse-status-unknown-bg); }
+.cpm-admin-result--off strong { color: var(--traverse-text-secondary); }
+
 @media (max-width: 600px) {
   .cpm-admin-table { table-layout: auto; }
   .cpm-admin-table th:nth-child(n) { width: auto; }

@@ -57,6 +57,9 @@ export interface BackfillRun {
   resultsUpdated?: number | null;
   daysUpdated?: number | null;
   error?: string | null;
+  /** CHG-252: the loops on the run, and the loops already loaded (absent on an older server; the tab then names no loops). */
+  loopsTotal?: number;
+  loopsDone?: number;
 }
 
 export const previewBackfill = async (body: PreviewRequest): Promise<PreviewResponse> =>

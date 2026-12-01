@@ -5,6 +5,8 @@
  * CHG-172 (owner review, 11 Nov 2026): System settings is hidden until a settings service exists (answer 2); Audit log is a link
  * at the end of the tab row, not a tab (answer 1); Plant model and Tag aliases open with asset.view, as their own texts always
  * said, so Admin and Engineer reach them (answer 3f; writes inside need asset.edit, and the server checks every call).
+ * CHG-251 (owner, 1 Dec 2026): Backfill after Tag aliases, with ingestion.manage (the permission its old button on a data source
+ * had).
  */
 import { HOME_PATH, isSliceAdminTab } from '../../productSlice';
 import { governanceHref } from '../Cpm/cpaHref';
@@ -25,6 +27,7 @@ export const ADMIN_TABS: readonly AdminTab[] = [
   { path: '/admin/data-sources', label: 'Data sources', permission: 'ingestion.view', howTo: 'sources' },
   { path: '/admin/plant-model', label: 'Plant model', permission: 'asset.view', howTo: 'plant' },
   { path: '/admin/aliases', label: 'Tag aliases', permission: 'asset.view', howTo: 'aliases' },
+  { path: '/admin/backfill', label: 'Backfill', permission: 'ingestion.manage' },
   { path: '/admin/alarm-feed', label: 'Alarm feed' },
   { path: '/admin/alarm-rules', label: 'Alarm rules' },
   { path: '/admin/notifications', label: 'Notifications' },

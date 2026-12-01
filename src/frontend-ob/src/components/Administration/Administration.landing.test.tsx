@@ -25,6 +25,7 @@ vi.mock('./DataSourcesConfig', () => ({ DataSourcesConfig: () => null }));
 vi.mock('./PlantModelConfig', () => ({ PlantModelConfig: () => <p>plant model</p> }));
 vi.mock('./AliasConfig', () => ({ AliasConfig: () => <p>tag aliases</p> }));
 vi.mock('./NotificationsConfig', () => ({ NotificationsConfig: () => null }));
+vi.mock('./backfill/BackfillTab', () => ({ BackfillTab: () => <p>backfill steps</p> }));
 vi.mock('@oicl/openbridge-webcomponents-react/components/button/button', () => ({
   ObcButton: (p: { children?: React.ReactNode; onClick?: () => void; disabled?: boolean }) => React.createElement('button', { onClick: p.onClick, disabled: p.disabled }, p.children),
 }));
@@ -53,6 +54,7 @@ describe('the Administration link', () => {
     [['ingestion.view'], '/admin/data-sources'],
     [['admin.audit.view', 'asset.view'], '/admin/plant-model'],
     [['asset.view'], '/admin/plant-model'],
+    [['ingestion.manage'], '/admin/backfill'],
     [['admin.audit.view'], '/cpm/governance'],
   ])('%j lands on %s', (permissions, tab) => {
     expect(landing(permissions)).toBe(tab);
@@ -104,6 +106,23 @@ describe('the Administration tabs', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Tag aliases' }));
     expect(screen.getByRole('status').textContent).toBe('/admin/aliases');
     expect(screen.getByText('tag aliases')).toBeTruthy();
+  });
+
+  // CHG-251: Backfill after Tag aliases, with ingestion.manage only
+  it('shows Backfill after Tag aliases to ingestion.manage, and opens its steps', () => {
+    open([...everything, 'ingestion.manage']);
+    expect(tabs()).toEqual(['Users', 'Roles & permissions', 'Data sources', 'Plant model', 'Tag aliases', 'Backfill']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Backfill' }));
+    expect(screen.getByRole('status').textContent).toBe('/admin/backfill');
+    expect(screen.getByText('backfill steps')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'How to read' })).toBeNull();
+  });
+
+  it('hides Backfill without ingestion.manage, and its address is restricted', () => {
+    open(['ingestion.view'], '/admin/backfill');
+    expect(tabs()).toEqual(['Data sources']);
+    expect(screen.getByText('restricted')).toBeTruthy();
+    expect(screen.queryByText('backfill steps')).toBeNull();
   });
 
   it('keeps the path-based routes', () => {
