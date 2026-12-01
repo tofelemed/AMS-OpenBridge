@@ -1,7 +1,10 @@
 // CHG-234: typed API layer for the OT backfill (/api/ingestion/backfills, ingestion-service, gateway-routed).
 // Writes need ingestion.manage. Field names follow the plan's Task 1.5 contract (camelCase on the wire).
+// CHG-245: `allLoops: true` (and then no loopIds) asks the server for every active loop of the source.
+// CHG-246: the run list finds the user's own running run again; a refusal shows the server's own words.
 import axios from 'axios';
 import { authedAxios } from '../../../api/http';
+import { extractApiError } from '../dataSourcesApi';
 
 const BASE = '/api/ingestion/backfills';
 
@@ -34,11 +37,20 @@ export const doneNote = (raw?: string | null): string | null => {
 export interface PreviewHour { hourUtc: string; expected: number; onOt: number; inOurs: number; toLoad: number }
 export interface PreviewLoop { loopId: string; firstOtUtc?: string | null; lastOtUtc?: string | null; hours: PreviewHour[] }
 export interface PreviewResponse { loops: PreviewLoop[]; skipped: { loopId: string; reason: string }[] }
-export interface PreviewRequest { dataSourceId: string; loopIds: string[]; fromUtc: string; toUtc: string }
+/** Either the typed `loopIds` or `allLoops: true`, never both (CHG-245: the server expands All loops to the active loops). */
+export type PreviewRequest = { dataSourceId: string; fromUtc: string; toUtc: string } & ({ loopIds: string[] } | { allLoops: true });
 
 export interface BackfillRun {
   backfillId: string;
   state: RunState;
+  /** MANUAL, AUTO or LATE_LIVE (the run list carries it). */
+  trigger?: string;
+  /** The user who started the run (the run list carries it). */
+  createdBy?: string;
+  /** The source the run reads (review M-7: the run list carries it from v2.10.2). */
+  dataSourceId?: string;
+  /** The gaps a run was started for: a gap-list Retry is MANUAL too, and only this tells it apart (when the list carries it). */
+  gapIds?: string[] | null;
   /** Samples published to the backfill topic so far (the run register's published_count). */
   publishedCount?: number;
   /** Set once the recalculation is DONE; null before. */
@@ -60,4 +72,32 @@ export const cancelBackfill = async (id: string): Promise<void> => {
   await authedAxios.post(`${BASE}/${id}/cancel`);
 };
 
+/** The newest runs first (the server keeps the list short). */
+export const listBackfills = async (): Promise<BackfillRun[]> =>
+  (await authedAxios.get<BackfillRun[]>(BASE)).data;
+
+/**
+ * CHG-246 / review M-7: this user's own manual run of this source that is still moving, or undefined. A run without a source
+ * (an older server), of another source, of another trigger, or started from the gap list is never taken over.
+ */
+export const ownActiveRun = (runs: BackfillRun[] | undefined, user: string | null | undefined, dataSourceId: string): BackfillRun | undefined => {
+  const me = user?.trim().toLowerCase();
+  const source = dataSourceId.toLowerCase();   // a Guid: the server may spell it in another case
+  if (!me) return undefined;
+  return runs?.find(r => r.trigger === 'MANUAL' && !r.gapIds?.length && r.dataSourceId?.toLowerCase() === source
+    && isActiveState(r.state) && r.createdBy?.trim().toLowerCase() === me);
+};
+
 export const isConflict = (err: unknown): boolean => axios.isAxiosError(err) && err.response?.status === 409;
+
+/** CHG-246 (T1): the server's own words for any refusal (400, 409 and the rest); a short plain line only when it sent none. */
+export const errorText = (err: unknown): string => {
+  if (axios.isAxiosError(err)) {
+    const said = (err.response?.data as { error?: unknown } | undefined)?.error;
+    if (typeof said === 'string' && said.trim()) return said;
+    const status = err.response?.status;
+    if (status === 409) return 'Another backfill is running';
+    if (status == null || status >= 500) return 'The server did not answer. Try again.';
+  }
+  return extractApiError(err).message;
+};

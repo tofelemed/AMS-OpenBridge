@@ -2,7 +2,8 @@
 // Reads need ingestion.view; Retry and Dismiss need ingestion.manage. camelCase on the wire.
 import { authedAxios } from '../../../api/http';
 
-export { isConflict } from '../../Administration/backfill/backfillApi';
+/** CHG-246: the server's own words for a refused Retry or Dismiss (shared with the Backfill panel). */
+export { errorText } from '../../Administration/backfill/backfillApi';
 
 const BASE = '/api/ingestion/gaps';
 

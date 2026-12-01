@@ -62,3 +62,6 @@
 }
 /* CHG-234 Task 5.4: the gap list at the end of the page */
 .cpm-pipeline-gaps { display: grid; gap: var(--traverse-size-panel-gap); min-width: 0; }
+/* v2.10.2 plant defect: Retry and Dismiss were two bare inline hosts in the cell (each a block-level touch-target box inside) and
+   drew over each other. One flex row with the standard button gap, never wrapping: a narrow page scrolls the table instead. */
+.cpm-pipeline-gaps__actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--traverse-space-2); white-space: nowrap; }
