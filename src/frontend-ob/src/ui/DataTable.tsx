@@ -11,6 +11,8 @@
  * `groupOf` puts a heading row above the first row of each group, for rows handed in already in group order (the models
  * table's Candidate / Other groups). A group row is never focused or selected; not for a grid.
  * CHG-201: each cell names its column in `data-label`, so a page can stack its rows at a narrow width.
+ * CHG-251: `rowDetail` puts a row's own message line under it, across every column (the gap list's refusal or failed run);
+ * never focused or selected; not for a grid.
  */
 import React, { useRef } from 'react';
 import { DataState } from './DataState';
@@ -66,7 +68,7 @@ function headingRuns<R>(columns: Array<Column<R>>): Array<{ group?: string; colu
 export function DataTable<R>({
   caption, columns, rows, rowKey, sort, onSort, selectedKey, onSelect, density = 'default',
   loading, error, onRetry, emptyTitle, emptyReason, emptyAction, filtered, filteredTitle, onResetFilters, toolbar, footer, grid,
-  rowClassName, groupOf,
+  rowClassName, groupOf, rowDetail,
 }: {
   /** Names the table for assistive technology. */
   caption: string;
@@ -99,6 +101,8 @@ export function DataTable<R>({
   rowClassName?: (row: R) => string | undefined;
   /** The group heading of a row; rows arrive in group order. Not used with `grid`. */
   groupOf?: (row: R) => string;
+  /** A message line under a row, across every column; null for none. Not used with `grid`. */
+  rowDetail?: (row: R) => React.ReactNode;
 }): React.ReactElement {
   const bodyRef = useRef<HTMLTableSectionElement>(null);
 
@@ -177,13 +181,15 @@ export function DataTable<R>({
                 const selectable = !grid && onSelect;
                 const group = !grid && groupOf ? groupOf(row) : undefined;
                 const startsRowGroup = group !== undefined && (rowIndex === 0 || groupOf!(rows[rowIndex - 1]) !== group);
+                const detail = !grid && rowDetail ? rowDetail(row) : null;
+                const hasDetail = detail != null && detail !== false && detail !== '';
                 return (
                   <React.Fragment key={key}>
                   {startsRowGroup && (
                     <tr className="ui-table__group-row"><th scope="colgroup" colSpan={columns.length}>{group}</th></tr>
                   )}
                   <tr
-                    className={rowClassName?.(row) || undefined}
+                    className={[rowClassName?.(row), hasDetail && 'ui-table__has-detail'].filter(Boolean).join(' ') || undefined}
                     tabIndex={selectable ? 0 : undefined}
                     aria-current={selected ? 'true' : undefined}
                     aria-rowindex={grid ? grid.firstRow + rowIndex + headingRows + 1 : undefined}
@@ -205,6 +211,7 @@ export function DataTable<R>({
                       );
                     })}
                   </tr>
+                  {hasDetail && <tr className="ui-table__detail"><td colSpan={columns.length}>{detail}</td></tr>}
                   </React.Fragment>
                 );
               })}

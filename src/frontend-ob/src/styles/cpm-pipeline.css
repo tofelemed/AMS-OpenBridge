@@ -65,3 +65,5 @@
 /* v2.10.2 plant defect: Retry and Dismiss were two bare inline hosts in the cell (each a block-level touch-target box inside) and
    drew over each other. One flex row with the standard button gap, never wrapping: a narrow page scrolls the table instead. */
 .cpm-pipeline-gaps__actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--traverse-space-2); white-space: nowrap; }
+/* CHG-251: the samples a Retry run has loaded so far, beside its Loading pill */
+.cpm-pipeline-gaps__progress { color: var(--traverse-text-secondary); white-space: nowrap; }

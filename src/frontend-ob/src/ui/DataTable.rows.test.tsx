@@ -35,6 +35,16 @@ describe('DataTable row classes and groups', () => {
     expect(onSelect).toHaveBeenCalledWith(ROWS[2]);
   });
 
+  // CHG-251: a row's own message line (the gap list's refusal or failed run) sits under it, across every column
+  it('puts a row detail line under its row, spanning the columns, only where the page gives one', () => {
+    render(<DataTable caption="Rows" columns={COLUMNS} rows={ROWS} rowKey={r => r.id} rowDetail={r => (r.muted ? <span>Failed: x</span> : null)} />);
+    const body = [...document.querySelectorAll('tbody tr')];
+    expect(body.map(tr => tr.className)).toEqual(['', 'ui-table__has-detail', 'ui-table__detail', '']);
+    expect(body[2].textContent).toBe('Failed: x');
+    expect(body[2].querySelector('td')?.getAttribute('colspan')).toBe('2');
+    expect(body[2].hasAttribute('tabindex')).toBe(false);
+  });
+
   it('names each cell after its column (data-label), so a page can stack its rows at a narrow width (CHG-201)', () => {
     const cols: Array<Column<Row>> = [...COLUMNS, { key: 'x', header: <span>?</span>, label: 'Help', cell: () => 'x' }, { key: 'y', header: '', cell: () => '›' }];
     render(<DataTable caption="Rows" columns={cols} rows={ROWS.slice(0, 1)} rowKey={r => r.id} />);

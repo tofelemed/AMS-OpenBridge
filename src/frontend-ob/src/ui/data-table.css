@@ -89,3 +89,7 @@
   text-transform: none;
 }
 .ui-table tbody tr.ui-table__group-row:hover th { background: var(--traverse-surface-raised); }
+
+/* CHG-251: a row's message line (rowDetail) reads as part of its row: no rule between them, only as tall as its text. */
+.ui-table tbody tr.ui-table__has-detail td { border-bottom: 0; }
+.ui-table tbody tr.ui-table__detail td { height: auto; padding-bottom: var(--traverse-space-2); }

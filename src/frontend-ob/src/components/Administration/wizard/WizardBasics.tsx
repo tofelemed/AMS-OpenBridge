@@ -1,7 +1,9 @@
 /**
  * CHG-172 (owner review, the approved sample, badge 14): the editor's first three tabs, Profile, Name and Connection, in short
- * titled parts. Every field, default and word is as before; the help that sat under each field is behind ?. "Data routing" names
- * the Advanced tab (it said "step 4"). The password note under the field went: its placeholder says the same.
+ * titled parts. Every field, default and word is as before; the help that sat under each field is behind ?. The password note
+ * under the field went: its placeholder says the same.
+ * CHG-251 (Backfill tab design, 1 Dec, sample panel 6): the profile description under the select, the "Data routing" part
+ * (profile → topic → module) and the Transport Type ? ("Determined by profile selection") went; every field and label stays.
  */
 import React, { useId } from 'react';
 import { Toggletip } from '../../../ui/Toggletip';
@@ -16,34 +18,20 @@ const help = (label: string, text: string) => <Toggletip variant="how-to" label=
 export const ProfilePane: React.FC<{ form: WizardForm; profiles: ProfileInfo[]; profile?: ProfileInfo; onProfile: (t: string) => void }> = ({ form, profiles, profile, onProfile }) => {
   const id = useId();
   return (
-    <>
-      <Part title="Profile" help={help('Profile', 'What is this configuration for? The profile decides which module the data feeds and which pipeline it lands on.')}>
-        <div className="cpm-admin-stack">
-        <Field id={`${id}-p`} label="Data Source Profile *" note={profile && <span className="cpm-copy">{profile.description}</span>}>
-          <select id={`${id}-p`} className="cpm-select" value={form.profileType} onChange={e => onProfile(e.target.value)}>
-            {profiles.map(p => <option key={p.profileType} value={p.profileType}>{p.displayName} — {p.module}</option>)}
-          </select>
+    <Part title="Profile" help={help('Profile', 'What is this configuration for? The profile decides which module the data feeds and which pipeline it lands on.')}>
+      <div className="cpm-admin-stack">
+      <Field id={`${id}-p`} label="Data Source Profile *">
+        <select id={`${id}-p`} className="cpm-select" value={form.profileType} onChange={e => onProfile(e.target.value)}>
+          {profiles.map(p => <option key={p.profileType} value={p.profileType}>{p.displayName} — {p.module}</option>)}
+        </select>
+      </Field>
+      <Grid>
+        <Field id={`${id}-t`} label="Transport Type">
+          <input id={`${id}-t`} type="text" className="cpm-input" value={profile?.transport ?? 'MQTT'} disabled />
         </Field>
-        <Grid>
-          <Field id={`${id}-t`} label="Transport Type" help={help('Transport Type', 'Determined by profile selection')}>
-            <input id={`${id}-t`} type="text" className="cpm-input" value={profile?.transport ?? 'MQTT'} disabled />
-          </Field>
-        </Grid>
-        </div>
-      </Part>
-      {profile && (
-        <Part title="Data routing">
-          {isIotDb(form) ? (
-            <p className="cpm-copy"><strong>{profile.displayName}</strong>{' → '}<code>{profile.destination}</code>{' → '}<strong>{profile.module}</strong></p>
-          ) : <p className="cpm-copy">
-            MQTT topics (Advanced, suggested <code>{profile.defaultTopics.join(', ')}</code>)
-            {' → '}<strong>{profile.displayName}</strong> parser
-            {' → '}<code>{profile.destination}</code>
-            {' → '}<strong>{profile.module}</strong>
-          </p>}
-        </Part>
-      )}
-    </>
+      </Grid>
+      </div>
+    </Part>
   );
 };
 

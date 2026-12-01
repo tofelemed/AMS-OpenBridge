@@ -1,9 +1,10 @@
 /**
  * CHG-172 (owner review, the approved sample, badge 14): the editor's Advanced tab in titled parts, Topic Filters, Session,
- * Broker certificate (TLS), Timeout and Next steps after saving. Every field, default and check as before; the help is behind ?
- * and the warnings stay in view (session expiry, clean session, the CA file path, no CA loaded, Do not verify). Owner answer
- * 10b: the stale "later phase" texts went (the ingestion runtime runs today, and its subscriber connects with this timeout);
- * the emoji became an OpenBridge icon (Remove topic) or went (the TLS heading).
+ * Broker certificate (TLS) and Timeout. Every field, default and check as before; the help is behind ?. Owner answer 10b: the
+ * stale "later phase" texts went (the ingestion runtime runs today, and its subscriber connects with this timeout); the emoji
+ * became an OpenBridge icon (Remove topic) or went (the TLS heading).
+ * CHG-251 (Backfill tab design, 1 Dec, sample panel 6): the Session Expiry and Clean session notes, the CA file path paragraph
+ * and "Next steps after saving" went; the errors (no CA loaded, a bad CA file) and the red Do not verify warning stay.
  */
 import React, { useId, useRef } from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
@@ -67,8 +68,7 @@ export const AdvancedPane: React.FC<{
             <input id={`${id}-c`} type="text" className="cpm-input cpm-mono" value={form.clientId} placeholder={clientIdPlaceholder}
               onChange={e => set('clientId', e.target.value)} />
           </Field>
-          <Field id={`${id}-s`} label="Session Expiry (seconds)"
-            note={<span className="cpm-admin-caution">How long the broker holds queued messages after a disconnect. MQTT 5 defaults this to 0, which silently discards them — leave it well above your longest expected restart.</span>}>
+          <Field id={`${id}-s`} label="Session Expiry (seconds)">
             <input id={`${id}-s`} type="number" className="cpm-input" value={form.sessionExpirySeconds}
               onChange={e => set('sessionExpirySeconds', Number(e.target.value))} />
           </Field>
@@ -77,12 +77,9 @@ export const AdvancedPane: React.FC<{
               onChange={e => set('keepaliveSeconds', Number(e.target.value))} />
           </Field>
         </div>
-        <label className="cpm-admin-check cpm-admin-check--top">
+        <label className="cpm-admin-check">
           <input type="checkbox" checked={form.cleanSession} onChange={e => set('cleanSession', e.target.checked)} />
-          <span>
-            <span>Clean session</span>
-            <span className="cpm-event-row__sub">Leave OFF. When on, the broker forgets the subscription on disconnect and anything published while ingestion is restarting is lost permanently.</span>
-          </span>
+          Clean session
         </label>
       </Part>
 
@@ -119,7 +116,6 @@ export const AdvancedPane: React.FC<{
               <div className="cpm-admin-indent">
                 <input type="text" className="cpm-input cpm-mono" aria-label="CA file path on the server" value={form.caCertPath}
                   placeholder="/app/certs/mqtt-ca.crt" onChange={e => set('caCertPath', e.target.value)} />
-                <p className="cpm-admin-caution">The path resolves on the SERVER (inside the ingestion-service container) — it must be readable by both the subscriber and the connection tester. Inline upload avoids this whole class of problem.</p>
               </div>
             )}
             {form.tlsMode === 'skip' && (
@@ -141,11 +137,6 @@ export const AdvancedPane: React.FC<{
               onChange={e => set('timeoutSeconds', Number(e.target.value))} />
           </Field>
         </div>
-      </Part>
-
-      <Part title="Next steps after saving">
-        <p className="cpm-copy">1. Click <strong>Test</strong> to verify the broker accepts these credentials</p>
-        <p className="cpm-copy">2. Every OT tag the gateway publishes must be mapped in the asset model (alias mapping) before its data can land — records for unknown tags are parked, not auto-created</p>
       </Part>
     </>
   );

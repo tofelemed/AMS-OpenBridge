@@ -6,6 +6,8 @@ import { authedAxios } from '../../../api/http';
 export { errorText } from '../../Administration/backfill/backfillApi';
 
 const BASE = '/api/ingestion/gaps';
+/** The gap list's query key (CHG-251: a Retry run that ends reads the list again under it). */
+export const GAPS_KEY = ['ingestion', 'gaps'] as const;
 
 export type GapState = 'OPEN' | 'CLOSED' | 'WAITING' | 'LOADING' | 'RECALCULATED' | 'NOT_ON_OT' | 'TOO_OLD' | 'DISMISSED';
 
