@@ -5,6 +5,9 @@
 // Retry and Dismiss sit in one row with the standard gap.
 // CHG-251 (Backfill tab design, 1 Dec): after Retry the row follows its run ("Loading · N samples loaded", Retry / Dismiss off),
 // the list is read again when the run ends, and a refusal or a failed run is the row's own message line.
+// Review I-1 / M-3 / M-6 / M-8: the server keeps a closed gap LOADING until its scheduler's next check, so the row keeps the
+// run's result ("Done · N samples loaded", or "✕ Failed: <reason>" with no Loading pill) and Retry / Dismiss stay off while the
+// gap is LOADING; singular forms; a run whose status cannot be read 3 times in a row is no longer read.
 import React from 'react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,7 +29,7 @@ vi.mock('../../Administration/backfill/backfillApi', async () => {
   return { ...real, ...run };
 });
 
-import { GapList } from './GapList';
+import { GapList, GAP_POLL_MS } from './GapList';
 import { useAuthStore } from '../../../store/authStore';
 import { setActiveZone } from '../../../cpa/activeZone';
 import { POLL_MS } from '../../Administration/backfill/useBackfillRun';
@@ -189,29 +192,87 @@ describe('Gap list', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('when the run is DONE the list is read again and the row shows its new state', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  /** A closed gap the server puts to LOADING with the run's id on Retry, as GapApi does; `move` stands in for its scheduler. */
+  const closedGap = () => {
+    let now: object = { state: 'WAITING', backfillId: null };
     let reads = 0;
-    api.listGaps.mockImplementation(async () => {
-      reads += 1;
-      return [gap({ gapId: 'g1', state: reads <= 2 ? 'OPEN' : 'RECALCULATED', endUtc: null })];
-    });
-    api.retryGap.mockResolvedValue({ backfillId: 'run-1' });
-    run.getBackfill.mockResolvedValueOnce({ backfillId: 'run-1', state: 'LOADING', publishedCount: 548 })
+    api.listGaps.mockImplementation(async () => { reads += 1; return [gap({ gapId: 'g1', ...now })]; });
+    api.retryGap.mockImplementation(async () => { now = { state: 'LOADING', backfillId: 'run-1' }; return { backfillId: 'run-1' }; });
+    return { reads: () => reads, move: (state: string) => { now = { state, backfillId: 'run-1' }; } };
+  };
+
+  it('when the run is DONE the row keeps "Done · N samples loaded" while the gap is still Loading, then shows its new state', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const server = closedGap();
+    run.getBackfill.mockResolvedValueOnce({ backfillId: 'run-1', state: 'LOADING', publishedCount: 1 })
       .mockResolvedValue({ backfillId: 'run-1', state: 'DONE', publishedCount: 548, resultsUpdated: 12, daysUpdated: 1 });
     show();
     const row = await rowOf('FIC101');
     fireEvent.click(within(row).getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(within(row).getByRole('status').textContent).toBe('Loading · 548 samples loaded'));
-    const before = reads;
+    await waitFor(() => expect(within(row).getByRole('status').textContent).toBe('Loading · 1 sample loaded'));
+    const before = server.reads();
     await tick(POLL_MS + 100);
-    await waitFor(() => expect(within(row).getByText('Recalculated')).toBeTruthy());
-    expect(reads).toBeGreaterThan(before);
-    expect(within(row).queryByRole('status')).toBeNull();
-    expect(within(row).queryByRole('button', { name: 'Retry' })).toBeNull();
+    await waitFor(() => expect(within(row).getByRole('status').textContent).toBe('Done · 548 samples loaded'));
+    await waitFor(() => expect(server.reads()).toBeGreaterThan(before));   // read again: the server still says LOADING
+    expect(within(row).queryByText('Loading')).toBeNull();
+    expect(isOff(row, 'Retry')).toBe(true);
+    expect(isOff(row, 'Dismiss')).toBe(true);
     const polls = run.getBackfill.mock.calls.length;
     await tick(POLL_MS * 3);
     expect(run.getBackfill.mock.calls.length).toBe(polls);
+    expect(within(row).getByRole('status').textContent).toBe('Done · 548 samples loaded');
+    server.move('RECALCULATED');
+    await tick(GAP_POLL_MS);
+    await waitFor(() => expect(within(row).getByText('Recalculated')).toBeTruthy());
+    expect(within(row).queryByRole('status')).toBeNull();
+    expect(within(row).queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('a FAILED run of a gap still Loading shows "✕ Failed: <reason>" with no Loading pill, and Retry / Dismiss stay off', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    closedGap();
+    run.getBackfill.mockResolvedValueOnce({ backfillId: 'run-1', state: 'LOADING', publishedCount: 10 })
+      .mockResolvedValue({ backfillId: 'run-1', state: 'FAILED', publishedCount: 10, error: 'The history did not answer in time' });
+    show();
+    const row = await rowOf('FIC101');
+    fireEvent.click(within(row).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(within(row).getByRole('status')).toBeTruthy());
+    await tick(POLL_MS + 100);
+    await waitFor(() => expect(messageOf(row)?.textContent).toBe('✕ Failed: The history did not answer in time'));
+    const line = within(messageOf(row) as HTMLElement).getByRole('alert');
+    expect(line.className).toBe('cpm-field__error');
+    expect(line.querySelector('strong')?.textContent).toBe('✕ Failed:');   // the sample's head
+    expect(line.querySelector('[aria-hidden="true"]')?.textContent).toBe('✕ ');   // a glyph, not read out
+    expect(within(row).queryByText('Loading')).toBeNull();
+    expect(within(row).queryByRole('status')).toBeNull();
+    expect(isOff(row, 'Retry')).toBe(true);
+    expect(isOff(row, 'Dismiss')).toBe(true);
+  });
+
+  it('an open gap stays Open on the server: after a DONE run the row says "Done · 1 sample loaded" and gives Retry back', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    api.listGaps.mockResolvedValue([gap({ gapId: 'g1', state: 'OPEN', endUtc: null })]);
+    api.retryGap.mockResolvedValue({ backfillId: 'run-1' });
+    run.getBackfill.mockResolvedValueOnce({ backfillId: 'run-1', state: 'LOADING', publishedCount: 0 })
+      .mockResolvedValue({ backfillId: 'run-1', state: 'DONE', publishedCount: 1 });
+    show();
+    const row = await rowOf('FIC101');
+    fireEvent.click(within(row).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(within(row).getByRole('status').textContent).toBe('Loading · 0 samples loaded'));
+    await tick(POLL_MS + 100);
+    await waitFor(() => expect(within(row).getByRole('status').textContent).toBe('Done · 1 sample loaded'));
+    expect(isOff(row, 'Retry')).toBe(false);
+    expect(isOff(row, 'Dismiss')).toBe(false);
+  });
+
+  it('Retry and Dismiss are off on a gap that is being loaded, whoever started its run', async () => {
+    api.listGaps.mockResolvedValue([gap({ gapId: 'g1', state: 'LOADING', backfillId: 'auto-1' }), gap({ gapId: 'g2', loopId: 'TIC7', state: 'WAITING' })]);
+    show();
+    const row = await rowOf('FIC101');
+    expect(within(row).getByText('Loading')).toBeTruthy();
+    expect(isOff(row, 'Retry')).toBe(true);
+    expect(isOff(row, 'Dismiss')).toBe(true);
+    expect(isOff(await rowOf('TIC7'), 'Retry')).toBe(false);
   });
 
   it("a FAILED run says \"Failed: <reason>\" in the row's message line and gives Retry back", async () => {
@@ -225,7 +286,7 @@ describe('Gap list', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(within(row).getByRole('status')).toBeTruthy());
     await tick(POLL_MS + 100);
-    await waitFor(() => expect(messageOf(row)?.textContent).toBe('Failed: The history did not answer in time'));
+    await waitFor(() => expect(messageOf(row)?.textContent).toBe('✕ Failed: The history did not answer in time'));
     expect(within(messageOf(row) as HTMLElement).getByRole('alert')).toBeTruthy();
     expect(messageOf(await rowOf('TIC7'))).toBeNull();
     expect(within(row).queryByRole('status')).toBeNull();
@@ -247,7 +308,8 @@ describe('Gap list', () => {
     expect(run.getBackfill).not.toHaveBeenCalled();
   });
 
-  it('a run whose state cannot be read leaves the row as it is', async () => {
+  it('a run whose status cannot be read 3 times in a row is no longer read, and the row says "Status not available"', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     api.listGaps.mockResolvedValue([gap({ gapId: 'g1', state: 'WAITING' })]);
     api.retryGap.mockResolvedValue({ backfillId: 'run-1' });
     run.getBackfill.mockRejectedValue(new Error('boom'));
@@ -255,9 +317,36 @@ describe('Gap list', () => {
     const row = await rowOf('FIC101');
     fireEvent.click(within(row).getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(run.getBackfill).toHaveBeenCalledWith('run-1'));
-    await waitFor(() => expect(isOff(row, 'Retry')).toBe(false));
+    await tick(POLL_MS + 100);
+    await waitFor(() => expect(run.getBackfill).toHaveBeenCalledTimes(2));
+    expect(messageOf(row)).toBeNull();
+    await tick(POLL_MS + 100);
+    await waitFor(() => expect(messageOf(row)?.textContent).toBe('Status not available'));
+    expect(run.getBackfill).toHaveBeenCalledTimes(3);
+    await tick(POLL_MS * 4);
+    expect(run.getBackfill).toHaveBeenCalledTimes(3);
     expect(within(row).queryByRole('status')).toBeNull();
-    expect(within(row).getByText('Waiting')).toBeTruthy();
+    expect(within(row).getByText('Waiting')).toBeTruthy();   // the list's own state
+    expect(isOff(row, 'Retry')).toBe(false);
+  });
+
+  it('a read that fails and then answers keeps following the run', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    api.listGaps.mockResolvedValue([gap({ gapId: 'g1', state: 'WAITING' })]);
+    api.retryGap.mockResolvedValue({ backfillId: 'run-1' });
+    run.getBackfill.mockRejectedValueOnce(new Error('boom')).mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce({ backfillId: 'run-1', state: 'LOADING', publishedCount: 5 })
+      .mockRejectedValueOnce(new Error('boom')).mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValue({ backfillId: 'run-1', state: 'LOADING', publishedCount: 9 });
+    show();
+    const row = await rowOf('FIC101');
+    fireEvent.click(within(row).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(run.getBackfill).toHaveBeenCalledTimes(1));
+    await tick(POLL_MS * 2 + 100);
+    await waitFor(() => expect(within(row).getByRole('status').textContent).toBe('Loading · 5 samples loaded'));
+    await tick(POLL_MS * 3 + 100);
+    await waitFor(() => expect(within(row).getByRole('status').textContent).toBe('Loading · 9 samples loaded'));
+    expect(messageOf(row)).toBeNull();
   });
 
   it('a Dismiss or a refused Retry follows no run', async () => {

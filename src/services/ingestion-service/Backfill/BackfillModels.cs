@@ -100,6 +100,9 @@ public sealed class BackfillRunRow
     /// <summary>Not read by the store (it can be megabytes): only whether it was stored.</summary>
     public string? Preview { get; set; }
     public bool HasPreview { get; set; }
+    /// <summary>Review I-2: the stored preview's skipped list as JSON ([{loopId, reason}]), read by GET /backfills and GET
+    /// /backfills/{id} only; null until the runner stored its preview (when the run starts loading).</summary>
+    public string? PreviewSkipped { get; set; }
     public string? Error { get; set; }
     public string CreatedBy { get; set; } = "";
     public DateTime CreatedAt { get; set; }
@@ -156,20 +159,48 @@ public sealed record BackfillProgress(BackfillCursor Cursor, long Read, long Pub
 /// <summary>v2.10.2 (CHG-252): how many of a run's loops finished loading, for the Backfill tab's "N of M loops".</summary>
 public static class BackfillLoopCounts
 {
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+    private static readonly IReadOnlySet<string> NoLoops = new HashSet<string>();
+
+    /// <summary>Review I-2: the loops the runner loads. A start stores its skipped loops on the run too (unknown, not on the
+    /// plant history: a resume classifies them again), and the runner loads only the rest. So the run's loop ids minus the
+    /// loops its stored preview lists as skipped (case-insensitive). A loop the preview could not check in time
+    /// (<see cref="BackfillPreviewer.NotCheckedInTime"/>) is still loaded, so it stays. Before the runner stored its
+    /// preview (QUEUED, the first seconds of LOADING) or with a skipped list that cannot be read, every loop id counts.</summary>
+    public static IReadOnlyList<string> Loaded(BackfillRunRow run)
+    {
+        var skipped = SkippedIds(run.PreviewSkipped);
+        return skipped.Count == 0 ? run.LoopIds : run.LoopIds.Where(id => !skipped.Contains(id)).ToArray();
+    }
+
     /// <summary>The rule follows the runner's cursor (<see cref="BackfillRunner"/> LoadAsync): per loop it holds the START
     /// of the last loop-hour Kafka acknowledged (MarkDone(loop, from)), never to_ms, and the runner walks loops outer,
     /// hours inner over <see cref="BackfillTime.Hours"/>. So a loop is done when its cursor reached the start of the run's
-    /// last hour (the runner's own IsDone test for that hour). Loops dropped mid-run or not on the OT side never move their
-    /// cursor: in QUEUED (a resume takes over the cursor), LOADING, FAILED and CANCELLED they count as not done. Once the
-    /// run is past LOADING (VERIFYING, LOADED, RECALCULATING, DONE) every loop on the run counts as done.</summary>
-    public static int Done(BackfillRunRow run)
+    /// last hour (the runner's own IsDone test for that hour). Loops dropped mid-run never move their cursor: in QUEUED
+    /// (a resume takes over the cursor), LOADING, FAILED and CANCELLED they count as not done. Once the run is past LOADING
+    /// (VERIFYING, LOADED, RECALCULATING, DONE) every loop it loads counts as done. Total and done count the same loops
+    /// (<see cref="Loaded"/>).</summary>
+    public static (int Total, int Done) Of(BackfillRunRow run)
     {
+        var loops = Loaded(run);
         if (run.State is BackfillStates.Verifying or BackfillStates.Loaded or BackfillStates.Recalculating or BackfillStates.Done)
-            return run.LoopIds.Length;
-        if (run.ToMs <= run.FromMs) return 0;
+            return (loops.Count, loops.Count);
+        if (run.ToMs <= run.FromMs) return (loops.Count, 0);
         var lastHourMs = run.FromMs + (run.ToMs - 1 - run.FromMs) / BackfillTime.HourMs * BackfillTime.HourMs;
         var cursor = BackfillCursor.FromJson(run.Cursor);
-        return run.LoopIds.Count(loopId => cursor.IsDone(loopId, lastHourMs));
+        return (loops.Count, loops.Count(loopId => cursor.IsDone(loopId, lastHourMs)));
+    }
+
+    private static IReadOnlySet<string> SkippedIds(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return NoLoops;
+        try
+        {
+            return (JsonSerializer.Deserialize<List<SkippedLoop?>>(json, WebJson) ?? new())
+                .Where(s => s?.LoopId is not null && s.Reason != BackfillPreviewer.NotCheckedInTime)
+                .Select(s => s!.LoopId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        catch (JsonException) { return NoLoops; }   // a damaged list: every loop id counts, as before the preview
     }
 }
 
@@ -178,19 +209,23 @@ public static class BackfillLoopCounts
 /// its own source's run in GET /backfills.</param>
 /// <param name="GapIds">v2.10.2, additive: the data gaps the run was started for (null when none). A gap-list Retry is a
 /// MANUAL run too; this tells the panel it is not the panel's own run.</param>
-/// <param name="LoopsTotal">v2.10.2 (CHG-252), additive: the number of loop ids on the run.</param>
-/// <param name="LoopsDone">v2.10.2 (CHG-252), additive: the loops that finished loading (<see cref="BackfillLoopCounts.Done"/>).</param>
+/// <param name="LoopsTotal">v2.10.2 (CHG-252), additive: the loops the runner loads (<see cref="BackfillLoopCounts.Loaded"/>,
+/// review I-2: the run's loop ids without the ones its preview skipped).</param>
+/// <param name="LoopsDone">v2.10.2 (CHG-252), additive: those of them that finished loading (<see cref="BackfillLoopCounts.Of"/>).</param>
 public sealed record BackfillRunDto(
     Guid BackfillId, string State, string Trigger, string FromUtc, string ToUtc, IReadOnlyList<string> LoopIds,
     long ReadCount, long PublishedCount, long SkippedCount, long? ResultsUpdated, long? DaysUpdated, string? Error,
     string CreatedBy, string CreatedAt, string? FinishedAt, string Mode, Guid DataSourceId, IReadOnlyList<Guid>? GapIds,
     int LoopsTotal, int LoopsDone)
 {
-    public static BackfillRunDto From(BackfillRunRow r) => new(
-        r.BackfillId, r.State, r.Trigger, BackfillTime.Iso(r.FromMs), BackfillTime.Iso(r.ToMs), r.LoopIds,
-        r.ReadCount, r.PublishedCount, r.SkippedCount, r.ResultsUpdated, r.DaysUpdated, r.Error, r.CreatedBy,
-        BackfillTime.Iso(r.CreatedAt), r.FinishedAt is { } f ? BackfillTime.Iso(f) : null, r.Mode, r.DataSourceId, r.GapIds,
-        r.LoopIds.Length, BackfillLoopCounts.Done(r));
+    public static BackfillRunDto From(BackfillRunRow r)
+    {
+        var (loopsTotal, loopsDone) = BackfillLoopCounts.Of(r);
+        return new(r.BackfillId, r.State, r.Trigger, BackfillTime.Iso(r.FromMs), BackfillTime.Iso(r.ToMs), r.LoopIds,
+            r.ReadCount, r.PublishedCount, r.SkippedCount, r.ResultsUpdated, r.DaysUpdated, r.Error, r.CreatedBy,
+            BackfillTime.Iso(r.CreatedAt), r.FinishedAt is { } f ? BackfillTime.Iso(f) : null, r.Mode, r.DataSourceId, r.GapIds,
+            loopsTotal, loopsDone);
+    }
 }
 
 /// <summary>Hour chunks, grid counts and the UTC text form shared by preview and runner.</summary>

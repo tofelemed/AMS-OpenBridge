@@ -322,9 +322,17 @@ internal sealed class FakeRunStore : IBackfillRunStore
         BackfillId = r.BackfillId, DataSourceId = r.DataSourceId, LoopIds = r.LoopIds.ToArray(), FromMs = r.FromMs,
         ToMs = r.ToMs, Mode = r.Mode, State = r.State, Trigger = r.Trigger, ReadCount = r.ReadCount,
         PublishedCount = r.PublishedCount, SkippedCount = r.SkippedCount, Cursor = r.Cursor,
-        HasPreview = r.Preview is not null, Error = r.Error, CreatedBy = r.CreatedBy, CreatedAt = r.CreatedAt, FinishedAt = r.FinishedAt,
-        GapIds = r.GapIds?.ToArray(),
+        HasPreview = r.Preview is not null, PreviewSkipped = SkippedOf(r.Preview), Error = r.Error, CreatedBy = r.CreatedBy,
+        CreatedAt = r.CreatedAt, FinishedAt = r.FinishedAt, GapIds = r.GapIds?.ToArray(),
     };
+
+    /// <summary>The store's <c>(preview -> 'skipped')::text</c>: the preview's skipped list as JSON, null without a preview.</summary>
+    private static string? SkippedOf(string? preview)
+    {
+        if (preview is null) return null;
+        using var doc = System.Text.Json.JsonDocument.Parse(preview);
+        return doc.RootElement.TryGetProperty("skipped", out var skipped) ? skipped.GetRawText() : null;
+    }
 
     private BackfillRunRow? Find(Guid id) => Rows.FirstOrDefault(r => r.BackfillId == id);
 

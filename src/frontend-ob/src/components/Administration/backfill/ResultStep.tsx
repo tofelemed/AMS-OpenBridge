@@ -2,8 +2,8 @@
 
 /**
  * CHG-251, step 3 · Result (the owner-approved sample backfill-tab-proposal.html). While the run moves: its state in plain words
- * with the counts so far ("Loading · 41 of 58 loops · 67,540 samples loaded"; the loops only when the run carries both counts,
- * CHG-252), refreshed every 5 s, and Cancel while it can still be stopped (until loaded: the backend refuses later). At the end
+ * with the counts so far ("Loading · 41 of 58 loops · 67,540 samples loaded"; none while Waiting; the loops only when the run
+ * carries both counts, CHG-252), refreshed every 5 s, and Cancel while it can still be stopped (until loaded: the backend refuses later). At the end
  * one line, "Done: 548 samples loaded, 98 results recalculated, 3 days updated" (plus the server's Done note, raw text on hover)
  * or "Failed: <server text>", and New backfill. A status that cannot be read says so with Retry.
  */
@@ -11,21 +11,26 @@ import React from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import { STATE_WORDS, doneNote, type BackfillRun } from './backfillApi';
 import type { BackfillFlow } from './useBackfillFlow';
-import { StepFoot, count } from './stepParts';
+import { StepFoot, count, plural } from './stepParts';
 
 const Head: React.FC<{ glyph: string; children: React.ReactNode }> = ({ glyph, children }) => (
   <strong><span aria-hidden="true">{`${glyph} `}</span>{children}</strong>
 );
 
-/** "41 of 58 loops · 67,540 samples loaded", each part only when the run carries it. */
-const soFar = (run: BackfillRun) => [
-  run.loopsTotal != null && run.loopsDone != null ? `${count(run.loopsDone)} of ${count(run.loopsTotal)} loops` : null,
-  run.state !== 'QUEUED' && run.publishedCount != null ? `${count(run.publishedCount)} samples loaded` : null,
-].filter(Boolean).map(part => ` · ${part}`).join('');
+/** Loading has started: the run is past Waiting, or a resumed run already holds loops (review M-4). */
+const started = (run: BackfillRun) => run.state !== 'QUEUED' || (run.loopsDone ?? 0) > 0;
+
+/** "41 of 58 loops · 67,540 samples loaded" once loading has started, each part only when the run carries it. */
+const soFar = (run: BackfillRun) => (!started(run) ? '' : [
+  run.loopsTotal != null && run.loopsDone != null ? `${count(run.loopsDone)} of ${plural(run.loopsTotal, 'loop', 'loops')}` : null,
+  run.publishedCount != null ? `${plural(run.publishedCount, 'sample', 'samples')} loaded` : null,
+].filter(Boolean).map(part => ` · ${part}`).join(''));
 
 const doneLine = (run: BackfillRun) => [
-  `${count(run.publishedCount ?? 0)} samples loaded`,
-  ...(run.resultsUpdated != null ? [`${count(run.resultsUpdated)} results recalculated`, `${count(run.daysUpdated ?? 0)} days updated`] : []),
+  `${plural(run.publishedCount ?? 0, 'sample', 'samples')} loaded`,
+  ...(run.resultsUpdated != null
+    ? [`${plural(run.resultsUpdated, 'result', 'results')} recalculated`, `${plural(run.daysUpdated ?? 0, 'day', 'days')} updated`]
+    : []),
 ].join(', ');
 
 const RunLine: React.FC<{ run: BackfillRun }> = ({ run }) => {

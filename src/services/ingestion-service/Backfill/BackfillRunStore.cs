@@ -10,7 +10,8 @@ public interface IBackfillRunStore
     /// conflicts. When the newest run of the same request stopped early (FAILED or CANCELLED) its cursor, counts and
     /// hours are handed over, so the new run resumes where that one stopped.</summary>
     Task<StartResult> TryStartAsync(NewBackfillRun run, CancellationToken ct);
-    /// <summary>The run without its preview JSON (HasPreview tells whether one is stored).</summary>
+    /// <summary>The run without its preview JSON (HasPreview tells whether one is stored), with the preview's skipped list
+    /// (review I-2). <see cref="ListAsync"/> reads the same.</summary>
     Task<BackfillRunRow?> GetAsync(Guid id, CancellationToken ct);
     /// <summary>Just the state: the runner asks at every loop-hour boundary.</summary>
     Task<string?> GetStateAsync(Guid id, CancellationToken ct);
@@ -59,6 +60,11 @@ public sealed class BackfillRunStore : IBackfillRunStore
         skipped_count, cursor::text AS cursor, preview IS NOT NULL AS has_preview, error, created_by, created_at,
         finished_at, results_updated, days_updated, gap_ids
         """;
+
+    /// <summary>Review I-2: the REST reads (GET /backfills, GET /backfills/{id}) also take the preview's skipped list (a few
+    /// KB), so loopsTotal leaves those loops out. Only there, and only for the rows returned: reading it unpacks the whole
+    /// preview (megabytes for a week of every loop) on the database side.</summary>
+    private const string WireColumns = Columns + ", (preview -> 'skipped')::text AS preview_skipped";
 
     private const string ActiveStates = "('QUEUED','LOADING','VERIFYING')";
 
@@ -116,7 +122,7 @@ public sealed class BackfillRunStore : IBackfillRunStore
     {
         await using var conn = await _db.OpenConnectionAsync(ct);
         return await conn.QuerySingleOrDefaultAsync<BackfillRunRow>(new CommandDefinition(
-            $"SELECT {Columns} FROM ingestion.backfill_run WHERE backfill_id = @id", new { id }, cancellationToken: ct));
+            $"SELECT {WireColumns} FROM ingestion.backfill_run WHERE backfill_id = @id", new { id }, cancellationToken: ct));
     }
 
     public async Task<BackfillRunRow?> LatestForGapAsync(Guid gapId, CancellationToken ct)
@@ -157,9 +163,12 @@ public sealed class BackfillRunStore : IBackfillRunStore
     public async Task<IReadOnlyList<BackfillRunRow>> ListAsync(int limit, CancellationToken ct)
     {
         await using var conn = await _db.OpenConnectionAsync(ct);
-        return (await conn.QueryAsync<BackfillRunRow>(new CommandDefinition(
-            $"SELECT {Columns} FROM ingestion.backfill_run ORDER BY created_at DESC LIMIT @limit",
-            new { limit }, cancellationToken: ct))).ToList();
+        // The newest rows first, then the skipped lists of those rows only (a top-N sort would compute it for every row).
+        return (await conn.QueryAsync<BackfillRunRow>(new CommandDefinition($"""
+            SELECT {WireColumns}
+            FROM (SELECT * FROM ingestion.backfill_run ORDER BY created_at DESC LIMIT @limit) newest
+            ORDER BY created_at DESC
+            """, new { limit }, cancellationToken: ct))).ToList();
     }
 
     public async Task<IReadOnlyList<BackfillRunRow>> ActiveRunsAsync(string trigger, CancellationToken ct)

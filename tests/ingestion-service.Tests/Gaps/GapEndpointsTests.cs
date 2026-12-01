@@ -151,6 +151,22 @@ public class GapEndpointsTests
         _rig.Row(gap.GapId).State.Should().Be(GapStates.Waiting);
     }
 
+    [Fact]
+    public async Task Retry_of_a_gap_being_loaded_returns_409_and_starts_no_run()
+    {
+        // CHG-251 review I-1: the gap stays LOADING until the scheduler's next check after its run ended; a second Retry
+        // in that time must not start a duplicate run over the same range.
+        var loading = Guid.NewGuid();
+        var gap = _rig.Add("FIC101", Ms(TimeSpan.FromHours(5)), Ms(TimeSpan.FromHours(4)), GapStates.Loading, loading);
+
+        var result = await Api().RetryAsync(gap.GapId, "alice", default);
+
+        Status(result).Should().Be(409);
+        Value(result)!.GetType().GetProperty("error")!.GetValue(Value(result)).Should().Be("This gap is being loaded");
+        _rig.Runs.Rows.Should().BeEmpty();
+        _rig.Row(gap.GapId).Should().BeEquivalentTo(new { State = GapStates.Loading, BackfillId = (Guid?)loading });
+    }
+
     [Theory]
     [InlineData(GapStates.Recalculated)]
     [InlineData(GapStates.Dismissed)]

@@ -136,6 +136,26 @@ public sealed class BackfillRunStoreDbTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Get_and_list_read_the_previews_skipped_list_only()
+    {
+        // Review I-2: loopsTotal leaves out the loops the runner's preview skipped.
+        var id = (await _store.TryStartAsync(Run(), default)).BackfillId!.Value;
+        (await _store.GetAsync(id, default))!.PreviewSkipped.Should().BeNull("no preview yet");
+        await _store.SavePreviewAsync(id,
+            "{\"loops\":[{\"loopId\":\"FIC101\",\"hours\":[]}],\"skipped\":[{\"loopId\":\"AIC7\",\"reason\":\"Unknown loop\"}]}", default);
+
+        var row = (await _store.GetAsync(id, default))!;
+        var listed = (await _store.ListAsync(50, default)).Single(r => r.BackfillId == id);
+
+        foreach (var r in new[] { row, listed })
+        {
+            r.Preview.Should().BeNull("the store never reads the preview back");
+            System.Text.Json.JsonDocument.Parse(r.PreviewSkipped!).RootElement[0].GetProperty("loopId").GetString().Should().Be("AIC7");
+            BackfillRunDto.From(r).LoopsTotal.Should().Be(1);
+        }
+    }
+
+    [Fact]
     public async Task Range_of_a_late_run_only_widens_and_other_runs_are_left_alone()
     {
         // CHG-228 Task 1.7: the late-sample router keeps a LATE_LIVE run at the loops and min / max it has seen.

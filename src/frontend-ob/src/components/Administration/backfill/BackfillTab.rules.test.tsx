@@ -104,7 +104,7 @@ describe('Backfill rules: Check and Start (CHG-234)', () => {
     fireEvent.click(await toMissing());
     expect((await screen.findByText('Could not read the backfill status', {}, { timeout: 10000 })).getAttribute('role')).toBe('alert');
     fireEvent.click(button('Retry'));
-    await waitFor(() => expect(status()).toContain('1 samples loaded'));
+    await waitFor(() => expect(status()).toContain('1 sample loaded'));
   }, 20000);
 
   it('refreshes after Cancel and shows why the run failed', async () => {

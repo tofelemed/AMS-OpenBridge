@@ -9,8 +9,12 @@
  * Plant defect (v2.10.2): Retry and Dismiss drew over each other (two bare buttons in the cell, no layout): they sit in one row
  * with the standard gap (cpm-pipeline.css).
  * CHG-251 (Backfill tab design, 1 Dec, sample panel 5): after Retry the row follows its run (useGapRuns): "Loading · N samples
- * loaded" with Retry / Dismiss off, then the gap's new state once the list is read again. A refusal and a failed run ("Failed:
+ * loaded" with Retry / Dismiss off, then the gap's new state once the list is read again. A refusal and a failed run ("✕ Failed:
  * <reason>") are the row's own message line, under it ("Backfill started" went: the Loading state says it).
+ * Review I-1: the server keeps a closed gap LOADING with the run's id until its scheduler's next check (and an open gap OPEN), so
+ * until the list shows it moved on the row shows the ended run's result: "Done · N samples loaded", or no pill above "✕ Failed:
+ * <reason>". Retry / Dismiss are off while the gap is LOADING (the server refuses a second Retry then). M-3: "1 sample". M-8: a
+ * run whose status cannot be read is no longer read after READ_TRIES tries: "Status not available".
  */
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -20,6 +24,7 @@ import { useAuthStore } from '../../../store/authStore';
 import { PanelHead, TonePill, type CpmTone } from '../shared';
 import { stamp, zoneTag } from '../events/eventTime';
 import { GAPS_KEY, GAP_WORDS, dismissGap, errorText, isActionable, listGaps, retryGap, type Gap, type GapState } from './gapsApi';
+import { plural } from '../../Administration/backfill/stepParts';
 import { useGapRuns } from './useGapRuns';
 
 export const GAP_POLL_MS = 60_000;
@@ -51,19 +56,28 @@ export const GapList: React.FC = () => {
   if (!canView) return null;
 
   const zone = zoneTag();
+  /** A pill with the run's samples beside it: the run moving ("Loading") or its DONE result. */
+  const progress = (word: string, tone: CpmTone, published?: number) => (
+    <span role="status">
+      <TonePill tone={tone}>{word}</TonePill>
+      {published != null && <span className="cpm-pipeline-gaps__progress">{` · ${plural(published, 'sample', 'samples')} loaded`}</span>}
+    </span>
+  );
   const stateCell = (g: Gap) => {
     const run = runs.of(g.gapId);
-    if (!run?.moving) {
-      return <span title={g.reason ?? undefined}><TonePill tone={TONE[g.state]}>{GAP_WORDS[g.state] ?? g.state}</TonePill></span>;
-    }
-    return (
-      <span role="status">
-        <TonePill tone={TONE.LOADING}>{GAP_WORDS.LOADING}</TonePill>
-        {run.published != null && <span className="cpm-pipeline-gaps__progress">{` · ${run.published.toLocaleString('en-US')} samples loaded`}</span>}
-      </span>
-    );
+    if (run?.moving) return progress(GAP_WORDS.LOADING, TONE.LOADING, run.published);
+    // The list has not moved the gap on from the run yet: a closed gap is still LOADING with its id, an open one stays OPEN.
+    const behind = !!run && (g.state === 'OPEN' || (g.state === 'LOADING' && (!g.backfillId || g.backfillId === run.backfillId)));
+    if (behind && run?.ended === 'DONE') return progress('Done', TONE.RECALCULATED, run.published);
+    if (behind && run?.ended === 'FAILED' && g.state === 'LOADING') return null;   // "✕ Failed: <reason>" is the message line
+    return <span title={g.reason ?? undefined}><TonePill tone={TONE[g.state]}>{GAP_WORDS[g.state] ?? g.state}</TonePill></span>;
   };
-  const message = (g: Gap): string | undefined => (refused?.gapId === g.gapId ? refused.text : runs.of(g.gapId)?.failed);
+  const message = (g: Gap): React.ReactNode => {
+    if (refused?.gapId === g.gapId) return refused.text;
+    const run = runs.of(g.gapId);
+    if (run?.ended === 'FAILED') return <><strong><span aria-hidden="true">✕ </span>Failed:</strong> {run.reason}</>;
+    return run?.lost ? 'Status not available' : null;
+  };
   const columns: Array<Column<Gap>> = [
     { key: 'loop', header: 'Loop', mono: true, cell: g => g.loopId ?? 'All loops' },
     { key: 'from', header: `From · ${zone}`, cell: g => stamp(g.startUtc) },
@@ -75,7 +89,7 @@ export const GapList: React.FC = () => {
       key: 'actions', header: 'Actions', label: 'Actions', align: 'end',
       cell: g => {
         if (!isActionable(g.state)) return null;
-        const off = act.isPending || !!runs.of(g.gapId)?.moving;
+        const off = act.isPending || g.state === 'LOADING' || !!runs.of(g.gapId)?.moving;
         return (
           <span className="cpm-pipeline-gaps__actions">
             <ObcButton variant="flat" disabled={off} onClick={() => act.mutate({ id: g.gapId, kind: 'retry' })}>Retry</ObcButton>
@@ -90,7 +104,7 @@ export const GapList: React.FC = () => {
     <section className="cpm-pipeline-gaps" aria-label="Gaps">
       <PanelHead title="Gaps" />
       <DataTable<Gap> caption="Gaps in the data" columns={columns} rows={query.data ?? []} rowKey={g => g.gapId}
-        rowDetail={g => { const text = message(g); return text ? <span className="cpm-field__error" role="alert">{text}</span> : null; }}
+        rowDetail={g => { const line = message(g); return line ? <span className="cpm-field__error" role="alert">{line}</span> : null; }}
         loading={query.isLoading} error={query.isError && !query.data ? query.error : undefined} onRetry={() => void query.refetch()}
         emptyTitle="No gaps" />
     </section>

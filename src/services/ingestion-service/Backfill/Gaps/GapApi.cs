@@ -8,6 +8,8 @@ namespace Traverse.IngestionService.Backfill.Gaps;
 public sealed class GapApi
 {
     public const int ListLimit = 500;
+    /// <summary>CHG-251 review I-1: Retry of a gap that is still LOADING (409).</summary>
+    public const string BeingLoaded = "This gap is being loaded";
     private static readonly string[] AllStates =
     {
         GapStates.Open, GapStates.Closed, GapStates.Waiting, GapStates.Loading, GapStates.Recalculated,
@@ -60,7 +62,9 @@ public sealed class GapApi
     /// <summary>Starts a MANUAL run for the gap's scope and puts a closed gap to LOADING with the run's id (an open gap
     /// stays OPEN, final review I1). A person decided,
     /// so the automatic age and attempt limits do not apply; the run still keeps within the span and age limits of every
-    /// backfill (400 with a plain reason). 409 while any run is active (the manual rule).</summary>
+    /// backfill (400 with a plain reason). 409 while any run is active (the manual rule), and for a gap still LOADING
+    /// (CHG-251 review I-1: it stays LOADING until the scheduler's next check after its run ended, so a second Retry in
+    /// that time would start a duplicate run over the same range).</summary>
     public async Task<IResult> RetryAsync(Guid gapId, string user, CancellationToken ct)
     {
         if (await _gaps.GetAsync(gapId, ct) is not { } gap) return Results.NotFound();
@@ -69,6 +73,7 @@ public sealed class GapApi
             {
                 error = gap.State == GapStates.Recalculated ? "This gap is already recalculated" : "This gap was dismissed",
             });
+        if (gap.State == GapStates.Loading) return Results.Conflict(new { error = BeingLoaded });
         var (otSource, noSource) = await OtSourceAsync(ct);
         if (otSource is null) return Results.BadRequest(new { error = noSource });
 

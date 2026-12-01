@@ -7,7 +7,10 @@
  *   own words; a 409 for the user's own run shows that run instead (CHG-246).
  * - Opening the tab while the user's own run is moving lands on Result for it: a MANUAL run of a plant history source, with no
  *   gapIds, started by this user (review M-7). New backfill returns to Range with the inputs cleared.
- * Plant history sources are the active IOTDB sources; with several, the user picks one.
+ * - During that run Range and What's missing stay open and the Check works; Start stays off until the run has ended, and Result
+ *   keeps showing the run (owner, 1 Dec; review M-1).
+ * Plant history sources are the active IOTDB sources; with several, the user picks one. An IOTDB source that is turned off only
+ * changes the line shown when there is none (review M-10).
  */
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -29,6 +32,11 @@ const saysAll = (ids: string[]) => ids.some(t => t.toLowerCase() === 'all');
 /** A datetime-local value read in the plant zone, as an ISO instant; null when empty or not a time. */
 const instant = (local: string) => (local ? zoneInputToIso(local, siteZone()) : null);
 const isPlantHistory = (s: DataSourceDto) => s.sourceType === 'IOTDB' && s.isActive;
+/** Every plant history source and whether one is turned off, from the data source list. */
+const plantHistory = (list: DataSourceDto[]) => ({
+  active: list.filter(isPlantHistory),
+  off: list.some(s => s.sourceType === 'IOTDB' && !s.isActive),
+});
 /** A Guid: the server may spell it in another case. */
 const sameId = (a?: string | null, b?: string | null) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 /** The user's own moving run on one of these sources (ownActiveRun's rule, source by source). */
@@ -37,14 +45,15 @@ const ownRunOn = (runs: BackfillRun[] | undefined, me: string | undefined, sourc
 
 export function useBackfillFlow() {
   const me = useAuthStore(s => s.user?.username);
-  const sourcesQuery = useQuery({ queryKey: ['backfill-sources'], queryFn: listDataSources, select: list => list.filter(isPlantHistory) });
-  const sources = sourcesQuery.data ?? [];
+  const sourcesQuery = useQuery({ queryKey: ['backfill-sources'], queryFn: listDataSources, select: plantHistory });
+  const sources = sourcesQuery.data?.active ?? [];
   const [chosen, setChosen] = useState<string | null>(null);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [loops, setLoops] = useState('');
   const [allLoops, setAllLoops] = useState(false);
-  const [step, setStep] = useState<Step>('range');
+  /** The step the user went to; null until then (Result when a run is shown, else Range). */
+  const [step, setStep] = useState<Step | null>(null);
   /** Next was pressed on Range: its problem shows from then on. */
   const [tried, setTried] = useState(false);
   /** The last Check's answer, with the request it answered. */
@@ -79,7 +88,10 @@ export function useBackfillFlow() {
   const latestKey = useRef(requestKey);
   latestKey.current = requestKey;
   const shown = preview && preview.key === requestKey ? preview.data : null;
-  const view: Step = shownId ? 'result' : step === 'missing' && !shown ? 'range' : step;
+  const wanted: Step = step ?? (shownId ? 'result' : 'range');
+  const view: Step = (wanted === 'result' && !shownId) || (wanted === 'missing' && !shown) ? 'range' : wanted;
+  /** The shown run (the user's own) still moves, or its first status read is on its way. */
+  const active = isActiveState(run?.state) || (!!shownId && !run && !statusLost);
 
   const changed = () => {
     setPreview(null);
@@ -118,6 +130,7 @@ export function useBackfillFlow() {
         setRunId(own.backfillId);
         setChosen(sources.find(s => sameId(s.configId, own.dataSourceId))?.configId ?? null);
         setPreview(null);
+        setStep('result');
       }
       return !!own;
     } catch { return false; }
@@ -140,13 +153,14 @@ export function useBackfillFlow() {
   const start = () => guard(async () => {
     setRunId((await startBackfill(request())).backfillId);
     setPreview(null);
+    setStep('result');
   }, { onConflict: resume });
   const cancel = () => guard(async () => {
     await cancelBackfill(shownId as string);
     await query.refetch();
   });
   const goTo = (target: Step) => {
-    if (target === 'result' || (target === 'missing' && !shown)) return;
+    if ((target === 'result' && !shownId) || (target === 'missing' && !shown)) return;
     setError(null);
     setStep(target);
   };
@@ -160,15 +174,15 @@ export function useBackfillFlow() {
 
   return {
     sources, sourcesLoading: sourcesQuery.isLoading, sourcesError: sourcesQuery.error, source,
+    sourceOff: !!sourcesQuery.data?.off,
     setSource: edit<string>(setChosen),
     from, to, loops, allLoops, typedAll,
     setFrom: edit(setFrom), setTo: edit(setTo), setLoops: edit(setLoops), setAllLoops: edit(setAllLoops),
     view, goTo, back: () => goTo('range'), next, reset: clearInputs,
     problem: tried ? problem : null, error, busy,
-    shown, loadable: !!shown && shown.loops.length > 0, start,
-    run, statusLost, retryStatus: () => void query.refetch(), cancel, newBackfill,
-    cancellable: isCancellableState(run?.state),
-    active: isActiveState(run?.state) || (!!shownId && !run && !statusLost),
+    shown, canStart: !!shown && shown.loops.length > 0 && !active, start,
+    hasRun: !!shownId, run, statusLost, retryStatus: () => void query.refetch(), cancel, newBackfill,
+    cancellable: isCancellableState(run?.state), active,
   };
 }
 
