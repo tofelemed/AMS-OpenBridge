@@ -32,6 +32,8 @@ namespace Traverse.CplmApi.BackgroundServices;
 ///   (b)   a job still running Cplm:Backfill:JobTimeoutMinutes (180) after its submission is cancelled through the Flink
 ///         client, its run marked FAILED, FAILED published ("took too long") and the next queued backfill started;
 ///   B-I2  a clean DONE whose runs changed no row (every recalculated row equal to the stored one) invalidates no plant day.
+/// CHG-242 (v2.10.2): when the result consumer kept rows of the backfill's runs for assumed historian quality, DONE carries
+/// one plain sentence saying how many and why (BackfillGateRule.KeptNote), after any other note; kept rows change no day.
 /// </summary>
 public sealed class BackfillRecalcMonitor : BackgroundService
 {
@@ -54,14 +56,18 @@ public sealed class BackfillRecalcMonitor : BackgroundService
     private readonly GateResultsPositions _positions;
     private readonly BackfillEpisodeRebuilder? _episodes;
     private readonly BackfillRecalcHealth? _health;
+    private readonly BackfillGateStats? _gateStats;
     /// <summary>Backfills whose last segment has been submitted (no replan while DONE waits for the result consumer).</summary>
     private readonly ConcurrentDictionary<Guid, byte> _allSubmitted = new();
 
     /// <param name="episodes">CHG-235 (Task 4.1): the episode rebuild after DONE (null = episodes are not rebuilt).</param>
+    /// <param name="gateStats">CHG-242: the result consumer's per-run tally of rows kept for assumed quality (null = no note).</param>
     public BackfillRecalcMonitor(ILogger<BackfillRecalcMonitor> logger, IOptions<BackfillRecalcOptions> options, IBackfillRecalcStore store,
         ICplmRecomputeService recompute, BackfillRecalcStarter starter, PlantClock clock, IGateResultsEndOffsets endOffsets,
-        GateResultsPositions positions, BackfillEpisodeRebuilder? episodes = null, BackfillRecalcHealth? health = null)
+        GateResultsPositions positions, BackfillEpisodeRebuilder? episodes = null, BackfillRecalcHealth? health = null,
+        BackfillGateStats? gateStats = null)
     {
+        _gateStats = gateStats;
         _health = health;
         _episodes = episodes;
         _logger = logger;
@@ -279,23 +285,27 @@ public sealed class BackfillRecalcMonitor : BackgroundService
     private async Task<bool> FinishAsync(List<BackfillRunRow> runs, DateTimeOffset now, CancellationToken ct, string? error, string? note = null)
     {
         var info = runs[0].Info;
+        var runIds = runs.Select(r => r.AnalysisRunId).ToList();
         var (first, last) = (runs[0].FirstMarkMs, runs[0].LastMarkMs);
         var days = new SortedDictionary<DateOnly, Guid>();
         foreach (var run in runs)
             foreach (var day in BackfillRecalcPlanner.PlantDays(BackfillRecalcPlanner.Expand(run.TargetEnds), _clock, first, last))
                 days.TryAdd(day, run.AnalysisRunId);
-        var results = error is null
-            ? (await _store.UpdatedWindowsAsync(runs.Select(r => r.AnalysisRunId).ToList(), first, last, ct)).Sum(u => u.Rows) : 0;
+        var results = error is null ? (await _store.UpdatedWindowsAsync(runIds, first, last, ct)).Sum(u => u.Rows) : 0;
         // B-I2: an unchanged row is not written, so no row carrying a run's id = no gate row changed = no plant day changed
+        // (CHG-242: a kept row is not written either, so the kept note below never keeps a day)
         if (error is null && note is null && results == 0) days.Clear();
         await _store.InvalidateDaysAsync(days.Select(d => (d.Key, d.Value)).ToList(), ct);
         if (error is null)
         {
-            await _starter.PublishAsync(info, BackfillRunEvent.Done, now, ct, results, days.Count, note);
+            // CHG-242: read, not taken - a failed publish repeats this pass with the same count
+            var kept = _gateStats?.KeptAssumedQualityOf(runIds) ?? 0;
+            var doneNote = JoinNotes(note, BackfillGateRule.KeptNote(kept, _options.AssumedQualityMayReplace));
+            await _starter.PublishAsync(info, BackfillRunEvent.Done, now, ct, results, days.Count, doneNote);
             // CHG-235: before the close, so a crash in between repeats it (once only: a rebuilt backfill stays rebuilt)
             if (_episodes is not null) await _episodes.MarkPendingAsync(info.BackfillId, ct);
-            _logger.LogInformation("Backfill {Backfill}: recalculation DONE - {Runs} part(s), {Results} result(s) updated, {Days} plant day(s) to store again{Note}",
-                info.BackfillId, runs.Count, results, days.Count, note is null ? "" : " (" + note + ")");
+            _logger.LogInformation("Backfill {Backfill}: recalculation DONE - {Runs} part(s), {Results} result(s) updated, {Kept} kept on assumed quality, {Days} plant day(s) to store again{Note}",
+                info.BackfillId, runs.Count, results, kept, days.Count, doneNote is null ? "" : " (" + doneNote + ")");
         }
         else
         {
@@ -305,6 +315,14 @@ public sealed class BackfillRecalcMonitor : BackgroundService
         }
         await _store.CloseAsync(info.BackfillId, ct);
         _allSubmitted.TryRemove(info.BackfillId, out _);
+        _gateStats?.ForgetRuns(runIds);
         return true;
+    }
+
+    /// <summary>CHG-242: the DONE notes in order ("some results were still arriving; 3 results unchanged: ..."); null when none.</summary>
+    internal static string? JoinNotes(params string?[] notes)
+    {
+        var present = notes.Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+        return present.Count == 0 ? null : string.Join("; ", present);
     }
 }

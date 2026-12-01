@@ -37,9 +37,10 @@ public sealed class BackfillGateFingerprintTests
         return JsonDocument.Parse(JsonSerializer.Serialize(o)).RootElement;
     }
 
-    private static BackfillGateAction Decide(StoredLiveGate? stored, JsonElement m, string mode = BackfillGateRule.RecalculateAll) =>
+    private static BackfillGateAction Decide(StoredLiveGate? stored, JsonElement m, string mode = BackfillGateRule.RecalculateAll,
+        bool assumedMayReplace = false) =>
         BackfillGateRule.Decide(stored, m.GetProperty("sample_count").GetInt32(), mode, ThisRun, false,
-            BackfillGateRule.FingerprintOf(m), BackfillGateRule.QualityAssumed(m));
+            BackfillGateRule.FingerprintOf(m), BackfillGateRule.QualityAssumed(m), assumedMayReplace);
 
     [Fact]
     public void Same_result_again_is_unchanged_in_recalculate_all()
@@ -79,9 +80,23 @@ public sealed class BackfillGateFingerprintTests
     [InlineData(BackfillGateRule.FillGaps, "INSUFFICIENT_DATA")]
     [InlineData(BackfillGateRule.RecalculateAll, "INSUFFICIENT_DATA")]
     [InlineData(BackfillGateRule.RecalculateAll, "NO_CALL")]
-    public void Row_on_assumed_quality_never_replaces(string mode, string storedDiagnosis)
+    public void Row_on_assumed_quality_never_replaces_with_the_switch_off(string mode, string storedDiagnosis)
         => Decide(Stored(storedDiagnosis, 4000), Message("NO_CALL", 8640, assumed: true), mode)
             .Should().Be(BackfillGateAction.KeptAssumedQuality, "ruling (b): it may only insert a missing row");
+
+    // CHG-242 (owner decision Q2): with Cplm:Backfill:AssumedQualityMayReplace on, more samples replace; the same count is kept
+    // (the fingerprint holds the sample count, so a replacement with more samples is never Unchanged)
+    [Theory]
+    [InlineData(BackfillGateRule.FillGaps, "INSUFFICIENT_DATA")]
+    [InlineData(BackfillGateRule.RecalculateAll, "INSUFFICIENT_DATA")]
+    [InlineData(BackfillGateRule.RecalculateAll, "NO_CALL")]
+    public void Row_on_assumed_quality_replaces_only_with_more_samples_with_the_switch_on(string mode, string storedDiagnosis)
+    {
+        Decide(Stored(storedDiagnosis, 4000), Message("NO_CALL", 8640, assumed: true), mode, assumedMayReplace: true)
+            .Should().Be(BackfillGateAction.Replace);
+        Decide(Stored(storedDiagnosis, 8640), Message("SUSPECTED_OSCILLATION", 8640, assumed: true), mode, assumedMayReplace: true)
+            .Should().Be(BackfillGateAction.KeptAssumedQuality, "the same sample count: C-I3's own case");
+    }
 
     [Fact]
     public void Row_on_assumed_quality_fills_a_missing_window()

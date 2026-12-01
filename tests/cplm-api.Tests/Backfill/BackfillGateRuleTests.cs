@@ -83,6 +83,72 @@ public sealed class BackfillGateRuleTests
             .Should().Be(BackfillGateAction.Insert, "only a replacement takes over a hash");
     }
 
+    // CHG-242 (owner decision Q2, 1 Dec): a result resting on historian samples stored without a quality may replace a
+    // stored result only when it holds MORE samples (the gap it fills, Cplm:Backfill:AssumedQualityMayReplace on); equal or
+    // fewer keeps the stored row (counted as kept); off = ruling (b) as before; real quality is untouched by the switch.
+    [Theory]
+    [InlineData("NO_CALL", BackfillGateRule.RecalculateAll)]
+    [InlineData("INSUFFICIENT_DATA", BackfillGateRule.RecalculateAll)]
+    [InlineData("INSUFFICIENT_DATA", BackfillGateRule.FillGaps)]
+    public void Assumed_quality_row_with_more_samples_replaces_with_the_switch_on(string diagnosis, string mode)
+        => BackfillGateRule.Decide(Stored(diagnosis, 680), 720, mode, ThisRun, qualityAssumed: true, assumedMayReplace: true)
+            .Should().Be(BackfillGateAction.Replace);
+
+    [Theory]
+    [InlineData(680)]
+    [InlineData(679)]
+    public void Assumed_quality_row_without_more_samples_is_kept(int incoming)
+        => BackfillGateRule.Decide(Stored("NO_CALL", 680), incoming, BackfillGateRule.RecalculateAll, ThisRun,
+                qualityAssumed: true, assumedMayReplace: true)
+            .Should().Be(BackfillGateAction.KeptAssumedQuality, "the same or fewer samples: C-I3's own case, the stored row stays");
+
+    [Fact]
+    public void Assumed_quality_row_is_kept_whatever_its_samples_with_the_switch_off()
+    {
+        BackfillGateRule.Decide(Stored("NO_CALL", 680), 720, BackfillGateRule.RecalculateAll, ThisRun, qualityAssumed: true, assumedMayReplace: false)
+            .Should().Be(BackfillGateAction.KeptAssumedQuality, "off restores ruling (b)");
+        BackfillGateRule.Decide(Stored("INSUFFICIENT_DATA", 680), 720, BackfillGateRule.FillGaps, ThisRun, qualityAssumed: true)
+            .Should().Be(BackfillGateAction.KeptAssumedQuality, "the rule alone (no switch passed) is ruling (b); the setting turns it on");
+    }
+
+    [Fact]
+    public void Assumed_quality_row_with_more_samples_still_meets_the_other_rules()
+    {
+        BackfillGateRule.Decide(Stored("NO_CALL", 680), 720, BackfillGateRule.FillGaps, ThisRun, qualityAssumed: true, assumedMayReplace: true)
+            .Should().Be(BackfillGateAction.Skip, "fill-gaps keeps a complete row, whatever the quality");
+        BackfillGateRule.Decide(Stored("NO_CALL", 680, ThisRun), 720, BackfillGateRule.RecalculateAll, ThisRun, qualityAssumed: true, assumedMayReplace: true)
+            .Should().Be(BackfillGateAction.Skip, "its own row, redelivered");
+        BackfillGateRule.Decide(Stored("INSUFFICIENT_DATA", 680), 720, BackfillGateRule.FillGaps, ThisRun, jobHashHeldByAnotherRow: true,
+                qualityAssumed: true, assumedMayReplace: true)
+            .Should().Be(BackfillGateAction.Skip, "the job's hash is held by another row");
+        BackfillGateRule.Decide(null, 720, BackfillGateRule.FillGaps, ThisRun, qualityAssumed: true, assumedMayReplace: false)
+            .Should().Be(BackfillGateAction.Insert, "a missing window is filled either way");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Row_on_real_quality_is_unaffected_by_the_switch(bool on)
+    {
+        BackfillGateRule.Decide(Stored("NO_CALL", 680), 680, BackfillGateRule.RecalculateAll, ThisRun, assumedMayReplace: on)
+            .Should().Be(BackfillGateAction.Replace);
+        BackfillGateRule.Decide(Stored("NO_CALL", 680), 679, BackfillGateRule.RecalculateAll, ThisRun, assumedMayReplace: on)
+            .Should().Be(BackfillGateAction.Skip);
+        BackfillGateRule.Decide(Stored("NO_CALL", 680), 720, BackfillGateRule.FillGaps, ThisRun, assumedMayReplace: on)
+            .Should().Be(BackfillGateAction.Skip);
+        BackfillGateRule.Decide(Stored("INSUFFICIENT_DATA", 680), 680, BackfillGateRule.FillGaps, ThisRun, assumedMayReplace: on)
+            .Should().Be(BackfillGateAction.Replace);
+    }
+
+    [Theory]
+    [InlineData(0L, true, null)]
+    [InlineData(12L, true, "12 results unchanged: no new samples in their time range")]
+    [InlineData(1L, true, "1 result unchanged: no new samples in its time range")]
+    [InlineData(12L, false, "12 results unchanged")]
+    [InlineData(1L, false, "1 result unchanged")]
+    public void Kept_note_is_one_plain_sentence(long kept, bool assumedMayReplace, string? expected)
+        => BackfillGateRule.KeptNote(kept, assumedMayReplace).Should().Be(expected);
+
     [Theory]
     [InlineData(null, BackfillGateRule.FillGaps)]
     [InlineData("", BackfillGateRule.FillGaps)]

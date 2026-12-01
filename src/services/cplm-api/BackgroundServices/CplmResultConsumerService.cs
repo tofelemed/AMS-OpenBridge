@@ -69,7 +69,8 @@ public sealed class CplmResultConsumerService : BackgroundService
         Traverse.CplmApi.Services.Backfill.GateResultsPositions positions,
         [FromKeyedServices("cplm")] NpgsqlDataSource dataSource,
         Traverse.CplmApi.Services.Backfill.IBackfillKpiHistory? backfillHistory = null,   // CHG-233: KPI history of stored rows
-        Traverse.CplmApi.Services.ConsumerRetryStats? retryStats = null)                  // CHG-238: /health database state
+        Traverse.CplmApi.Services.ConsumerRetryStats? retryStats = null,                  // CHG-238: /health database state
+        IOptions<Traverse.CplmApi.Services.Backfill.BackfillRecalcOptions>? backfillOptions = null)   // CHG-242: Cplm:Backfill
     {
         _logger = logger;
         _dataSource = dataSource;
@@ -77,7 +78,13 @@ public sealed class CplmResultConsumerService : BackgroundService
         _partitions = partitionOptions.Value;
         _heartbeat = heartbeat;
         _guard = guard;
-        _backfill = new Traverse.CplmApi.Services.Backfill.BackfillGateWriter(logger, backfillStats, history: backfillHistory);
+        // CHG-242: Cplm:Backfill:AssumedQualityMayReplace (default true, owner decision Q2) - a recalculated result on assumed
+        // historian quality may replace a stored one when it holds more samples
+        var assumedMayReplace = backfillOptions?.Value.AssumedQualityMayReplace ?? true;
+        _backfill = new Traverse.CplmApi.Services.Backfill.BackfillGateWriter(logger, backfillStats, history: backfillHistory,
+            assumedQualityMayReplace: assumedMayReplace);
+        logger.LogInformation("Recalculated results on historian data without a stored quality replace a stored result {Rule} (Cplm:Backfill:AssumedQualityMayReplace={On})",
+            assumedMayReplace ? "only when they hold more samples" : "never", assumedMayReplace);
         _positions = positions;
 
         var config = new ConsumerConfig

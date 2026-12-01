@@ -7,8 +7,9 @@ namespace Traverse.CplmApi.Services.Backfill;
 /// <summary>What happens to one recalculated gate result. <see cref="Failed"/> is the writer's outcome for a row the
 /// database refused (never a decision of the rule). Final-review fixes (CHG-233): <see cref="Unchanged"/> = the stored row
 /// already says the same (fingerprint equal: no update, no revision); <see cref="KeptAssumedQuality"/> = a row judged on
-/// assumed historian quality met a stored row (it may only insert); <see cref="DroppedNoRun"/> = a BACKFILL row without
-/// analysis_run_id (the writer's guard: never stored as an unmarked live row). The values index the tallies: append only.</summary>
+/// assumed historian quality met a stored row (CHG-242: and held no more samples, or the switch is off);
+/// <see cref="DroppedNoRun"/> = a BACKFILL row without analysis_run_id (the writer's guard: never stored as an unmarked live
+/// row). The values index the tallies: append only.</summary>
 public enum BackfillGateAction { Insert, Replace, Skip, Failed, Unchanged, KeptAssumedQuality, DroppedNoRun }
 
 /// <summary>The LIVE / flink row stored for the window of a recalculated result (the newest one when several bundles exist).
@@ -40,6 +41,11 @@ public sealed record StoredLiveGate(long Id, DateTime WindowEnd, string? Diagnos
 ///            a second run over the same range changes nothing;
 ///   C-I3 / ruling (b): a row with top-level "historian_quality_assumed": true (its window held historian samples stored
 ///         without a quality) -> KeptAssumedQuality whenever a row is stored: it may only fill a missing window.
+/// CHG-242 (v2.10.2, owner decision Q2, 1 Dec): with Cplm:Backfill:AssumedQualityMayReplace on (the setting's default) such a
+///   row may replace a stored row only when it holds strictly MORE samples than the stored one (the gap it fills); it then
+///   meets the rules above like any row (so fill-gaps still keeps a complete row). The same or fewer samples -> KeptAssumedQuality
+///   (C-I3's own case: a live row judged on real quality is never replaced by the same data read as GOOD). Off = ruling (b).
+///   The rule alone (switch not passed) is ruling (b); only the setting turns the replacement on.
 /// The run mode is analysis_run.manifest->>'mode' (Task 3.4 writes it); missing or unknown is FILL_GAPS.
 /// </summary>
 public static class BackfillGateRule
@@ -70,12 +76,15 @@ public static class BackfillGateRule
     /// <param name="jobHashHeldByAnotherRow">Another row already has (loop, kind, window end, flink, the job's hash).</param>
     /// <param name="incomingFingerprint">The recalculated row's <see cref="Fingerprint"/> (null = not compared).</param>
     /// <param name="qualityAssumed">The row carries top-level <c>historian_quality_assumed: true</c>.</param>
+    /// <param name="assumedMayReplace">CHG-242: Cplm:Backfill:AssumedQualityMayReplace - such a row may replace a stored one
+    /// when it holds more samples (false = ruling (b): it never replaces).</param>
     public static BackfillGateAction Decide(StoredLiveGate? stored, int newSampleCount, string mode,
-        Guid? runId = null, bool jobHashHeldByAnotherRow = false, string? incomingFingerprint = null, bool qualityAssumed = false)
+        Guid? runId = null, bool jobHashHeldByAnotherRow = false, string? incomingFingerprint = null, bool qualityAssumed = false,
+        bool assumedMayReplace = false)
     {
         if (stored is null) return BackfillGateAction.Insert;
         if (runId is not null && stored.AnalysisRunId == runId) return BackfillGateAction.Skip;
-        if (qualityAssumed) return BackfillGateAction.KeptAssumedQuality;
+        if (qualityAssumed && !(assumedMayReplace && newSampleCount > stored.SampleCount)) return BackfillGateAction.KeptAssumedQuality;
         var replaceable = string.Equals(stored.Diagnosis, Incomplete, StringComparison.Ordinal)
                           || NormalizeMode(mode) == RecalculateAll;
         if (!replaceable || newSampleCount < stored.SampleCount || jobHashHeldByAnotherRow) return BackfillGateAction.Skip;
@@ -114,6 +123,20 @@ public static class BackfillGateRule
         var samples = root.TryGetProperty("sample_count", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt32(out var n) ? n : 0;
         var gates = root.TryGetProperty("gates", out var g) ? CanonicalGates(g) : "";
         return Fingerprint(Str("diagnosis"), gates, samples, Str("bundle_hash") ?? "legacy");
+    }
+
+    /// <summary>
+    /// CHG-242: the DONE note for a backfill whose recalculated results were kept because they rest on historian samples
+    /// stored before quality was recorded (and, with <paramref name="assumedMayReplace"/> on, hold no more samples than the
+    /// stored result); null when none was kept. Plain words for the backfill panel (backfill_run.error); review M-6: no
+    /// "window" or "quality mark". With the switch off the reason is left out (there is no plain way to say it).
+    /// </summary>
+    public static string? KeptNote(long kept, bool assumedMayReplace)
+    {
+        if (kept <= 0) return null;
+        var one = kept == 1;
+        var head = one ? "1 result unchanged" : kept.ToString(CultureInfo.InvariantCulture) + " results unchanged";
+        return assumedMayReplace ? head + ": no new samples in " + (one ? "its" : "their") + " time range" : head;
     }
 
     /// <summary>C-I3 / ruling (b): the row's window held historian samples stored without a quality.</summary>

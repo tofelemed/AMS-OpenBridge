@@ -32,7 +32,9 @@ namespace Traverse.CplmApi.Services.Backfill;
 ///
 /// Final-review fixes (CHG-233): a BACKFILL row without analysis_run_id is dropped and counted before any database work
 /// (minor a: it would be stored as an unmarked live row); an unchanged row (B-I2) and a row on assumed historian quality
-/// that meets a stored row (C-I3) are counted and write nothing.
+/// that meets a stored row (C-I3) are counted and write nothing. CHG-242: with Cplm:Backfill:AssumedQualityMayReplace on, a
+/// row on assumed quality holding more samples than the stored one is replaced through the same path as any replacement
+/// (revision copy first, then the in-place update, one transaction).
 /// </summary>
 public sealed class BackfillGateWriter
 {
@@ -48,13 +50,20 @@ public sealed class BackfillGateWriter
     private readonly IBackfillKpiHistory? _history;
 
     /// <param name="history">CHG-233 (Task 3.5): the IoTDB KPI history of a row once it is stored (null = not written).</param>
-    public BackfillGateWriter(ILogger logger, BackfillGateStats stats, Func<DateTimeOffset>? utcNow = null, IBackfillKpiHistory? history = null)
+    /// <param name="assumedQualityMayReplace">CHG-242: Cplm:Backfill:AssumedQualityMayReplace, handed in by the result consumer
+    /// (false here = ruling (b); the setting's own default is true).</param>
+    public BackfillGateWriter(ILogger logger, BackfillGateStats stats, Func<DateTimeOffset>? utcNow = null, IBackfillKpiHistory? history = null,
+        bool assumedQualityMayReplace = false)
     {
         _logger = logger;
         _stats = stats;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         _history = history;
+        AssumedQualityMayReplace = assumedQualityMayReplace;
     }
+
+    /// <summary>CHG-242: a result on assumed historian quality may replace a stored one when it holds more samples.</summary>
+    internal bool AssumedQualityMayReplace { get; }
 
     /// <summary>Applies the rule to one message (loop id and window end already validated by the consumer). Throws only a
     /// transient database error (CHG-238: the consumer retries the row) or, while <paramref name="ct"/> is cancelled (shutdown),
@@ -119,7 +128,7 @@ public sealed class BackfillGateWriter
         var held = stored is not null && stored.BundleHash != jobHash
                    && await HashHeldAsync(conn, tx, root, loopId, jobHash, stored.Id, ct);
         var action = BackfillGateRule.Decide(stored, samples, mode, runId, held, BackfillGateRule.FingerprintOf(root),
-            BackfillGateRule.QualityAssumed(root));
+            BackfillGateRule.QualityAssumed(root), AssumedQualityMayReplace);
         if (action == BackfillGateAction.Insert)
         {
             await using var insert = GateCommand(BackfillGateSql.InsertLive, conn, tx, root, loopId, payload);

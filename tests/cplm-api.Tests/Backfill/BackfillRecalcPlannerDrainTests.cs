@@ -130,6 +130,61 @@ public sealed class BackfillRecalcPlannerDrainTests
         rig.Published.Events.Last().State.Should().Be("FAILED");
     }
 
+    // CHG-242: DONE says in plain words how many results stayed unchanged because they rest on historian data stored without
+    // a quality and gained no samples (review M-6: no "window" / "quality mark"); the count is the backfill's own runs', and
+    // kept rows change no plant day
+    [Fact]
+    public async Task Done_carries_a_plain_note_when_results_were_kept_for_assumed_quality()
+    {
+        var (rig, run) = await Started();
+        for (var i = 0; i < 12; i++) rig.GateStats.On(BackfillGateAction.KeptAssumedQuality, run.AnalysisRunId);
+        rig.GateStats.On(BackfillGateAction.KeptAssumedQuality, Guid.NewGuid());   // another backfill's row: not this run's
+        rig.GateStats.On(BackfillGateAction.Skip, run.AnalysisRunId);
+        rig.Flink.JobStates["job-0"] = "FINISHED";
+
+        (await rig.Monitor.TickAsync(Now.AddSeconds(30), Ct)).Should().Be(1);
+
+        var done = rig.Published.Events.Last();
+        (done.State, done.ResultsUpdated, done.DaysUpdated).Should().Be(("DONE", 0L, 0L), "a kept row changes nothing");
+        done.Error.Should().Be("12 results unchanged: no new samples in their time range");
+        rig.Store.Invalidated.Should().BeEmpty();
+        rig.GateStats.KeptAssumedQualityOf(new[] { run.AnalysisRunId }).Should().Be(0, "forgotten once the backfill is closed");
+        rig.GateStats.KeptAssumedQuality.Should().Be(13, "the /health total is kept");
+    }
+
+    [Fact]
+    public async Task Done_has_no_note_when_no_result_was_kept()
+    {
+        var (rig, run) = await Started();
+        rig.GateStats.On(BackfillGateAction.KeptAssumedQuality, Guid.NewGuid());   // only another run's
+        rig.Store.Updated.Add(new UpdatedGateWindow(run.AnalysisRunId, Ms("2026-11-26T12:00Z"), 5));
+        rig.Flink.JobStates["job-0"] = "FINISHED";
+
+        (await rig.Monitor.TickAsync(Now.AddSeconds(30), Ct)).Should().Be(1);
+
+        var done = rig.Published.Events.Last();
+        (done.State, done.ResultsUpdated, done.Error).Should().Be(("DONE", 5L, (string?)null));
+    }
+
+    [Fact]
+    public async Task Kept_note_follows_the_still_arriving_note_and_the_switch()
+    {
+        var (rig, run) = await Started();
+        rig.Settings.AssumedQualityMayReplace = false;
+        rig.EndOffsets.EndOffsets = new() { [0] = 1000 };
+        rig.Positions.Record(0, 10);
+        rig.Store.Updated.Add(new UpdatedGateWindow(run.AnalysisRunId, Ms("2026-11-26T12:00Z"), 3));
+        rig.GateStats.On(BackfillGateAction.KeptAssumedQuality, run.AnalysisRunId);
+        rig.Flink.JobStates["job-0"] = "FINISHED";
+
+        (await rig.Monitor.TickAsync(Now, Ct)).Should().Be(0);
+        (await rig.Monitor.TickAsync(Now.AddMinutes(31), Ct)).Should().Be(1);
+
+        var done = rig.Published.Events.Last();
+        (done.State, done.ResultsUpdated, done.DaysUpdated).Should().Be(("DONE", 3L, 4L));
+        done.Error.Should().Be("some results were still arriving; 1 result unchanged");
+    }
+
     [Fact]
     public void Positions_keep_the_newest_processed_offset_per_partition()
     {

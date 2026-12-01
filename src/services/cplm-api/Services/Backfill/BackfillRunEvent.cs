@@ -134,6 +134,15 @@ public sealed class BackfillRecalcOptions
     /// read for one loop serves its linked loops too (0 = off). Costs up to N + 1 decoded series per subtask on the heap.</summary>
     public int SeriesCache { get; set; } = DefaultSeriesCache;
 
+    /// <summary>
+    /// CHG-242 (v2.10.2, owner decision Q2, 1 Dec): a recalculated result whose window holds historian samples stored before
+    /// quality was recorded (historian_quality_assumed) may replace the stored result when it holds MORE samples; the same
+    /// or fewer keeps the stored one (counted keptAssumedQuality, named in the DONE note). False restores ruling (b) of the
+    /// v2.10.1 final review (C-I3): such a result only fills a missing window. Read by the result consumer (the rule) and
+    /// the monitor (the note's wording). A value that is not true / false stops cplm-api when the configuration binds.
+    /// </summary>
+    public bool AssumedQualityMayReplace { get; set; } = true;
+
     /// <summary><see cref="WindowKinds"/> parsed (shortest first).</summary>
     public IReadOnlyList<string> Kinds => ParseWindowKinds(WindowKinds);
 

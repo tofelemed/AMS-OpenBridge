@@ -196,15 +196,19 @@ public sealed record BackfillRecalcRig(BackfillRunEventConsumer Consumer, Backfi
         var guard = new SingleMemberGuard(NullLogger<SingleMemberGuard>.Instance, heartbeat, "unused:9092");
         var consumer = new BackfillRunEventConsumer(NullLogger<BackfillRunEventConsumer>.Instance, Options.Create(new KafkaOptions()),
             options, heartbeat, guard, store, starter);
+        var gateStats = new BackfillGateStats();   // CHG-242: the result consumer's per-run kept tally (the DONE note)
         var monitor = new BackfillRecalcMonitor(NullLogger<BackfillRecalcMonitor>.Instance, options, store, recompute, starter,
-            clock ?? PlantClock.Utc, endOffsets, positions, episodes, health);
-        return new BackfillRecalcRig(consumer, monitor, store, flink, published, endOffsets, positions) { Settings = options.Value, Clock = clock, Health = health, Starter = starter };
+            clock ?? PlantClock.Utc, endOffsets, positions, episodes, health, gateStats);
+        return new BackfillRecalcRig(consumer, monitor, store, flink, published, endOffsets, positions)
+            { Settings = options.Value, Clock = clock, Health = health, Starter = starter, GateStats = gateStats };
     }
 
     public BackfillRecalcOptions Settings { get; private init; } = new();
     public PlantClock? Clock { get; private init; }
     public BackfillRecalcHealth? Health { get; private init; }
     public BackfillRecalcStarter Starter { get; private init; } = null!;
+    /// <summary>CHG-242: what the result consumer counted per run (the test records kept rows here).</summary>
+    public BackfillGateStats GateStats { get; private init; } = new();
 
     /// <summary>Final review B-I1: cplm-api restarted - a new consumer and monitor (nothing kept in memory) over the same
     /// database (store), Flink, Kafka and result consumer.</summary>
@@ -217,8 +221,9 @@ public sealed record BackfillRecalcRig(BackfillRunEventConsumer Consumer, Backfi
         var guard = new SingleMemberGuard(NullLogger<SingleMemberGuard>.Instance, heartbeat, "unused:9092");
         var consumer = new BackfillRunEventConsumer(NullLogger<BackfillRunEventConsumer>.Instance, Options.Create(new KafkaOptions()),
             options, heartbeat, guard, Store, starter);
+        var gateStats = new BackfillGateStats();   // process memory: the tally of the old process is gone
         var monitor = new BackfillRecalcMonitor(NullLogger<BackfillRecalcMonitor>.Instance, options, Store, recompute, starter,
-            Clock ?? PlantClock.Utc, EndOffsets, Positions);
-        return this with { Consumer = consumer, Monitor = monitor };
+            Clock ?? PlantClock.Utc, EndOffsets, Positions, gateStats: gateStats);
+        return this with { Consumer = consumer, Monitor = monitor, GateStats = gateStats };
     }
 }
