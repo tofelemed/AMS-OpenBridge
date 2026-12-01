@@ -19,8 +19,10 @@ export const MissingStep: React.FC<{ flow: BackfillFlow }> = ({ flow }) => {
     <>
       {t.loops > 0 && (
         <p className="cpm-admin-total">
-          <strong>{count(t.loops)}</strong> loops · <strong>{count(t.hours)}</strong> hours
-          · <strong>{count(t.missing)}</strong> slots missing · <strong>{count(t.onOt)}</strong> samples on the plant history
+          <strong>{count(t.loops)}</strong>{t.loops === 1 ? ' loop' : ' loops'}{' · '}
+          <strong>{count(t.hours)}</strong>{t.hours === 1 ? ' hour' : ' hours'}{' · '}
+          <strong>{count(t.missing)}</strong>{t.missing === 1 ? ' slot missing' : ' slots missing'}{' · '}
+          <strong>{count(t.onOt)}</strong>{t.onOt === 1 ? ' sample' : ' samples'} on the plant history
         </p>
       )}
       <BackfillPreviewTable preview={preview} />

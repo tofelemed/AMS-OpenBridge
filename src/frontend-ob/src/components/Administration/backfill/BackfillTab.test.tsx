@@ -127,6 +127,16 @@ describe('Backfill tab, Range', () => {
 });
 
 describe("Backfill tab, What's missing", () => {
+  it('says one loop, one hour and one slot in the singular (lab check, 1 Dec)', async () => {
+    api.previewBackfill.mockResolvedValue({
+      loops: [{ loopId: 'FIC30202', hours: [{ hourUtc: '2026-11-29T15:00:00Z', expected: 720, onOt: 2384, inOurs: 719, toLoad: 1 }] }],
+      skipped: [],
+    });
+    await open();
+    await toMissing();
+    expect(screen.getByText(/ · /).textContent).toBe('1 loop · 1 hour · 1 slot missing · 2,384 samples on the plant history');
+  });
+
   it('shows the totals first, then each loop, then the loops not loaded', async () => {
     api.previewBackfill.mockResolvedValue(bigPreview());
     await open();
