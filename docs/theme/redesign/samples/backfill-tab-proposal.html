@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="day">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proposal: Backfill tab in Administration (sample)</title>
+<style>
+  /* Traverse tokens and parts as in administration-proposal.html. A PROPOSAL ONLY: nothing here is built.
+     Design: docs/superpowers/specs/2026-12-01-backfill-tab-design.md. Loop names are Marun's; counts are illustrative.
+     Add data source texts quoted from wizard/WizardBasics.tsx and wizard/WizardAdvanced.tsx (1 Dec 2026). Day theme. */
+  [data-theme="day"] { --page:#F3F6FA; --panel:#FFFFFF; --raised:#E8EEF5; --hover:#E5ECF4; --selected:#DDF3F6; --border:#D3DCE8; --strong:#75879C; --text:#152238; --text2:#4B5D73; --muted:#596B81; --action:#006B83; --on:#FFFFFF; --ok:#16724A; --ok-bg:#E5F5ED; --warn:#8A5700; --warn-bg:#FFF3D6; --bad:#B42332; --bad-bg:#FDECEE; --info:#1764C0; --info-bg:#E9F1FC; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.5 "Noto Sans", Inter, ui-sans-serif, system-ui, "Segoe UI", sans-serif; }
+  .wrap { max-width: 1440px; padding: 20px 24px 32px; }
+  .ttl { margin: 0 0 18px; font-size: 22px; font-weight: 600; }
+  .pan { margin: 0 0 32px; }
+  .ph { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+  .ph h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--action); } .ph p { margin: 0; color: var(--text2); }
+  .n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--bad); color: var(--on); font-size: 11px; font-weight: 700; flex: none; }
+  .subl { margin: 0 0 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--text2); }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
+  /* app frame */
+  .frame { overflow: hidden; }
+  .shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: 64px auto; }
+  .top { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--border); min-width: 0; }
+  .top b { font-size: 18px; margin-inline-end: 22px; white-space: nowrap; } .top b span { color: var(--action); font-size: 15px; }
+  .topf { height: 40px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--strong); border-radius: 6px; color: var(--text2); white-space: nowrap; }
+  .side { background: var(--page); border-inline-end: 1px solid var(--border); padding: 12px 8px; color: var(--text2); font-size: 13px; }
+  .side h6 { margin: 12px 12px 4px; font-size: 12px; font-weight: 400; } .side h6:first-child { margin-top: 4px; font-weight: 600; color: var(--text); }
+  .side div { height: 32px; display: flex; align-items: center; padding: 0 12px 0 34px; border-radius: 6px; color: var(--text); }
+  .side div.on { background: var(--selected); color: var(--action); font-weight: 600; box-shadow: inset 3px 0 0 var(--action); }
+  main { padding: 24px 24px 32px; min-width: 0; background: var(--page); }
+  .head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+  .eyebrow { display: block; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--text2); }
+  h1 { margin: 2px 0 0; font-size: 22px; font-weight: 600; } .grow { flex: 1; }
+  /* controls */
+  .btn { height: 40px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 6px; color: var(--action); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; background: none; border: 0; }
+  .btn--out { border: 1px solid var(--strong); color: var(--text); } .btn--raised { background: var(--action); color: var(--on); }
+  .btn[disabled] { background: var(--raised); color: var(--muted); border: 1px solid var(--border); cursor: default; }
+  .btn--sm { height: 32px; } .btn[aria-pressed="true"] { background: var(--selected); border-color: var(--action); color: var(--action); }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 0 0 16px; align-items: flex-end; overflow-x: auto; scrollbar-width: thin; }
+  .tab { padding: 10px 14px 8px; border-bottom: 2px solid transparent; color: var(--text2); cursor: pointer; white-space: nowrap; }
+  .tab[aria-selected="true"] { color: var(--action); font-weight: 600; border-bottom-color: var(--action); }
+  .tab.off { color: var(--muted); opacity: .6; cursor: default; }
+  .tab--link { color: var(--action); font-weight: 600; margin-inline-start: 8px; }
+  .in { height: 40px; border: 1px solid var(--strong); border-radius: 6px; padding: 0 10px; font: inherit; color: var(--text); background: var(--panel); width: 100%; min-width: 0; }
+  .in[disabled] { background: var(--raised); color: var(--text2); } .in::placeholder { color: var(--muted); }
+  textarea.in { height: 84px; padding: 8px 10px; resize: vertical; }
+  .dt { padding-inline-end: 36px; background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2716%27 height=%2716%27 viewBox=%270 0 16 16%27%3E%3Crect x=%272%27 y=%273%27 width=%2712%27 height=%2711%27 rx=%271.5%27 fill=%27none%27 stroke=%27%234B5D73%27 stroke-width=%271.4%27/%3E%3Cpath d=%27M2 6.5h12M5 1.5v3M11 1.5v3%27 stroke=%27%234B5D73%27 stroke-width=%271.4%27/%3E%3C/svg%3E") no-repeat right 11px center; }
+  .fl { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text2); min-width: 0; }
+  .fl small { color: var(--text2); font-size: 12px; } .fl small.w { color: var(--warn); }
+  .fgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .ro { min-height: 40px; display: flex; align-items: center; color: var(--text); font-size: 14px; }
+  .lrow { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .ck { display: inline-flex; align-items: center; gap: 8px; margin-inline-start: 16px; color: var(--text); font-size: 14px; cursor: pointer; }
+  input[type="checkbox"], input[type="radio"] { width: 16px; height: 16px; margin: 0; accent-color: var(--action); flex: none; }
+  .chk { display: flex; align-items: flex-start; gap: 8px; min-height: 40px; color: var(--text); padding-top: 9px; } .chk input { margin-top: 3px; }
+  .chk small { display: block; color: var(--text2); font-size: 12px; }
+  .rad { display: flex; align-items: center; gap: 8px; min-height: 32px; color: var(--text); }
+  .ind { margin-inline-start: 24px; }
+  .q { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-inline-start: 6px; border: 1px solid var(--strong); border-radius: 50%; font-size: 10px; color: var(--muted); cursor: help; vertical-align: 1px; font-weight: 400; letter-spacing: 0; text-transform: none; flex: none; }
+  .ib { width: 32px; height: 32px; display: inline-grid; place-items: center; border: 1px solid var(--strong); border-radius: 6px; background: var(--panel); color: var(--text2); font-size: 14px; }
+  .ib[disabled] { color: var(--muted); border-color: var(--border); }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  .df { display: flex; align-items: center; gap: 8px; margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--border); }
+  /* backfill steps */
+  .stp { max-width: 820px; padding: 4px 24px 20px; } .stp .tabs { margin: 4px 0 16px; }
+  .tot { margin: 0 0 12px; color: var(--text2); } .tot b { color: var(--text); font-size: 16px; font-weight: 600; margin-inline-end: 2px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: start; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--border); vertical-align: middle; font-size: 13px; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--text2); font-weight: 600; }
+  .r { text-align: end; font-variant-numeric: tabular-nums; } tbody tr[title] { cursor: help; } tbody tr[title]:hover { background: var(--hover); }
+  .more td { border-bottom: 0; padding: 4px 0 0; } .more .btn { padding: 0; }
+  .note { margin: 10px 0 0; color: var(--text2); font-size: 13px; }
+  .res3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+  .box { padding: 10px 12px; border-radius: 8px; } .box b { font-weight: 600; }
+  .box--run { background: var(--info-bg); } .box--run b { color: var(--info); }
+  .box--ok { background: var(--ok-bg); } .box--ok b { color: var(--ok); }
+  .box--bad { background: var(--bad-bg); } .box--bad b { color: var(--bad); }
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 1px 10px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel); color: var(--text); white-space: nowrap; vertical-align: 1px; }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .t-bad i { background: var(--bad); } .t-warn i { background: var(--warn); } .t-ok i { background: var(--ok); }
+  .sample { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 0 0; color: var(--text2); }
+  /* pipeline health gaps */
+  .gaps { padding: 12px 16px 8px; overflow-x: auto; } .gaps h3 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+  .gt { table-layout: fixed; min-width: 640px; } .gt td { overflow-wrap: anywhere; }
+  .acts { display: inline-flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+  .acts .btn[disabled] { background: none; border-color: transparent; color: var(--muted); opacity: .55; }
+  .st2 { display: inline-block; color: var(--text2); margin-inline-start: 6px; white-space: nowrap; }
+  tr.hasmsg td { border-bottom: 0; } tr.msg td { padding-top: 0; color: var(--bad); } tr.msg b { font-weight: 600; }
+  .gaps + .subl { margin-top: 16px; } .gaps tbody tr:last-child td { border-bottom: 0; }
+  /* add data source, before and after */
+  .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 16px; align-items: start; }
+  .dlg { padding: 20px 24px; box-shadow: 0 8px 28px rgba(21, 34, 56, .10); }
+  .dlg h3 { margin: 0 0 4px; font-size: 18px; font-weight: 600; display: flex; align-items: center; } .dlg h3 > span { margin-inline-start: auto; color: var(--text2); font-weight: 400; }
+  .dlg h4 { margin: 16px 0 6px; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 4px; } .dlg h4 .btn { margin-inline-start: auto; height: 32px; }
+  .dlg p { margin: 8px 0; } .dlg .tabs { margin: 8px 0 4px; }
+  .trow { display: grid; grid-template-columns: 1fr 32px; gap: 8px; }
+  .gone { background: var(--bad-bg); text-decoration: line-through; text-decoration-color: var(--bad); border-radius: 3px; }
+  .gone-b { background: var(--bad-bg); border-radius: 6px; padding: 1px 8px 4px; margin: 8px -8px 0; text-decoration: line-through; text-decoration-color: var(--bad); color: var(--text2); }
+  .gone-b h4 { margin-top: 6px; color: var(--text); } .q.gone { border-color: var(--bad); color: var(--bad); }
+  del.gone { color: var(--text2); font-size: 12px; margin-inline-start: 6px; }
+  @media (max-width: 1100px) {
+    .shell { grid-template-columns: minmax(0, 1fr); } .side, .topf { display: none; }
+    .two, .res3 { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 800px) { .wrap { padding: 16px 16px 24px; } main { padding: 16px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1 class="ttl">Backfill tab in Administration</h1>
+
+<!-- 1 Administration with the new tab -->
+<section class="pan" aria-labelledby="p1">
+  <div class="ph"><span class="n">1</span><h2 id="p1">Administration with the new tab</h2><p>Backfill comes after Tag aliases and opens on Range.</p></div>
+  <div class="card frame"><div class="shell">
+    <div class="top"><b>Traverse <span>CPA</span></b><span class="topf" style="width:206px">&#8962; All sites · 59 loops<span class="grow"></span>&#9662;</span><span class="topf" style="width:420px">&#x1F50D;&#xFE0E; Search loops, tags and records<span class="grow"></span><small>Ctrl K</small></span><span class="grow"></span><span style="color:var(--text2);white-space:nowrap">Platform Administrator &#9662;</span></div>
+    <nav class="side" aria-label="Main">
+      <h6>CPA</h6><h6>Find problems</h6><div>Overview</div><div>Performance</div><div>Loop Events</div>
+      <h6>Check a loop</h6><div>Loop Explorer</div><div>Historical</div>
+      <h6>Understand the cause</h6><div>Investigation</div><div>Evidence Workbench</div><div>Evidence Replay</div><div>Window Inspector</div><div>Calculations</div><div>System Response</div>
+      <h6>Set up</h6><div>Loop Registry</div><div>Gate Configuration</div><h6>Engineering</h6><div>Trend</div>
+      <h6>System</h6><div>Pipeline Health</div><div class="on">Administration</div><div>Governance</div>
+    </nav>
+    <main>
+      <div class="head"><div><span class="eyebrow">System</span><h1>Administration</h1></div></div>
+      <div class="tabs" role="tablist"><span class="tab" role="tab">Users</span><span class="tab" role="tab">Roles &amp; permissions</span><span class="tab" role="tab">Data sources</span><span class="tab" role="tab">Plant model</span><span class="tab" role="tab">Tag aliases</span><span class="tab" role="tab" aria-selected="true">Backfill</span><span class="tab tab--link">Audit log ↗</span></div>
+      <div class="card stp" id="live">
+        <div class="tabs" role="tablist"><span class="tab" role="tab" aria-selected="true" data-go="range">Range</span><span class="tab" role="tab" data-go="missing">What's missing</span><span class="tab off" role="tab" aria-disabled="true">Result</span></div>
+        <div class="fl">Source<span class="ro">OT-IOTDB Backfill</span></div>
+        <div class="fgrid" style="margin-top:12px">
+          <label class="fl">From · GMT+3:30<input class="in dt" value="29/11/2026 21:30" readonly></label>
+          <label class="fl"><span>To · GMT+3:30<span class="q" title="The end must be at least 10 minutes in the past. Samples already here are skipped.">?</span></span><input class="in dt" value="30/11/2026 16:30" readonly></label>
+        </div>
+        <div class="fl" style="margin-top:12px"><span class="lrow">Loops<span class="q" title="Loop tags, separated by commas, spaces or new lines.">?</span><label class="ck"><input type="checkbox" checked> All loops</label></span><textarea class="in" disabled aria-label="Loops"></textarea></div>
+        <div class="df"><button class="btn">Cancel</button><span class="grow"></span><button class="btn btn--raised" data-go="missing">Next: What's missing →</button></div>
+      </div>
+    </main>
+  </div></div>
+  <div class="sample">Sample only, not part of the page:
+    <button class="btn btn--out btn--sm" data-show="range" aria-pressed="true">Range</button>
+    <button class="btn btn--out btn--sm" data-show="missing">What's missing</button>
+    <button class="btn btn--out btn--sm" data-show="run">Result · loading</button>
+    <button class="btn btn--out btn--sm" data-show="done">Result · done</button>
+    <button class="btn btn--out btn--sm" data-show="failed">Result · failed</button>
+  </div>
+</section>
+
+<!-- 2 Range -->
+<section class="pan" aria-labelledby="p2">
+  <div class="ph"><span class="n">2</span><h2 id="p2">Backfill · Range</h2><p>One plant history source, so it shows as text.</p></div>
+  <div class="card stp" id="tRange">
+    <div class="tabs" role="tablist"><span class="tab" role="tab" aria-selected="true" data-go="range">Range</span><span class="tab" role="tab" data-go="missing">What's missing</span><span class="tab off" role="tab" aria-disabled="true">Result</span></div>
+    <div class="fl">Source<span class="ro">OT-IOTDB Backfill</span></div>
+    <div class="fgrid" style="margin-top:12px">
+      <label class="fl">From · GMT+3:30<input class="in dt" value="29/11/2026 21:30" readonly></label>
+      <label class="fl"><span>To · GMT+3:30<span class="q" title="The end must be at least 10 minutes in the past. Samples already here are skipped.">?</span></span><input class="in dt" value="30/11/2026 16:30" readonly></label>
+    </div>
+    <div class="fl" style="margin-top:12px"><span class="lrow">Loops<span class="q" title="Loop tags, separated by commas, spaces or new lines.">?</span><label class="ck"><input type="checkbox" checked> All loops</label></span><textarea class="in" disabled aria-label="Loops"></textarea></div>
+    <div class="df"><button class="btn">Cancel</button><span class="grow"></span><button class="btn btn--raised" data-go="missing">Next: What's missing →</button></div>
+  </div>
+</section>
+
+<!-- 3 What's missing -->
+<section class="pan" aria-labelledby="p3">
+  <div class="ph"><span class="n">3</span><h2 id="p3">Backfill · What's missing</h2><p>Totals first, then each loop; hour details on hover.</p></div>
+  <div class="card stp" id="tMissing">
+    <div class="tabs" role="tablist"><span class="tab" role="tab" data-go="range">Range</span><span class="tab" role="tab" aria-selected="true" data-go="missing">What's missing</span><span class="tab off" role="tab" aria-disabled="true">Result</span></div>
+    <p class="tot"><b>58</b> loops · <b>19</b> hours · <b>95,612</b> slots missing · <b>2,661,840</b> samples on the plant history</p>
+    <table>
+      <thead><tr><th>Loop</th><th class="r">Missing</th><th class="r">Available</th><th class="r">Hours with gaps</th></tr></thead>
+      <tbody>
+        <tr title="29 Nov 21:30 · 86 missing · 2,420 available&#10;29 Nov 22:30 · 87 missing · 2,418 available&#10;…&#10;30 Nov 15:30 · 86 missing · 2,421 available"><td class="mono">FIC10301</td><td class="r">1,643</td><td class="r">45,980</td><td class="r">19</td></tr>
+        <tr title="29 Nov 21:30 · 151 missing · 1,127 available&#10;29 Nov 22:30 · 152 missing · 1,126 available&#10;…&#10;30 Nov 15:30 · 151 missing · 1,127 available"><td class="mono">PIC00620</td><td class="r">2,874</td><td class="r">21,410</td><td class="r">19</td></tr>
+        <tr title="29 Nov 21:30 · 84 missing · 2,415 available&#10;29 Nov 22:30 · 84 missing · 2,414 available&#10;…&#10;30 Nov 15:30 · 0 missing · 2,415 available"><td class="mono">TIC30206</td><td class="r">1,512</td><td class="r">45,880</td><td class="r">18</td></tr>
+        <tr title="29 Nov 21:30 · 89 missing · 2,422 available&#10;29 Nov 22:30 · 88 missing · 2,423 available&#10;…&#10;30 Nov 15:30 · 89 missing · 2,422 available"><td class="mono">LIC20202</td><td class="r">1,688</td><td class="r">46,020</td><td class="r">19</td></tr>
+        <tr title="29 Nov 21:30 · 90 missing · 2,419 available&#10;29 Nov 22:30 · 89 missing · 2,419 available&#10;…&#10;30 Nov 15:30 · 90 missing · 2,418 available"><td class="mono">PIC00521</td><td class="r">1,701</td><td class="r">45,960</td><td class="r">19</td></tr>
+        <tr title="29 Nov 21:30 · 85 missing · 2,416 available&#10;29 Nov 22:30 · 85 missing · 2,417 available&#10;…&#10;30 Nov 15:30 · 0 missing · 2,416 available"><td class="mono">FIC20209</td><td class="r">1,530</td><td class="r">45,910</td><td class="r">18</td></tr>
+        <tr class="more"><td colspan="4"><button class="btn btn--sm">+ 52 more</button></td></tr>
+      </tbody>
+    </table>
+    <p class="note">Not loaded: <span class="mono">PIC51208</span> — no data on the plant history</p>
+    <div class="df"><button class="btn" data-go="range">← Back</button><span class="grow"></span><button class="btn btn--raised" data-go="run">Start</button></div>
+  </div>
+</section>
+
+<!-- 4 Result -->
+<section class="pan" aria-labelledby="p4">
+  <div class="ph"><span class="n">4</span><h2 id="p4">Backfill · Result</h2><p>While loading, done, failed.</p></div>
+  <div class="res3">
+    <div><div class="subl">(a) Loading</div>
+      <div class="card stp" id="tRun">
+        <div class="tabs" role="tablist"><span class="tab off" role="tab" aria-disabled="true">Range</span><span class="tab off" role="tab" aria-disabled="true">What's missing</span><span class="tab" role="tab" aria-selected="true">Result</span></div>
+        <div class="box box--run" role="status"><b>◔ Loading</b> · 41 of 58 loops · 67,540 samples loaded</div>
+        <div class="df"><span class="grow"></span><button class="btn btn--out">Cancel</button></div>
+      </div></div>
+    <div><div class="subl">(b) Done</div>
+      <div class="card stp" id="tDone">
+        <div class="tabs" role="tablist"><span class="tab off" role="tab" aria-disabled="true">Range</span><span class="tab off" role="tab" aria-disabled="true">What's missing</span><span class="tab" role="tab" aria-selected="true">Result</span></div>
+        <div class="box box--ok" role="status"><b>✓ Done:</b> 95,612 samples loaded, 1,312 results recalculated, 2 days updated</div>
+        <div class="df"><span class="grow"></span><button class="btn btn--raised" data-go="range">New backfill</button></div>
+      </div></div>
+    <div><div class="subl">(c) Failed</div>
+      <div class="card stp" id="tFailed">
+        <div class="tabs" role="tablist"><span class="tab off" role="tab" aria-disabled="true">Range</span><span class="tab off" role="tab" aria-disabled="true">What's missing</span><span class="tab" role="tab" aria-selected="true">Result</span></div>
+        <div class="box box--bad" role="alert"><b>✕ Failed:</b> The history did not answer in time</div>
+        <div class="df"><span class="grow"></span><button class="btn btn--raised" data-go="range">New backfill</button></div>
+      </div></div>
+  </div>
+</section>
+
+<!-- 5 Pipeline Health gaps -->
+<section class="pan" aria-labelledby="p5">
+  <div class="ph"><span class="n">5</span><h2 id="p5">Pipeline Health · Gaps</h2><p>After Retry, the row shows its run and then its result.</p></div>
+  <section class="card gaps" aria-label="Gaps">
+    <h3>Gaps</h3>
+    <table class="gt">
+      <colgroup><col style="width:14%"><col style="width:16%"><col style="width:16%"><col style="width:30%"><col style="width:24%"></colgroup>
+      <thead><tr><th>Loop</th><th>From · GMT+3:30</th><th>To · GMT+3:30</th><th>State</th><th class="r">Actions</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">FIC10301</td><td>26 Nov 14:20</td><td>26 Nov 15:05</td><td><span class="pill t-bad"><i></i>Open</span></td><td class="r"><span class="acts"><button class="btn btn--sm">Retry</button><button class="btn btn--sm">Dismiss</button></span></td></tr>
+        <tr><td class="mono">PIC00620</td><td>27 Nov 09:10</td><td>27 Nov 09:56</td><td><span class="pill t-warn"><i></i>Loading</span><span class="st2">548 samples loaded</span></td><td class="r"><span class="acts"><button class="btn btn--sm" disabled>Retry</button><button class="btn btn--sm" disabled>Dismiss</button></span></td></tr>
+        <tr class="hasmsg"><td class="mono">LIC20202</td><td>28 Nov 02:00</td><td>28 Nov 02:40</td><td><span class="pill t-bad"><i></i>Open</span></td><td class="r"><span class="acts"><button class="btn btn--sm">Retry</button><button class="btn btn--sm">Dismiss</button></span></td></tr>
+        <tr class="msg"><td colspan="5" role="alert"><b>✕ Failed:</b> The history did not answer in time</td></tr>
+      </tbody>
+    </table>
+  </section>
+  <div class="subl">PIC00620 when its run ends</div>
+  <section class="card gaps" aria-label="Gaps, later">
+    <table class="gt">
+      <colgroup><col style="width:14%"><col style="width:16%"><col style="width:16%"><col style="width:30%"><col style="width:24%"></colgroup>
+      <tbody><tr><td class="mono">PIC00620</td><td>27 Nov 09:10</td><td>27 Nov 09:56</td><td><span class="pill t-ok"><i></i>Recalculated</span></td><td></td></tr></tbody>
+    </table>
+  </section>
+</section>
+
+<!-- 6 Add data source, before and after -->
+<section class="pan" aria-labelledby="p6">
+  <div class="ph"><span class="n">6</span><h2 id="p6">Add data source · before and after</h2><p>Struck text goes; every field stays. Advanced shown for a TLS broker with a CA file on the server.</p></div>
+  <div class="two">
+    <!-- Profile, before -->
+    <div><div class="subl">Before · Profile</div>
+      <div class="card dlg">
+        <h3>Add data source <span>&#x2715;</span></h3>
+        <div class="tabs" role="tablist"><span class="tab" role="tab" aria-selected="true">Profile</span><span class="tab" role="tab">Name</span><span class="tab" role="tab">Connection</span><span class="tab" role="tab">Advanced</span></div>
+        <h4>Profile <span class="q" title="What is this configuration for? The profile decides which module the data feeds and which pipeline it lands on.">?</span></h4>
+        <label class="fl">Data Source Profile *<select class="in"><option>Control-Loop Signals (CPA) — Loop Performance (CPM)</option></select>
+          <small class="gone">Per-parameter control-loop feed (PV/SP/OP/MODE + tuning params) from the OT gateway; the subscriber joins each loop's parameters onto a per-loop grid tuple for the CPM diagnostics engine — loops must be registered in the CPM Loop Registry first.</small></label>
+        <div class="fgrid" style="margin-top:12px"><label class="fl"><span>Transport Type<span class="q gone" title="Determined by profile selection">?</span><del class="gone">Determined by profile selection</del></span><input class="in" value="MQTT" disabled></label></div>
+        <div class="gone-b"><h4>Data routing</h4>
+          <p>MQTT topics (Advanced, suggested <span class="mono">OT/+/+/+/+/PIDParams/+</span>) → <b>Control-Loop Signals (CPA)</b> parser → <span class="mono">traverse.cpa.loop.samples.v1</span> → <b>Loop Performance (CPM)</b></p></div>
+        <div class="df"><button class="btn">Cancel</button><span class="grow"></span><button class="btn btn--raised">Next: Name →</button></div>
+      </div></div>
+    <!-- Profile, after -->
+    <div><div class="subl">After · Profile</div>
+      <div class="card dlg">
+        <h3>Add data source <span>&#x2715;</span></h3>
+        <div class="tabs" role="tablist"><span class="tab" role="tab" aria-selected="true">Profile</span><span class="tab" role="tab">Name</span><span class="tab" role="tab">Connection</span><span class="tab" role="tab">Advanced</span></div>
+        <h4>Profile <span class="q" title="What is this configuration for? The profile decides which module the data feeds and which pipeline it lands on.">?</span></h4>
+        <label class="fl">Data Source Profile *<select class="in"><option>Control-Loop Signals (CPA) — Loop Performance (CPM)</option></select></label>
+        <div class="fgrid" style="margin-top:12px"><label class="fl">Transport Type<input class="in" value="MQTT" disabled></label></div>
+        <div class="df"><button class="btn">Cancel</button><span class="grow"></span><button class="btn btn--raised">Next: Name →</button></div>
+      </div></div>
+    <!-- Advanced, before -->
+    <div><div class="subl">Before · Advanced</div>
+      <div class="card dlg">
+        <h3>Add data source <span>&#x2715;</span></h3>
+        <div class="tabs" role="tablist"><span class="tab" role="tab">Profile</span><span class="tab" role="tab">Name</span><span class="tab" role="tab">Connection</span><span class="tab" role="tab" aria-selected="true">Advanced</span></div>
+        <h4>Topic Filters * <span class="q" title="Wildcards: + matches one level, # matches all remaining levels and must be last. Suggested for Control-Loop Signals (CPA): OT/+/+/+/+/PIDParams/+ — enter the actual topic(s) your OT gateway publishes for this module.">?</span><button class="btn">Add topic</button></h4>
+        <div class="trow"><input class="in mono" value="OT/+/+/+/+/PIDParams/+" aria-label="Topic filter 1"><button class="ib" title="Remove topic" disabled>✕</button></div>
+        <h4>Session</h4>
+        <div class="fgrid">
+          <label class="fl"><span>QoS<span class="q" title="QoS 1 is required for the broker to queue messages while ingestion is down. Duplicates are suppressed downstream.">?</span></span><select class="in"><option>1 — at least once (recommended)</option></select></label>
+          <label class="fl"><span>Client ID<span class="q" title="Leave blank to derive one from this config. It must be stable and unique — the broker keys its offline queue on it, and two clients sharing an ID evict each other repeatedly.">?</span></span><input class="in mono" placeholder="ingestion-7d2c41a0-…"></label>
+          <label class="fl">Session Expiry (seconds)<input class="in" value="86400"><small class="w">How long the broker holds queued messages after a disconnect. MQTT 5 defaults this to 0, which silently discards them — leave it well above your longest expected restart.</small></label>
+          <label class="fl"><span>Keepalive (seconds)<span class="q" title="The broker declares the client dead after 1.5× this with no traffic.">?</span></span><input class="in" value="60"></label>
+        </div>
+        <label class="chk"><input type="checkbox"> <span>Clean session<small>Leave OFF. When on, the broker forgets the subscription on disconnect and anything published while ingestion is restarting is lost permanently.</small></span></label>
+        <h4>Broker certificate (TLS)</h4>
+        <label class="rad"><input type="radio" name="tb"> Upload CA certificate (recommended)</label>
+        <label class="rad"><input type="radio" name="tb" checked> Use a CA file already on the server</label>
+        <label class="rad"><input type="radio" name="tb"> Do not verify the broker certificate</label>
+        <div class="ind"><input class="in mono" aria-label="CA file path on the server" placeholder="/app/certs/mqtt-ca.crt">
+          <p class="gone" style="color:var(--warn);font-size:13px">The path resolves on the SERVER (inside the ingestion-service container) — it must be readable by both the subscriber and the connection tester. Inline upload avoids this whole class of problem.</p></div>
+        <label class="fl" style="margin-top:8px"><span>TLS servername (optional)<span class="q" title="Only needed when reaching the broker by an address its certificate does not list — a bare &quot;Protocol error&quot; on connect is almost always this.">?</span></span><input class="in mono" placeholder="mosquitto"></label>
+        <h4>Timeout</h4>
+        <div class="fgrid"><label class="fl"><span>Timeout (seconds)<span class="q" title="Used by the connection test and the subscriber's connect attempt.">?</span></span><input class="in" value="15"></label></div>
+        <div class="gone-b"><h4>Next steps after saving</h4>
+          <p>1. Click <b>Test</b> to verify the broker accepts these credentials</p>
+          <p>2. Every OT tag the gateway publishes must be mapped in the asset model (alias mapping) before its data can land — records for unknown tags are parked, not auto-created</p></div>
+        <div class="df"><button class="btn">← Back</button><span class="grow"></span><button class="btn btn--raised">Create data source</button></div>
+      </div></div>
+    <!-- Advanced, after -->
+    <div><div class="subl">After · Advanced</div>
+      <div class="card dlg">
+        <h3>Add data source <span>&#x2715;</span></h3>
+        <div class="tabs" role="tablist"><span class="tab" role="tab">Profile</span><span class="tab" role="tab">Name</span><span class="tab" role="tab">Connection</span><span class="tab" role="tab" aria-selected="true">Advanced</span></div>
+        <h4>Topic Filters * <span class="q" title="Wildcards: + matches one level, # matches all remaining levels and must be last. Suggested for Control-Loop Signals (CPA): OT/+/+/+/+/PIDParams/+ — enter the actual topic(s) your OT gateway publishes for this module.">?</span><button class="btn">Add topic</button></h4>
+        <div class="trow"><input class="in mono" value="OT/+/+/+/+/PIDParams/+" aria-label="Topic filter 1"><button class="ib" title="Remove topic" disabled>✕</button></div>
+        <h4>Session</h4>
+        <div class="fgrid">
+          <label class="fl"><span>QoS<span class="q" title="QoS 1 is required for the broker to queue messages while ingestion is down. Duplicates are suppressed downstream.">?</span></span><select class="in"><option>1 — at least once (recommended)</option></select></label>
+          <label class="fl"><span>Client ID<span class="q" title="Leave blank to derive one from this config. It must be stable and unique — the broker keys its offline queue on it, and two clients sharing an ID evict each other repeatedly.">?</span></span><input class="in mono" placeholder="ingestion-7d2c41a0-…"></label>
+          <label class="fl">Session Expiry (seconds)<input class="in" value="86400"><small class="w">How long the broker holds queued messages after a disconnect. MQTT 5 defaults this to 0, which silently discards them — leave it well above your longest expected restart.</small></label>
+          <label class="fl"><span>Keepalive (seconds)<span class="q" title="The broker declares the client dead after 1.5× this with no traffic.">?</span></span><input class="in" value="60"></label>
+        </div>
+        <label class="chk"><input type="checkbox"> <span>Clean session<small>Leave OFF. When on, the broker forgets the subscription on disconnect and anything published while ingestion is restarting is lost permanently.</small></span></label>
+        <h4>Broker certificate (TLS)</h4>
+        <label class="rad"><input type="radio" name="ta"> Upload CA certificate (recommended)</label>
+        <label class="rad"><input type="radio" name="ta" checked> Use a CA file already on the server</label>
+        <label class="rad"><input type="radio" name="ta"> Do not verify the broker certificate</label>
+        <div class="ind"><input class="in mono" aria-label="CA file path on the server" placeholder="/app/certs/mqtt-ca.crt"></div>
+        <label class="fl" style="margin-top:8px"><span>TLS servername (optional)<span class="q" title="Only needed when reaching the broker by an address its certificate does not list — a bare &quot;Protocol error&quot; on connect is almost always this.">?</span></span><input class="in mono" placeholder="mosquitto"></label>
+        <h4>Timeout</h4>
+        <div class="fgrid"><label class="fl"><span>Timeout (seconds)<span class="q" title="Used by the connection test and the subscriber's connect attempt.">?</span></span><input class="in" value="15"></label></div>
+        <div class="df"><button class="btn">← Back</button><span class="grow"></span><button class="btn btn--raised">Create data source</button></div>
+      </div></div>
+  </div>
+</section>
+</div>
+
+<script>
+  // Sample only: the frame in panel 1 shows the step cards of panels 2 to 4; its tabs and buttons move between them.
+  const live = document.getElementById('live');
+  const SRC = { range: 'tRange', missing: 'tMissing', run: 'tRun', done: 'tDone', failed: 'tFailed' };
+  const pressed = k => document.querySelectorAll('[data-show]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.show === k)));
+  function show(k) { live.innerHTML = document.getElementById(SRC[k]).innerHTML; pressed(k); }
+  live.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) show(g.dataset.go); });
+  document.querySelectorAll('[data-show]').forEach(b => b.addEventListener('click', () => show(b.dataset.show)));
+</script>
+</body>
+</html>
