@@ -1,0 +1,13 @@
+# Release v2.10.3 - NOT BUILT (bundle only on the owner's yes) - CHG-253 on top of plant v2.10.2 (29ad322e, deployed
+# 1 Dec 2026 18:30Z; automatic backfill on since 2 Dec ~06:26Z). Branch fix/v2.10.3-whole-source (worktree AMS-open-backfill),
+# committed locally, not pushed. Owner-approved 2 Dec 2026.
+# Consumed by: python migration/deploy/build-release.py --release v2.10.3 --skip-jar   (no Flink change)
+# Build box migration/.env keeps LOOP_ROOT_PREFIX=root.hdpe.cpm. The tree must be clean (untracked files count).
+#
+#   traverse-ingestion-service  CHG-253 a whole-source data gap stands only for loops delivering at its start
+#                      (last_emitted >= start - 1 h, no OPEN / DISMISSED per-loop gap covering the start): automatic runs,
+#                      gap-list Retry and the daily historian check. Plant 2 Dec: 19 loops silent since 18 Nov got a 26 h
+#                      island of OT data. Manual "All loops" unchanged.
+#
+# No SQL, topic, historian, compose or .env change. Flink untouched. Plant runbook: docs/next-release/v2.10.3-PROD-RUNBOOK.md.
+traverse-ingestion-service
