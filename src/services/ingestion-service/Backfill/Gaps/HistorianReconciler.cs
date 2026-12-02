@@ -9,7 +9,8 @@ namespace Traverse.IngestionService.Backfill.Gaps;
 /// cannot see, such as a historian write failure; the scheduler (Task 5.2) then handles the rows like any other gap. One
 /// per-slot count per loop and 12 h (<see cref="IHistorianPresence.SlotCountsAsync"/>). Hours that any gap row already covers are
 /// skipped, adjacent hours of a loop join into one row, and an hour 90 % of a source's loops miss becomes one
-/// whole-source row (loop_id NULL). A loop the historian cannot be read for is left out (never reported as missing), and
+/// whole-source row (loop_id NULL), counted over the loops delivering at the hour's start (CHG-253,
+/// <see cref="WholeSourceLoops"/>). A loop the historian cannot be read for is left out (never reported as missing), and
 /// so is a loop that reaches 95 % of the grid in no hour of the window (stored on change, final review 5.3 #3).
 /// Gaps:Enabled=false turns it off.
 /// </summary>
@@ -18,7 +19,7 @@ public sealed class HistorianReconciler : BackgroundService
     private readonly IDataGapStore _gaps;
     private readonly IHistorianPresence _ours;
     private readonly IReconcileSources _sources;
-    private readonly ISourceLoopCatalog _sourceLoops;
+    private readonly ILoopFeedState _feeds;
     private readonly IBackfillRegistry _registry;
     private readonly IBackfillRunClock _clock;
     private readonly ReconcileOptions _options;
@@ -26,13 +27,13 @@ public sealed class HistorianReconciler : BackgroundService
     private readonly ILogger<HistorianReconciler> _log;
 
     public HistorianReconciler(IDataGapStore gaps, IHistorianPresence ours, IReconcileSources sources,
-        ISourceLoopCatalog sourceLoops, IBackfillRegistry registry, IBackfillRunClock clock, ReconcileOptions options,
+        ILoopFeedState feeds, IBackfillRegistry registry, IBackfillRunClock clock, ReconcileOptions options,
         GapOptions gapOptions, ILogger<HistorianReconciler> log)
     {
         _gaps = gaps;
         _ours = ours;
         _sources = sources;
-        _sourceLoops = sourceLoops;
+        _feeds = feeds;
         _registry = registry;
         _clock = clock;
         _options = options;
@@ -107,8 +108,9 @@ public sealed class HistorianReconciler : BackgroundService
         {
             try
             {
-                var loops = (await _sourceLoops.LoopIdsAsync(source.SourceId, ct)).Where(active.Contains).Order().ToList();
-                written += await CheckSourceAsync(source, loops, from, to, ct);
+                var feeds = await _feeds.LastEmittedAsync(source.SourceId, ct);
+                var loops = feeds.Keys.Where(active.Contains).Order().ToList();
+                written += await CheckSourceAsync(source, loops, feeds, from, to, ct);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
@@ -121,7 +123,8 @@ public sealed class HistorianReconciler : BackgroundService
         return written;
     }
 
-    private async Task<int> CheckSourceAsync(ReconcileSource source, List<string> loops, long from, long to, CancellationToken ct)
+    private async Task<int> CheckSourceAsync(ReconcileSource source, List<string> loops,
+        IReadOnlyDictionary<string, long> feeds, long from, long to, CancellationToken ct)
     {
         var expected = 3600 / Math.Max(1, source.GridSeconds);
         var missing = new Dictionary<string, List<long>>(StringComparer.OrdinalIgnoreCase);
@@ -148,7 +151,10 @@ public sealed class HistorianReconciler : BackgroundService
         if (missing.Count == 0) return 0;
         var existing = await _gaps.ListOverlappingAsync(source.SourceId, from, to, ct);
         var sourceWideRows = existing.Where(g => g.LoopId is null).ToList();
-        var wide = ReconcileRules.SourceWideHours(missing, _gapOptions.SourceWideShare);
+        // CHG-253: in each hour only the loops delivering at its start (WholeSourceLoops) make or count in a whole-source
+        // row; a loop silent since before the hour, or with an OPEN or DISMISSED gap of its own there, does neither.
+        var wide = ReconcileRules.SourceWideHours(missing, _gapOptions.SourceWideShare,
+            h => WholeSourceLoops.Delivering(h, feeds, existing));
         var changes = new List<GapChange>();
         foreach (var (start, end) in ReconcileRules.Join(ReconcileRules.Uncovered(wide, sourceWideRows)))
             changes.Add(Change(source, null, start, end));

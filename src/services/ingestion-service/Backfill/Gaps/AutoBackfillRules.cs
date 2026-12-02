@@ -95,25 +95,27 @@ public static class AutoBackfillRules
         return plans.OrderBy(p => p.FromMs).ThenBy(p => p.ToMs).ToList();
     }
 
-    /// <summary>The loops a gap stands for: its own loop; for a whole-source gap, the active registry loops its live
-    /// source delivers (<paramref name="sourceLoops"/>: ingestion.loop_state of the gap's data_source_id), or every active
-    /// loop when that source has no loop_state rows yet (review Important 1).</summary>
+    /// <summary>The loops a gap stands for: its own loop; for a whole-source gap, the active registry loops among
+    /// <paramref name="delivering"/> (CHG-253: <see cref="WholeSourceLoops"/>, the loops delivering when it started). An
+    /// empty set means none: the CHG-236 fall back to every active loop is gone.</summary>
     public static IReadOnlyList<string> LoopsOf(DataGap gap, IReadOnlyList<RegistryLoop> registry,
-        IReadOnlySet<string> sourceLoops) => gap.LoopId is { } id ? new[] { id } : ActiveLoops(registry, sourceLoops);
+        IReadOnlySet<string> delivering) => gap.LoopId is { } id
+        ? new[] { id }
+        : BackfillRequest.Normalize(registry.Where(l => l.IsActive && delivering.Contains(l.LoopId)).Select(l => l.LoopId));
 
-    /// <summary>The active registry loops a source delivers (<paramref name="sourceLoops"/>), or every active loop when
-    /// the set is empty; normalised as a run stores them. A whole-source gap uses it, and so does CHG-245's "All loops" of
-    /// the backfill panel (its history source has no loop_state rows, so every active loop).</summary>
+    /// <summary>The active registry loops of <paramref name="sourceLoops"/>, or every active loop when the set is empty;
+    /// normalised as a run stores them. CHG-245's "All loops" of the backfill panel passes an empty set (every active
+    /// loop, the owner's choice); a whole-source gap does not use it (CHG-253, <see cref="LoopsOf"/>).</summary>
     public static string[] ActiveLoops(IReadOnlyList<RegistryLoop> registry, IReadOnlySet<string> sourceLoops) =>
         BackfillRequest.Normalize(registry
             .Where(l => l.IsActive && (sourceLoops.Count == 0 || sourceLoops.Contains(l.LoopId))).Select(l => l.LoopId));
 
     /// <summary>The loops and range a backfill of the gap loads: [start, end), or for an open gap up to
     /// <see cref="BackfillOptions.MinEndAge"/> before now (a backfill never races the live feed). Task 5.4's Retry
-    /// passes the same <paramref name="sourceLoops"/> as the scheduler.</summary>
-    public static GapScope ScopeOf(DataGap gap, IReadOnlyList<RegistryLoop> registry, IReadOnlySet<string> sourceLoops,
+    /// passes the same <paramref name="delivering"/> as the scheduler (<see cref="WholeSourceLoops.OfAsync"/>).</summary>
+    public static GapScope ScopeOf(DataGap gap, IReadOnlyList<RegistryLoop> registry, IReadOnlySet<string> delivering,
         long nowMs) => new(
-        LoopsOf(gap, registry, sourceLoops), gap.StartMs,
+        LoopsOf(gap, registry, delivering), gap.StartMs,
         gap.EndMs ?? nowMs - (long)BackfillOptions.MinEndAge.TotalMilliseconds);
 
     /// <summary>At most <paramref name="size"/> of the loops, spread across the source: sorted by site, area, unit and

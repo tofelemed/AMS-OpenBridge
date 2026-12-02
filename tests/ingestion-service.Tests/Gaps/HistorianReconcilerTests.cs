@@ -223,6 +223,8 @@ public class HistorianReconcilerTests
         public bool Enabled = true;
         public Guid? ExtraSource;
         public Guid? FailSource;
+        /// <summary>CHG-253: loop_state.last_emitted_ts_ms per loop; a loop not listed was delivering at Now.</summary>
+        public readonly Dictionary<string, long> LastEmitted = new(StringComparer.OrdinalIgnoreCase);
         private readonly string[] _loops;
 
         public ReconcileRig(params string[] loops)
@@ -233,7 +235,7 @@ public class HistorianReconcilerTests
 
         public static string[] Loops(int n) => GapRig.Loops(n);
 
-        public HistorianReconciler Reconciler() => new(Gaps, Hist, new Sources(ExtraSource), new Catalog(_loops, FailSource), Registry, Clock,
+        public HistorianReconciler Reconciler() => new(Gaps, Hist, new Sources(ExtraSource), new Catalog(_loops, FailSource, LastEmitted), Registry, Clock,
             new ReconcileOptions(TimeSpan.FromHours(1), 3), new GapOptions(Enabled: Enabled),
             NullLogger<HistorianReconciler>.Instance);
 
@@ -249,11 +251,13 @@ public class HistorianReconcilerTests
             }
         }
 
-        private sealed class Catalog(string[] loops, Guid? failing) : ISourceLoopCatalog
+        private sealed class Catalog(string[] loops, Guid? failing, Dictionary<string, long> lastEmitted) : ILoopFeedState
         {
-            public Task<IReadOnlySet<string>> LoopIdsAsync(Guid liveSourceId, CancellationToken ct) =>
+            public Task<IReadOnlyDictionary<string, long>> LastEmittedAsync(Guid liveSourceId, CancellationToken ct) =>
                 liveSourceId == failing ? throw new InvalidOperationException("catalog down")
-                    : Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(loops, StringComparer.OrdinalIgnoreCase));
+                    : Task.FromResult<IReadOnlyDictionary<string, long>>(loops.ToDictionary(l => l,
+                        l => lastEmitted.TryGetValue(l, out var ts) ? ts : Now.ToUnixTimeMilliseconds(),
+                        StringComparer.OrdinalIgnoreCase));
         }
     }
 

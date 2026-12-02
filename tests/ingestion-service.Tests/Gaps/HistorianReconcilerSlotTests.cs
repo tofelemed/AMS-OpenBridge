@@ -131,9 +131,10 @@ public class HistorianReconcilerSlotTests
             Task.FromResult<IReadOnlyList<ReconcileSource>>(new[] { new ReconcileSource(GapRig.Source, 5) });
     }
 
-    private sealed class Catalog(FakeRegistry registry) : ISourceLoopCatalog
+    private sealed class Catalog(FakeRegistry registry) : ILoopFeedState
     {
-        public Task<IReadOnlySet<string>> LoopIdsAsync(Guid liveSourceId, CancellationToken ct) =>
-            Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(registry.Loops.Select(l => l.LoopId), StringComparer.OrdinalIgnoreCase));
+        public Task<IReadOnlyDictionary<string, long>> LastEmittedAsync(Guid liveSourceId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyDictionary<string, long>>(registry.Loops.ToDictionary(l => l.LoopId,
+                _ => Now.ToUnixTimeMilliseconds(), StringComparer.OrdinalIgnoreCase));
     }
 }

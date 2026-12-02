@@ -44,16 +44,19 @@ public class AutoBackfillSchedulerSourceTests
     }
 
     [Fact]
-    public async Task A_source_without_loop_state_rows_falls_back_to_every_active_loop()
+    public async Task A_source_without_loop_state_rows_loads_no_loop()
     {
+        // CHG-253 (replaces the CHG-236 fall back to every active loop): a whole-source gap stands only for the loops
+        // that were delivering when it started; without loop_state rows none was.
         var rig = TwoSources();
-        rig.SourceLoops.Clear();
-        rig.Add(null, rig.NowMs - 3 * Hour, rig.NowMs - 2 * Hour);
+        rig.SourceLoops[Live] = new List<string>();
+        var gap = rig.Add(null, rig.NowMs - 3 * Hour, rig.NowMs - 2 * Hour);
         rig.OtHolds(1.0);
 
         await rig.CheckAsync();
 
-        rig.Runs.Rows.Should().ContainSingle().Which.LoopIds.Should().HaveCount(40);
+        rig.Runs.Rows.Should().BeEmpty();
+        rig.Row(gap.GapId).Should().BeEquivalentTo(new { State = GapStates.Waiting, Reason = GapReasons.NoDeliveringLoops });
     }
 
     [Fact]

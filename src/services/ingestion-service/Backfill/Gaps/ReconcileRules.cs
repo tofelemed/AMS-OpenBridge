@@ -46,13 +46,25 @@ public static class ReconcileRules
         !counts.Values.Any(c => c >= expected * MissingBelow);
 
     /// <summary>The hours in which at least <paramref name="share"/> of the loops are missing (two loops or more).</summary>
-    public static HashSet<long> SourceWideHours(IReadOnlyDictionary<string, List<long>> missingByLoop, double share)
+    public static HashSet<long> SourceWideHours(IReadOnlyDictionary<string, List<long>> missingByLoop, double share) =>
+        SourceWideHours(missingByLoop, share, null);
+
+    /// <summary>CHG-253: as above, but in each hour only the loops <paramref name="deliveringAt"/>(hour start) names are
+    /// counted, both as missing and in the total (null = every loop).</summary>
+    public static HashSet<long> SourceWideHours(IReadOnlyDictionary<string, List<long>> missingByLoop, double share,
+        Func<long, IReadOnlySet<string>>? deliveringAt)
     {
-        var loops = missingByLoop.Count;
-        if (loops < MinLoopsForSourceWide) return new HashSet<long>();
-        var need = Math.Max(1, (int)Math.Ceiling(share * loops - 1e-9));
-        return missingByLoop.Values.SelectMany(h => h).GroupBy(h => h).Where(g => g.Count() >= need)
-            .Select(g => g.Key).ToHashSet();
+        var wide = new HashSet<long>();
+        if (missingByLoop.Count < MinLoopsForSourceWide) return wide;
+        foreach (var hour in missingByLoop.Values.SelectMany(h => h).Distinct())
+        {
+            var counted = deliveringAt?.Invoke(hour);
+            var loops = counted is null ? missingByLoop.Keys.ToList() : missingByLoop.Keys.Where(counted.Contains).ToList();
+            if (loops.Count < MinLoopsForSourceWide) continue;
+            var need = Math.Max(1, (int)Math.Ceiling(share * loops.Count - 1e-9));
+            if (loops.Count(l => missingByLoop[l].Contains(hour)) >= need) wide.Add(hour);
+        }
+        return wide;
     }
 
     /// <summary>Hour starts whose hour overlaps none of the rows.</summary>

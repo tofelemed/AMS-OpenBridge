@@ -184,12 +184,15 @@ public class AutoBackfillSchedulerLimitsTests
 
         (await rig.Gaps.GetAsync(one.GapId, default)).Should().BeEquivalentTo(one);
         (await rig.Gaps.GetAsync(Guid.NewGuid(), default)).Should().BeNull();
-        var none = new HashSet<string>();   // the gap's source has no loop_state rows yet
+        var none = new HashSet<string>();
+        var delivering = new HashSet<string>(new[] { "FIC101", "FIC102", "FIC103" });   // CHG-253: delivering at its start
         AutoBackfillRules.ScopeOf(one, rig.Registry.Loops, none, rig.NowMs)
             .Should().BeEquivalentTo(new GapScope(new[] { "FIC102" }, one.StartMs, one.EndMs!.Value));
-        var whole = AutoBackfillRules.ScopeOf(all, rig.Registry.Loops, none, rig.NowMs);
-        whole.LoopIds.Should().Equal("FIC101", "FIC102");   // then every active loop of the registry
+        var whole = AutoBackfillRules.ScopeOf(all, rig.Registry.Loops, delivering, rig.NowMs);
+        whole.LoopIds.Should().Equal("FIC101", "FIC102");   // the active ones of the delivering loops
         (whole.FromMs, whole.ToMs).Should().Be((all.StartMs, all.EndMs!.Value));
+        AutoBackfillRules.ScopeOf(all, rig.Registry.Loops, none, rig.NowMs).LoopIds
+            .Should().BeEmpty("CHG-253: no loop was delivering, so the gap stands for none (no fall back to every loop)");
         AutoBackfillRules.ScopeOf(open, rig.Registry.Loops, none, rig.NowMs).ToMs.Should().Be(rig.NowMs - 10 * Minute,
             "an open gap ends 10 minutes before now, as every backfill range does");
     }

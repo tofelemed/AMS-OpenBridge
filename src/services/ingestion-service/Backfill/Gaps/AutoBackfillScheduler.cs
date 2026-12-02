@@ -39,7 +39,7 @@ public sealed partial class AutoBackfillScheduler : BackgroundService
     private readonly IBackfillSourceFactory _sources;
     private readonly IBackfillRegistry _registry;
     private readonly IOtSourceCatalog _catalog;
-    private readonly ISourceLoopCatalog _sourceLoops;
+    private readonly ILoopFeedState _feeds;
     private readonly IGapNotifier _notifier;
     private readonly IBackfillRunClock _clock;
     private readonly AutoBackfillOptions _options;
@@ -48,7 +48,7 @@ public sealed partial class AutoBackfillScheduler : BackgroundService
     private readonly ILogger<AutoBackfillScheduler> _log;
 
     public AutoBackfillScheduler(IDataGapStore gaps, IBackfillRunStore runs, IBackfillSourceFactory sources,
-        IBackfillRegistry registry, IOtSourceCatalog catalog, ISourceLoopCatalog sourceLoops, IGapNotifier notifier,
+        IBackfillRegistry registry, IOtSourceCatalog catalog, ILoopFeedState feeds, IGapNotifier notifier,
         IBackfillRunClock clock,
         AutoBackfillOptions options, GapOptions gapOptions, BackfillOptions backfill, ILogger<AutoBackfillScheduler> log)
     {
@@ -57,7 +57,7 @@ public sealed partial class AutoBackfillScheduler : BackgroundService
         _sources = sources;
         _registry = registry;
         _catalog = catalog;
-        _sourceLoops = sourceLoops;
+        _feeds = feeds;
         _notifier = notifier;
         _clock = clock;
         _options = options;
@@ -77,8 +77,8 @@ public sealed partial class AutoBackfillScheduler : BackgroundService
         IReadOnlyDictionary<string, RegistryLoop> ById, BackfillSource? Source, string? NoSource)
     {
         public long NowMs => Now.ToUnixTimeMilliseconds();
-        /// <summary>ingestion.loop_state per live source, read once per check.</summary>
-        public Dictionary<Guid, IReadOnlySet<string>> SourceLoops { get; } = new();
+        /// <summary>ingestion.loop_state (loop -> last_emitted_ts_ms) per live source, read once per check.</summary>
+        public Dictionary<Guid, IReadOnlyDictionary<string, long>> Feeds { get; } = new();
     }
 
     protected override async Task ExecuteAsync(CancellationToken stop)
@@ -275,19 +275,26 @@ public sealed partial class AutoBackfillScheduler : BackgroundService
 
     /// <summary>The OT count of the range with the grid steps expected, over the gap's loop or, for a whole-source gap, a
     /// sample of Gaps:SourceWideSampleLoops of its loops (coordinator ruling: about 30 OT queries, not 480 per check). The
-    /// loop ids returned are every loadable loop: the run covers them all. A null count says why it could not be taken.</summary>
+    /// loop ids returned are every loadable loop: the run covers them all. A null count says why it could not be taken.
+    /// CHG-253: a whole-source gap's loops are those delivering when it started (<see cref="WholeSourceLoops"/>), so a
+    /// run grouping it with per-loop gaps gets only those besides the per-loop gaps' own loops.</summary>
     private async Task<(long? Count, long Expected, IReadOnlyList<string> LoopIds, string? Cannot)> CountAsync(
         DataGap gap, long from, long to, Pass pass, CancellationToken ct)
     {
         if (pass.Source is not { } source) return (null, 0, Array.Empty<string>(), pass.NoSource);
-        if (gap.LoopId is null && !pass.SourceLoops.ContainsKey(gap.DataSourceId))
-            pass.SourceLoops[gap.DataSourceId] = await _sourceLoops.LoopIdsAsync(gap.DataSourceId, ct);
-        var sourceLoops = gap.LoopId is null ? pass.SourceLoops[gap.DataSourceId] : NoLoops;
+        var delivering = NoLoops;
+        if (gap.LoopId is null)
+        {
+            if (!pass.Feeds.TryGetValue(gap.DataSourceId, out var feeds))
+                pass.Feeds[gap.DataSourceId] = feeds = await _feeds.LastEmittedAsync(gap.DataSourceId, ct);
+            delivering = await WholeSourceLoops.OfAsync(gap, _feeds, _gaps, ct, feeds);
+        }
+        var loops = AutoBackfillRules.LoopsOf(gap, pass.Registry, delivering);
+        if (loops.Count == 0) return (null, 0, Array.Empty<string>(), GapReasons.NoDeliveringLoops);
         LoopSelection selection;
         try
         {
-            selection = await BackfillPreviewer.ClassifyAsync(AutoBackfillRules.LoopsOf(gap, pass.Registry, sourceLoops),
-                pass.Registry, source, ct);
+            selection = await BackfillPreviewer.ClassifyAsync(loops, pass.Registry, source, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)   // Task 1.2b: the OT device lookup of a ** pattern
         {

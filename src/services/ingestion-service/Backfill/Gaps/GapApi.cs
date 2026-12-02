@@ -20,21 +20,21 @@ public sealed class GapApi
     private readonly IBackfillRunStore _runs;
     private readonly IBackfillRegistry _registry;
     private readonly IOtSourceCatalog _catalog;
-    private readonly ISourceLoopCatalog _sourceLoops;
+    private readonly ILoopFeedState _feeds;
     private readonly IBackfillRunClock _clock;
     private readonly BackfillOptions _backfill;
     private readonly AutoBackfillOptions _auto;
     private readonly IAuditEmitter _audit;
 
     public GapApi(IDataGapStore gaps, IBackfillRunStore runs, IBackfillRegistry registry, IOtSourceCatalog catalog,
-        ISourceLoopCatalog sourceLoops, IBackfillRunClock clock, BackfillOptions backfill, AutoBackfillOptions auto,
+        ILoopFeedState feeds, IBackfillRunClock clock, BackfillOptions backfill, AutoBackfillOptions auto,
         IAuditEmitter audit)
     {
         _gaps = gaps;
         _runs = runs;
         _registry = registry;
         _catalog = catalog;
-        _sourceLoops = sourceLoops;
+        _feeds = feeds;
         _clock = clock;
         _backfill = backfill;
         _auto = auto;
@@ -83,8 +83,9 @@ public sealed class GapApi
         {
             return Results.Json(new { error = "The loop list is not available right now" }, statusCode: 502);
         }
-        IReadOnlySet<string> sourceLoops = gap.LoopId is null
-            ? await _sourceLoops.LoopIdsAsync(gap.DataSourceId, ct) : new HashSet<string>();
+        // CHG-253: a whole-source gap loads the loops delivering when it started, as the scheduler does.
+        IReadOnlySet<string> delivering = gap.LoopId is null
+            ? await WholeSourceLoops.OfAsync(gap, _feeds, _gaps, ct) : new HashSet<string>();
         var open = gap.EndMs is null;
         // An earlier load of the open gap already covered its start (the scheduler moves the row there at its next check).
         if (open && await _runs.LatestForGapAsync(gap.GapId, ct) is
@@ -92,7 +93,7 @@ public sealed class GapApi
             && last.ToMs > gap.StartMs)
             gap = gap with { StartMs = last.ToMs };
         var now = _clock.UtcNow;
-        var scope = AutoBackfillRules.ScopeOf(gap, registry, sourceLoops, now.ToUnixTimeMilliseconds());
+        var scope = AutoBackfillRules.ScopeOf(gap, registry, delivering, now.ToUnixTimeMilliseconds());
         if (Reject(scope, now) is { } why) return Results.BadRequest(new { error = why });
 
         var started = await _runs.TryStartAsync(new NewBackfillRun(otSource.Value, scope.LoopIds, scope.FromMs, scope.ToMs,

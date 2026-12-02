@@ -78,6 +78,7 @@ public static class AutoBackfillWiring
         services.TryAddSingleton<IGapNotifier, LogGapNotifier>();
         services.AddSingleton<IOtSourceCatalog, RepositoryOtSourceCatalog>();
         services.AddSingleton<ISourceLoopCatalog, LoopStateSourceLoops>();
+        services.TryAddSingleton<ILoopFeedState, LoopStateSourceLoops>();   // CHG-253: whole-source gap scope
         services.AddSingleton<GapApi>(); // Task 5.4: the gap list endpoints
         services.AddSingleton<AutoBackfillScheduler>();
         services.AddHostedService(sp => sp.GetRequiredService<AutoBackfillScheduler>());

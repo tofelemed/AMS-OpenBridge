@@ -61,6 +61,8 @@ public static class GapReasons
     /// <summary>Set by a source-wide merge on a per-loop row it could not delete because it was taken (Task 5.2 merges
     /// the row into the source-wide one at its next check).</summary>
     public const string MergedAway = "merged into the whole-source gap";
+    /// <summary>CHG-253: a whole-source gap none of whose loops was delivering when it started.</summary>
+    public const string NoDeliveringLoops = "no loop was delivering when this gap started";
     public static string TooOld(int hours) => $"older than {hours} h: start it by hand";
     public static string TooLong(int days) => $"longer than {days} days: start it by hand";
     /// <summary>Gaps:MaxAutoAttempts reached: no more automatic runs (also the scheduler's marker to skip the gap).</summary>

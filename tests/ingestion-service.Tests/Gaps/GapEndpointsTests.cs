@@ -18,7 +18,7 @@ public class GapEndpointsTests
     private readonly AutoBackfillRig _rig = new();
 
     private GapApi Api(AutoBackfillOptions? auto = null, BackfillOptions? backfill = null) => new(_rig.Gaps, _rig.Runs, _rig.Registry,
-        new OtCatalog(_rig.OtSources), new LoopStates(_rig.SourceLoops), _rig.Clock, backfill ?? new BackfillOptions(),
+        new OtCatalog(_rig.OtSources), _rig.FeedState, _rig.Clock, backfill ?? new BackfillOptions(),
         auto ?? new AutoBackfillOptions(), new FakeAudit());
 
     private static int Status(IResult r) => ((IStatusCodeHttpResult)r).StatusCode!.Value;
@@ -335,12 +335,5 @@ public class GapEndpointsTests
     {
         public Task<IReadOnlyList<Guid>> ActiveOtSourcesAsync(CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<Guid>>(ids.ToList());
-    }
-
-    private sealed class LoopStates(Dictionary<Guid, List<string>> bySource) : ISourceLoopCatalog
-    {
-        public Task<IReadOnlySet<string>> LoopIdsAsync(Guid liveSourceId, CancellationToken ct) =>
-            Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(
-                bySource.TryGetValue(liveSourceId, out var ids) ? ids : new List<string>(), StringComparer.OrdinalIgnoreCase));
     }
 }

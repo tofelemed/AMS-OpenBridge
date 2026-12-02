@@ -30,8 +30,11 @@ internal sealed class AutoBackfillRig
     public readonly FakeRunClock Clock = new();
     public readonly CountingOtSource Sources = new();
     public readonly List<Guid> OtSources = new() { Ot };
-    /// <summary>ingestion.loop_state per live source (config_id -> loop ids); none = every active loop.</summary>
+    /// <summary>ingestion.loop_state per live source (config_id -> loop ids); no entry = a row for every registry loop
+    /// (as at the plant). An empty list = a source without rows.</summary>
     public readonly Dictionary<Guid, List<string>> SourceLoops = new();
+    /// <summary>CHG-253: loop_state.last_emitted_ts_ms per loop; a loop not listed was delivering just now (the clock).</summary>
+    public readonly Dictionary<string, long> LastEmitted = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Replaces <see cref="Sources"/> as the OT source factory when set.</summary>
     public IBackfillSourceFactory? SourceFactory;
     public readonly List<(DataGap Gap, string Reason)> Notices = new();
@@ -51,7 +54,7 @@ internal sealed class AutoBackfillRig
     public long NowMs => Clock.UtcNow.ToUnixTimeMilliseconds();
 
     public AutoBackfillScheduler Scheduler() => new(Gaps, Runs, SourceFactory ?? Sources, Registry, new Catalog(OtSources),
-        new LoopStates(SourceLoops), new Notifier(Notices), Clock, Options, new GapOptions(), Backfill,
+        FeedState, new Notifier(Notices), Clock, Options, new GapOptions(), Backfill,
         NullLogger<AutoBackfillScheduler>.Instance);
 
     /// <summary>FIC001 stops at t0, the other nine at t0 + 4 min. At t0 + 12.5 min only FIC001's gap is open (opened at
@@ -105,11 +108,19 @@ internal sealed class AutoBackfillRig
             Task.FromResult<IReadOnlyList<Guid>>(ids.ToList());
     }
 
-    private sealed class LoopStates(Dictionary<Guid, List<string>> bySource) : ISourceLoopCatalog
+    /// <summary>The fake ingestion.loop_state (<see cref="SourceLoops"/>, <see cref="LastEmitted"/>).</summary>
+    public ILoopFeedState FeedState => new LoopStates(this);
+
+    private sealed class LoopStates(AutoBackfillRig rig) : ILoopFeedState
     {
-        public Task<IReadOnlySet<string>> LoopIdsAsync(Guid liveSourceId, CancellationToken ct) =>
-            Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(
-                bySource.TryGetValue(liveSourceId, out var ids) ? ids : new List<string>(), StringComparer.OrdinalIgnoreCase));
+        public Task<IReadOnlyDictionary<string, long>> LastEmittedAsync(Guid liveSourceId, CancellationToken ct)
+        {
+            var ids = rig.SourceLoops.TryGetValue(liveSourceId, out var listed) ? listed
+                : rig.Registry.Loops.Select(l => l.LoopId).ToList();
+            var last = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            foreach (var id in ids) last[id] = rig.LastEmitted.TryGetValue(id, out var ts) ? ts : rig.NowMs;
+            return Task.FromResult<IReadOnlyDictionary<string, long>>(last);
+        }
     }
 
     private sealed class Notifier(List<(DataGap, string)> notices) : IGapNotifier
