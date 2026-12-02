@@ -7130,9 +7130,9 @@ Flink and `cplm-api` ship together (same gate catalogue). The Response job is re
 **Open with the owner:** whether the 9 recommended operating regions are entered right after the release or only after the SME confirms; the savepoint path needs a lab rehearsal of this
 jar; plant side: the 18 non-PID tags, PV ranges for the loops whose P / I / D we use, P / I / D over MQTT.
 
-## Release v2.10.3 (BUILT 2 Dec, NOT DEPLOYED) — CHG-253: a whole-source data gap covers only loops delivering at its start
+## Release v2.10.3 (DEPLOYED 2 Dec 2026) — CHG-253: a whole-source data gap covers only loops delivering at its start
 
-**Status (2 Dec 2026): BUILT (owner's yes), not deployed:** bundle `release-out/v2.10.3-20261202` (155 MB, 48 checksums OK), source `6b2b8873`, image ingestion-service `2b761fc88732` (PROD). Branch `fix/v2.10.3-whole-source` (worktree `AMS-open-backfill`) on top of plant v2.10.2 (`29ad322e`), committed locally, not pushed. Owner-approved 2 Dec. Plant runbook `docs/next-release/v2.10.3-PROD-RUNBOOK.md`; manifest `migration/deploy/releases/v2.10.3.txt`.
+**Status: DEPLOYED at Marun 2 Dec 2026 09:08:41Z** (one image, Flink untouched; pending: the AUTO runs after the 3 Dec 01:00Z check). Built: bundle `release-out/v2.10.3-20261202` (155 MB, 48 checksums OK), source `6b2b8873`, image ingestion-service `2b761fc88732` (PROD). Branch `fix/v2.10.3-whole-source` (worktree `AMS-open-backfill`) on top of plant v2.10.2 (`29ad322e`), committed locally, not pushed. Owner-approved 2 Dec. Plant runbook `docs/next-release/v2.10.3-PROD-RUNBOOK.md`; manifest `migration/deploy/releases/v2.10.3.txt`.
 
 **Services updated:** `traverse-ingestion-service` only. No SQL, topic, historian, compose or `.env` change; Flink untouched.
 
