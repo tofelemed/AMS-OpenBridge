@@ -1,4 +1,4 @@
-# Release v2.10.2 - BUILT 1 Dec (v2.10.2-20261201, 29ad322e), not deployed - fix revision for the v2.10.1 backfill defects of the plant test
+# Release v2.10.2 - DEPLOYED 1 Dec 2026 18:30:38Z (v2.10.2-20261201, 29ad322e) - fix revision for the v2.10.1 backfill defects of the plant test
 # report CPA-TST-BF-001 Rev A (1 Dec), on top of plant v2.10.1 (c435f895, jar 8ba5d201c5875458, deployed 1 Dec 2026). Branch
 # fix/v2.10.2-backfill (worktree AMS-open-backfill), committed locally, not pushed. Owner decisions Q1-Q4 of 1 Dec.
 # Consumed by: python migration/deploy/build-release.py --release v2.10.2 --skip-jar   (no Flink change: the jar is not rebuilt)
