@@ -139,15 +139,15 @@ public sealed class ControlStructureRulesTests
     }
 
     [Theory]
-    [InlineData("RATIO", "ratio")]
-    [InlineData("SPLIT_RANGE", "split range")]
-    [InlineData("OVERRIDE", "override")]
-    [InlineData("FEEDFORWARD", "feedforward")]
+    [InlineData("RATIO", "A ratio")]
+    [InlineData("SPLIT_RANGE", "A split range")]
+    [InlineData("OVERRIDE", "An override")]
+    [InlineData("FEEDFORWARD", "A feedforward")]
     public void Only_a_cascade_is_confirmable_the_others_get_a_plain_409_reason(string kind, string word)
     {
         FluentActions.Invoking(() => ControlStructureRules.EnsureConfirmable("CASCADE")).Should().NotThrow();
         FluentActions.Invoking(() => ControlStructureRules.EnsureConfirmable(kind))
-            .Should().Throw<StructureConflictException>().WithMessage($"Only a cascade can be confirmed*A {word} needs its member signals*");
+            .Should().Throw<StructureConflictException>().WithMessage($"Only a cascade can be confirmed*{word} needs its member signals*");
     }
 
     // ── the cascade graph ──

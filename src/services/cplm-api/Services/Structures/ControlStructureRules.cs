@@ -39,6 +39,13 @@ public static class ControlStructureRules
 
     private static string RoleWord(string role) => role.Replace('_', ' ').ToLowerInvariant();
 
+    /// <summary>"a ratio" / "an override" (CHG-286, lab: "A override" read wrong); capital for a sentence start.</summary>
+    internal static string Article(string word, bool capital = false)
+    {
+        var an = word.Length > 0 && "aeiou".Contains(char.ToLowerInvariant(word[0]));
+        return (capital ? (an ? "An " : "A ") : (an ? "an " : "a ")) + word;
+    }
+
     /// <summary>Checks a create / edit request and returns it normalised (upper-case codes, defaults filled). Every problem is
     /// listed in one plain message.</summary>
     public static ValidStructure Validate(StructureRequest? req, DateTime nowUtc)
@@ -100,12 +107,12 @@ public static class ControlStructureRules
     {
         var word = KindWord(kind);
         foreach (var m in members.Where(m => shape.All(s => s.Role != m.Role)))
-            yield return $"{m.LoopId}: a {word} has no {RoleWord(m.Role)}. Roles of a {word}: {string.Join(", ", shape.Select(s => RoleWord(s.Role)))}.";
+            yield return $"{m.LoopId}: {Article(word)} has no {RoleWord(m.Role)}. Roles of {Article(word)}: {string.Join(", ", shape.Select(s => RoleWord(s.Role)))}.";
         foreach (var (role, min, max) in shape)
         {
             var n = members.Count(m => m.Role == role);
-            if (n < min) yield return min == 1 && max == 1 ? $"A {word} needs one {RoleWord(role)}." : $"A {word} needs at least {min} {RoleWord(role)}.";
-            else if (n > max) yield return max == 1 ? $"A {word} has only one {RoleWord(role)}." : $"A {word} has at most {max} {RoleWord(role)}.";
+            if (n < min) yield return min == 1 && max == 1 ? $"{Article(word, true)} needs one {RoleWord(role)}." : $"{Article(word, true)} needs at least {min} {RoleWord(role)}.";
+            else if (n > max) yield return max == 1 ? $"{Article(word, true)} has only one {RoleWord(role)}." : $"{Article(word, true)} has at most {max} {RoleWord(role)}.";
         }
     }
 
@@ -145,7 +152,7 @@ public static class ControlStructureRules
         if (!elevated) return (StructureStatuses.Proposed, null);
         return StructureKinds.Confirmable(kind)
             ? (StructureStatuses.Confirmed, null)
-            : (StructureStatuses.Proposed, $"Saved as proposed: only a cascade can be confirmed in this version. A {KindWord(kind)} needs its member signals, which come later.");
+            : (StructureStatuses.Proposed, $"Saved as proposed: only a cascade can be confirmed in this version. {Article(KindWord(kind), true)} needs its member signals, which come later.");
     }
 
     /// <summary>Confirm or reject: a PROPOSED structure, decided by someone other than who proposed or last changed it
@@ -162,7 +169,7 @@ public static class ControlStructureRules
     public static void EnsureConfirmable(string kind)
     {
         if (!StructureKinds.Confirmable(kind))
-            throw new StructureConflictException($"Only a cascade can be confirmed in this version. A {KindWord(kind)} needs its member signals, which come later.");
+            throw new StructureConflictException($"Only a cascade can be confirmed in this version. {Article(KindWord(kind), true)} needs its member signals, which come later.");
     }
 
     // ── the cascade graph ────────────────────────────────────────────────────

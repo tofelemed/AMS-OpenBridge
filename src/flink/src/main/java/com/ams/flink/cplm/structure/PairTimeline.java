@@ -110,6 +110,7 @@ public final class PairTimeline {
 
     /** The state with the largest share (ties: declaration order); UNKNOWN for an empty window. */
     public CascadeState dominant() {
+        if (ts.length == 0) return CascadeState.UNKNOWN;          // CHG-273 (lab): an empty window read CLOSED
         CascadeState best = CascadeState.UNKNOWN;
         double bestShare = -1;
         for (CascadeState c : CascadeState.values()) {

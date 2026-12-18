@@ -49,6 +49,10 @@ public sealed class InstrumentStoreDbTests : IAsyncLifetime
         await conn.ExecuteAsync("DELETE FROM cpm.instrument_state WHERE tag_key LIKE '%' || @p", new { p = _p });
         await conn.ExecuteAsync("DELETE FROM cpm.instrument_health_observation WHERE device_id LIKE '%' || @p", new { p = _p });
         await conn.ExecuteAsync("DELETE FROM cpm.instrument WHERE tag_key LIKE '%' || @p", new { p = _p });
+        // CHG-286 (lab): the probe's own import rows (the store never deletes them). NOTE: each probe apply also marks every
+        // other catalogue device "not in the last file" - run these tests before a real import, never on a live catalogue.
+        await conn.ExecuteAsync("DELETE FROM cpm.instrument_history WHERE import_id IN (SELECT import_id FROM cpm.instrument_import WHERE actor = 'tester' AND file_name = 'probe.csv')");
+        await conn.ExecuteAsync("DELETE FROM cpm.instrument_import WHERE actor = 'tester' AND file_name = 'probe.csv'");
         await _db.DisposeAsync();
     }
 

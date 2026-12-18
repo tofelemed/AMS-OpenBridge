@@ -209,6 +209,17 @@ public class PairEvaluatorTest {
     }
 
     @Test
+    public void aMasterWithNoSlaveSamplesReadsUnknownNotClosed() {
+        // CHG-273 (lab): the slave's copies had not reached the master's key; the empty window read dominant CLOSED
+        List<List<CplmNormalizedSample>> p = pair((i, n) -> new String[]{"CAS", "AUT"}, 0);
+        p.set(1, new ArrayList<>());
+        PairAssessment m = side(M, p);
+        assertEquals(0, m.samples);
+        assertEquals("UNKNOWN", m.dominantState);
+        assertEquals(1.0, m.unknownShare, 1e-9);
+    }
+
+    @Test
     public void theAssessmentRoundTripsThroughJson() {
         PairAssessment m = side(M, pair((i, n) -> i < n / 4 ? new String[]{"AUT", "IMAN"} : new String[]{"CAS", "AUT"}, 20));
         ObjectNode o = new ObjectMapper().createObjectNode();
