@@ -182,6 +182,8 @@ builder.Services.AddSingleton<Traverse.CplmApi.Services.Instruments.InstrumentCa
 builder.Services.AddSingleton<Traverse.CplmApi.Services.Instruments.InstrumentLinkStore>();
 builder.Services.AddSingleton<Traverse.CplmApi.Services.InstrumentHealthReads>();
 builder.Services.AddSingleton<Traverse.CplmApi.Services.InstrumentHealthMirrorWriter>();
+// CHG-293/294 (loop types Phase 3): cascade pair records (stored, served, and re-publishing the members' envelopes)
+builder.Services.AddSingleton<Traverse.CplmApi.Services.Structures.CascadePairStore>();
 builder.Services.AddSingleton<Traverse.CplmApi.Services.ResponseResultStore>();
 if (config.GetValue("Cplm:ConsumersEnabled", false))
 {

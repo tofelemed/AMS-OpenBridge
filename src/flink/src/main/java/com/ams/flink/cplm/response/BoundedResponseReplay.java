@@ -52,6 +52,12 @@ public final class BoundedResponseReplay {
     private ResponseCapture capture;
     private EventDataset holdout;
     private Double holdoutU0;
+    /**
+     * CHG-296 (loop types Phase 3): a cascade member's role context, as live keeps it. The replay has no partner samples
+     * (Phase 4.3 brings them), so the cascade state is UNKNOWN: a master captures no outer event here, a slave's inner events
+     * are the live ones with the partner's mode unknown on their stamp.
+     */
+    private com.ams.flink.cplm.response.cascade.CascadeResponseContext cascadeContext;
     /** Samples the capture ignored (a duplicate or late time) and captures reset after a poisoned state - live counts these too. */
     public long droppedSamples, captureResets;
     /** CHG-239 (3.7): closed events evaluated (G12 fits run). */
@@ -80,9 +86,16 @@ public final class BoundedResponseReplay {
         ResponseJobConfig cfg = c.config();
         boolean vpUsable = s.vpEligible(cfg.vpMaxAgeS);
         long dropped0 = c.droppedDuplicate + c.droppedLate;
-        List<ResponseCapture.Closed> closedNow;
+        List<com.ams.flink.cplm.response.cascade.CascadeResponseStep.Stamped> closedNow;
+        boolean member = com.ams.flink.cplm.response.cascade.CascadeResponseStep.applies(s, cascadeContext);
         try {
-            closedNow = c.onSample(s, vpUsable);
+            if (!member) {
+                closedNow = com.ams.flink.cplm.response.cascade.CascadeResponseStep.unstamped(c.onSample(s, vpUsable));
+            } else {
+                if (cascadeContext == null) cascadeContext = new com.ams.flink.cplm.response.cascade.CascadeResponseContext();
+                closedNow = com.ams.flink.cplm.response.cascade.CascadeResponseStep.onSample(c, s, vpUsable, null, cascadeContext, cfg);
+                if (cascadeContext.signature == null) cascadeContext = null;
+            }
         } catch (IllegalArgumentException | IllegalStateException poisoned) {
             LOG.warn("bounded response capture reset for {} after {}: {}", s.loopId, poisoned.getClass().getSimpleName(), poisoned.getMessage());
             captureResets++;
@@ -92,7 +105,8 @@ public final class BoundedResponseReplay {
         droppedSamples += c.droppedDuplicate + c.droppedLate - dropped0;
         List<Event> out = closedNow.isEmpty() ? Collections.<Event>emptyList() : new ArrayList<>(closedNow.size());
         ResponseEvaluator evaluator = closedNow.isEmpty() ? null : live.evaluatorFor(cfg);
-        for (ResponseCapture.Closed closed : closedNow) {
+        for (com.ams.flink.cplm.response.cascade.CascadeResponseStep.Stamped stamped : closedNow) {
+            ResponseCapture.Closed closed = stamped.closed;
             if (!evaluateIf.test(closed)) {
                 EventDataset next = ResponseEvaluator.holdoutCandidate(closed);   // what evaluate() would have held, without the fit
                 if (next != null) {
@@ -109,6 +123,7 @@ public final class BoundedResponseReplay {
             ResponseEvaluator.Outcome o = evaluator.evaluate(closed, family, holdout, holdoutU0 == null ? 0 : holdoutU0,
                     controller, s.eventTsMs, purpose, analysisRunId, 0);
             CplmResponseAnalysisJob.withTuning(o.result, tuning, MAPPER);
+            if (stamped.cascade != null) o.result.cascade = stamped.cascade;   // CHG-296: stamped as live
             out.add(new Event(closed.event, o.result));
             if (o.holdoutCandidate != null) {
                 holdout = o.holdoutCandidate;

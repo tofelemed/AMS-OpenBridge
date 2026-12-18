@@ -1,0 +1,48 @@
+package com.ams.flink.cplm.response.cascade;
+
+import com.ams.flink.cplm.response.ResponseJobConfig;
+import com.ams.flink.cplm.structure.CascadeState;
+import com.ams.flink.cplm.structure.CompoundMode;
+
+/**
+ * CHG-290 (loop types Phase 3, items 3.1 and 3.3): which samples of a cascade member a System Response event is captured
+ * on, and against which input (SME note table 2.3 "Response to SP changes": master = outer model, slave = inner model;
+ * loop-types-centum-mode-logic.md: the slave's mode decides closed or open; the master's output range = the slave SP range).
+ *
+ * <ul>
+ *   <li><b>Slave (inner model):</b> its own output (VP when usable, else OP) to its PV, as a standalone loop - captured in the
+ *       job's capture modes (AUT) and, as its normal mode, in CAS / RCAS. A set-point step while in CAS / RCAS came from the
+ *       master: event type CASCADE_SP_STEP (the closed-loop method, as a servo step).</li>
+ *   <li><b>Master (outer model):</b> only while the cascade is CLOSED ({@link CascadeState}: slave CAS / RCAS, master
+ *       AUT / CAS / RCAS). Its output is the slave's set-point target, not a valve: input path SLAVE_SP_TO_PV with the
+ *       master's own OP as the applied input (CENTUM scaling makes it the slave SP), never a VP. Leaving CLOSED during an
+ *       event censors it CASCADE_NOT_CLOSED. An unknown slave mode (no partner sample within 30 s) is not CLOSED.</li>
+ * </ul>
+ */
+public final class CascadeResponseRules {
+    /** The command path of a master in a closed cascade (InputPathResolver: SLAVE_SP_TO_PV, applied input available). */
+    public static final String COMMAND_PATH_MASTER = "SLAVE_SP_WHILE_CLOSED";
+    /** The capture's default command path (a loop that leaves a cascade gets it back). */
+    public static final String COMMAND_PATH_DEFAULT = "OP_TO_VALVE";
+    /** The censor reason of a master event whose cascade opened. */
+    public static final String CENSOR_NOT_CLOSED = "CASCADE_NOT_CLOSED";
+
+    private CascadeResponseRules() {
+    }
+
+    /** The cascade state at an instant from this loop's and its partner's mode (the slave decides). */
+    public static CascadeState state(CascadeRole r, String ownMode, String partnerMode) {
+        return r.master() ? CascadeState.of(partnerMode, ownMode) : CascadeState.of(ownMode, partnerMode);
+    }
+
+    /** How the sample enters the capture. */
+    public static RoleInput input(CascadeRole r, String ownMode, String partnerMode, ResponseJobConfig cfg) {
+        if (r.master()) {
+            boolean closed = state(r, ownMode, partnerMode) == CascadeState.CLOSED;
+            return new RoleInput(closed, true, false, true, COMMAND_PATH_MASTER);
+        }
+        CompoundMode.Word w = CompoundMode.actual(ownMode);
+        boolean remote = w == CompoundMode.Word.CAS || w == CompoundMode.Word.RCAS;
+        return new RoleInput(remote || cfg.capturesIn(ownMode), false, remote, false, null);
+    }
+}

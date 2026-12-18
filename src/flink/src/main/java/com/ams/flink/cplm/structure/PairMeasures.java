@@ -27,6 +27,9 @@ public final class PairMeasures {
         public double slaveSpLow = Double.NaN, slaveSpHigh = Double.NaN;
         public double masterOpLow = 0, masterOpHigh = 100;
         public double slaveOpLow = 0, slaveOpHigh = 100;
+        /** CHG-294: the cascade's model-based speed ratio from the envelope (null state = no pair record yet). */
+        public Double modelSpeedRatio;
+        public String modelSpeedRatioState, modelSpeedRatioReason;
 
         public double slaveSpan() {
             return Double.isFinite(slaveSpLow) && Double.isFinite(slaveSpHigh) && slaveSpHigh > slaveSpLow ? slaveSpHigh - slaveSpLow : Double.NaN;
@@ -59,7 +62,7 @@ public final class PairMeasures {
         link(a, t, sc, closed);
         follow(a, t, closed, tsSec);
         limited(a, t, sc, closed);
-        speedRatio(a, t);
+        speedRatio(a, t, sc);
         cycles(a, t, masterDefault, slaveDefault, tsSec);
         vp(a, t, sc, closed, slaveDefault);
         a.slaveShapeState = "NOT_EVALUATED";                      // evaluated on demand by the cause rules (rule 3)
@@ -130,8 +133,24 @@ public final class PairMeasures {
         a.slaveLimited = a.slaveLimitedShare >= RoleDefaults.SLAVE_LIMITED_MIN_SHARE;
     }
 
-    /** Phase 2 proxy: master integral time / slave integral time (CENTUM I, seconds, on the samples). Phase 3: models. */
-    static void speedRatio(PairAssessment a, PairTimeline t) {
+    /**
+     * CHG-294 (loop types Phase 3, item 3.4): the speed ratio of the two identified models (the Response job's pair record,
+     * delivered on the envelope) when it is resolved - basis MODEL; otherwise (no pair record yet, or the models could not
+     * resolve it: samples too slow, inner model missing) the Phase 2 proxy, master integral time / slave integral time
+     * (CENTUM I on the samples), basis INTEGRAL_TIME, with the model's state and reason kept next to it.
+     */
+    static void speedRatio(PairAssessment a, PairTimeline t, Scale sc) {
+        if (sc != null && sc.modelSpeedRatioState != null) {
+            a.speedRatioModelState = sc.modelSpeedRatioState;
+            a.speedRatioModelReason = sc.modelSpeedRatioReason;
+            if (!"NOT_RESOLVABLE".equals(sc.modelSpeedRatioState) && sc.modelSpeedRatio != null && sc.modelSpeedRatio > 0) {
+                a.speedRatio = sc.modelSpeedRatio;
+                a.speedRatioState = a.speedRatio <= RoleDefaults.SPEED_RATIO_POOR_MAX ? "POOR"
+                        : a.speedRatio >= RoleDefaults.SPEED_RATIO_GOOD ? "GOOD" : "ACCEPTABLE";
+                a.speedRatioBasis = "MODEL";
+                return;
+            }
+        }
         double mi = medianIntegral(t.master), si = medianIntegral(t.slave);
         if (!(mi > 0) || !(si > 0)) return;
         a.speedRatio = mi / si;

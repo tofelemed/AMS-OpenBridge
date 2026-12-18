@@ -7,11 +7,15 @@
 // CHG-238: the loop used to leave a failed record's offset unstored but read on, so the next stored offset passed it (lost).
 // Every record now runs through ConsumerDbRetry: a transient database error seeks back and retries it until stored (the
 // write is one transaction, idempotent on event_id); a permanent one is skipped and counted.
+// CHG-293 (loop types Phase 3): the same live topic also carries the cascade pair records (record_kind CASCADE_PAIR_RESPONSE),
+// which the store routes to CascadePairStore. They are live-only: one on the backfill topic is a misplaced live record,
+// dropped and counted whatever its purpose.
 using Confluent.Kafka;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Traverse.CplmApi.Services;
 using Traverse.CplmApi.Services.Backfill;
+using Traverse.CplmApi.Services.Structures;
 
 namespace Traverse.CplmApi.BackgroundServices;
 
@@ -101,12 +105,16 @@ public sealed class CplmResponseConsumerService : BackgroundService
     /// CHG-235 (ruling 28 Nov): one record by (topic, purpose). A record on the backfill topic must carry purpose BACKFILL and
     /// goes to the store, which hands it to BackfillResponseWriter (Task 4.2B, unchanged); a live record on the live topic takes
     /// the live path as before. A misplaced record is dropped and counted by <paramref name="topics"/> (true: handled, its
-    /// offset goes on). False when the store finds the record unparseable.
+    /// offset goes on). False when the store finds the record unparseable. CHG-293: a cascade pair record is never a
+    /// recalculated one, so on the backfill topic it routes as a live record there (dropped, counted).
     /// </summary>
     internal static async Task<bool> ApplyAsync(ResponseResultStore store, BackfillTopicGuard topics, string topic, string json,
         CancellationToken ct)
     {
-        var route = topics.Classify(topic, BackfillTopicGuard.IsBackfillRecord(json));
+        var backfillRecord = BackfillTopicGuard.IsBackfillRecord(json);
+        if (backfillRecord && string.Equals(topic, topics.BackfillTopic, StringComparison.Ordinal) && CascadePairRecord.IsPairRecord(json))
+            backfillRecord = false;
+        var route = topics.Classify(topic, backfillRecord);
         if (route is BackfillRoute.DropLiveOnBackfillTopic or BackfillRoute.DropBackfillOnLiveTopic) return true;
         return await store.ApplyAsync(json, ct);
     }

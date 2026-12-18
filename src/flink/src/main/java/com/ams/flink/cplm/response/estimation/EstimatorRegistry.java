@@ -18,6 +18,23 @@ public final class EstimatorRegistry {
         return "OK";
     }
 
+    /**
+     * CHG-290 (loop types Phase 3): the legality when the applied input's availability is known. A SLAVE_SP_TO_PV path with
+     * its input available (a cascade master while closed: its OP is the slave's set point) is modelled as an OP path; every
+     * other path exactly as {@link #legality(InputPathResolver.Path, EventType, ModelFamily)}.
+     */
+    public static String legality(InputPathResolver.Path path, EventType type, ModelFamily family, boolean uAppliedAvailable) {
+        return legality(asApplied(path, uAppliedAvailable), type, family);
+    }
+
+    public static ModelEstimator forPath(InputPathResolver.Path path, EventType type, ModelFamily family, boolean uAppliedAvailable) {
+        return forPath(asApplied(path, uAppliedAvailable), type, family);
+    }
+
+    private static InputPathResolver.Path asApplied(InputPathResolver.Path path, boolean uAppliedAvailable) {
+        return path == InputPathResolver.Path.SLAVE_SP_TO_PV && uAppliedAvailable ? InputPathResolver.Path.OP_TO_PV : path;
+    }
+
     public static ModelEstimator forPath(InputPathResolver.Path path, EventType type, ModelFamily family) {
         String l = legality(path, type, family);
         if ("PEM_REQUIRED_FOR_CLOSED_LOOP".equals(l)) return new ClosedLoopPemEstimator();

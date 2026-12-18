@@ -64,6 +64,15 @@ public class CplmLoopStructure implements Serializable {
          * added after Phase 1, a Phase 1 savepoint restores them null.
          */
         public Double slaveSpLow, slaveSpHigh, masterOpLow, masterOpHigh, slaveOpLow, slaveOpHigh;
+        /**
+         * CHG-294 (loop types Phase 3, item 3.4): the cascade's newest model-based speed ratio, as cplm-api puts it on the
+         * envelope ({@code speedRatio}) from the Response job's pair record: value (null = not resolvable), state GOOD /
+         * ACCEPTABLE / POOR / NOT_RESOLVABLE, reason, when. All null until the cascade has a pair record. POJO evolution:
+         * fields added after Phase 2, a Phase 2 (or v2.10.3) savepoint restores them null.
+         */
+        public Double speedRatio;
+        public String speedRatioState, speedRatioReason;
+        public Long speedRatioAtMs;
 
         public Membership() {
         }
