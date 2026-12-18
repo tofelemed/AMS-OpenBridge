@@ -96,6 +96,11 @@ public class CplmGateResult extends CplmGateResultFields {
         putMetric(out, "manual_pct", manualPct);
         putMetric(out, "mode_changes_per_h", modeChangesPerHour);
         out.put("gate1_status", pubStatus(gate1Status));
+        if (normalMode != null) {                                              // CHG-265: declared normal mode only
+            out.put("normal_mode", normalMode);
+            if (normalModePct != null && longMetricsQualified) out.put("normal_mode_pct", normalModePct.doubleValue());
+            else out.putNull("normal_mode_pct");
+        }
 
         putMetric(out, "sp_min", spMin);
         putMetric(out, "sp_max", spMax);
@@ -233,6 +238,7 @@ public class CplmGateResult extends CplmGateResultFields {
         out.put("gate13_method", gate13Method);
         out.put("gate13_reason", gate13Reason);
         if (interaction != null) interaction.write(out.putObject("interaction")); else out.putNull("interaction");
+        if (cascade != null) cascade.write(out.putObject("cascade"));          // CHG-264: only for a cascade member
         out.put("long_metrics_qualified", longMetricsQualified);
         out.put("gate14_status", pubStatus(gate14Status));
         out.put("g14_confidence_cap", g14ConfidenceCap);

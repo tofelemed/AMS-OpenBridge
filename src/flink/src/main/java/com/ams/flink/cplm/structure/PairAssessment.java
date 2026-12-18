@@ -1,0 +1,213 @@
+package com.ams.flink.cplm.structure;
+
+import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.JsonNode;
+import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.node.ObjectNode;
+
+import java.io.Serializable;
+
+/**
+ * CHG-264..CHG-271 (loop types Phase 2): what one cascade window says about the pair, carried on the long result and the
+ * fused verdict as {@code cascade} (absent on every loop outside a cascade - the parity rule).
+ *
+ * Two parts. The PAIR part (state shares, measures, cause) is computed from both loops' samples only, so the master's
+ * and the slave's records carry the same values. The OWN part (role, judged share, exclusion, masked control error) is
+ * this loop's view of it. A plain Flink POJO; NaN = not resolvable (written as JSON null).
+ */
+public class PairAssessment implements Serializable {
+    private static final long serialVersionUID = 1L;
+    public static final String METHOD_ID = "cascade-pair/v1";
+
+    public String methodId = METHOD_ID;
+    public String structureId;
+    public String masterLoopId;
+    public String slaveLoopId;
+    public int samples;
+
+    // ── state (2.1) ───────────────────────────────────────────────
+    public String dominantState = CascadeState.UNKNOWN.name();
+    public double closedShare, masterManualShare, masterNotControllingShare, openShare, openSlaveManualShare;
+    public double primaryDirectShare, slaveNotControllingShare, unknownShare, unexpectedMasterModeShare;
+    public double spQuietShare;
+
+    // ── pair measures (2.5) ───────────────────────────────────────
+    /** OK / CHECK_LINK_OR_SCALING / NOT_RESOLVABLE. */
+    public String linkState = "NOT_RESOLVABLE";
+    public double linkMismatchShare = Double.NaN;
+    /** FOLLOWS / NOT_FOLLOWING / NOT_RESOLVABLE. */
+    public String followState = "NOT_RESOLVABLE";
+    public double followOutsideShare = Double.NaN;
+    public double followLagS = Double.NaN;
+    /** GOOD / ACCEPTABLE / POOR / NOT_RESOLVABLE; basis INTEGRAL_TIME (Phase 3 replaces it with the models). */
+    public String speedRatioState = "NOT_RESOLVABLE";
+    public double speedRatio = Double.NaN;
+    public String speedRatioBasis = "INTEGRAL_TIME";
+    public boolean slaveLimited;
+    public double slaveLimitedShare = Double.NaN;
+    public double masterPeriodS = Double.NaN;
+    public double slavePeriodS = Double.NaN;
+    /** TRUE / FALSE / NOT_RESOLVABLE: the slave cycles while in AUT with a quiet SP (cause rule 4). */
+    public String slaveCyclesAlone = "NOT_RESOLVABLE";
+    /** MASTER / SLAVE / NOT_DECIDED. */
+    public String whoLeads = "NOT_DECIDED";
+    public double whoLeadsLagS = Double.NaN;
+    /** VP_FOLLOWS / VP_NOT_FOLLOWING / NO_VP. */
+    public String slaveVpState = "NO_VP";
+    public double slaveVpMismatchShare = Double.NaN;
+    /** SHAPE_FOUND / NO_SHAPE / NOT_EVALUATED (valve shape on the slave while its SP is quiet). */
+    public String slaveShapeState = "NOT_EVALUATED";
+    public double masterBadShare, slaveBadShare;
+
+    // ── cause (2.6) and counting (2.7) ────────────────────────────
+    public boolean problemExists;
+    public String cause = CauseRules.Cause.NO_PAIR_PROBLEM.name();
+    public String causeLoopId;
+    public String affectedLoopId;
+    /** The one loop of the pair the problem is counted on; null when nothing is counted for the pair. */
+    public String countedOnLoopId;
+    public String causeReason = "";
+
+    // ── this loop's view ──────────────────────────────────────────
+    public String role;
+    public String partnerLoopId;
+    public double ownJudgedShare;
+    /** WAITING_FOR_SLAVE / BYPASSED / NOT_CONTROLLING; null = judged (or its own mode decides). */
+    public String ownExclusion;
+    public int ownMaskedSamples;
+    public double ownMaskedGoodErrorPct = Double.NaN;
+    public double ownMaskedMae = Double.NaN;
+    /** Set by the counting step on an affected loop: the diagnosis its own window gave. */
+    public String ownDiagnosis;
+
+    public PairAssessment() {
+    }
+
+    public boolean isMaster() {
+        return "MASTER".equals(role);
+    }
+
+    public void write(ObjectNode o) {
+        o.put("method_id", methodId);
+        o.put("structure_id", structureId);
+        o.put("role", role);
+        o.put("partner_loop_id", partnerLoopId);
+        o.put("master_loop_id", masterLoopId);
+        o.put("slave_loop_id", slaveLoopId);
+        o.put("samples", samples);
+        o.put("dominant_state", dominantState);
+        ObjectNode s = o.putObject("state_shares");
+        s.put("CLOSED", closedShare);
+        s.put("MASTER_MANUAL", masterManualShare);
+        s.put("MASTER_NOT_CONTROLLING", masterNotControllingShare);
+        s.put("OPEN", openShare);
+        s.put("OPEN_SLAVE_MANUAL", openSlaveManualShare);
+        s.put("PRIMARY_DIRECT", primaryDirectShare);
+        s.put("SLAVE_NOT_CONTROLLING", slaveNotControllingShare);
+        s.put("UNKNOWN", unknownShare);
+        o.put("unexpected_master_mode_share", unexpectedMasterModeShare);
+        o.put("sp_quiet_share", spQuietShare);
+        o.put("link_state", linkState);
+        num(o, "link_mismatch_share", linkMismatchShare);
+        o.put("follow_state", followState);
+        num(o, "follow_outside_share", followOutsideShare);
+        num(o, "follow_lag_s", followLagS);
+        o.put("speed_ratio_state", speedRatioState);
+        num(o, "speed_ratio", speedRatio);
+        o.put("speed_ratio_basis", speedRatioBasis);
+        o.put("slave_limited", slaveLimited);
+        num(o, "slave_limited_share", slaveLimitedShare);
+        num(o, "master_period_s", masterPeriodS);
+        num(o, "slave_period_s", slavePeriodS);
+        o.put("slave_cycles_alone", slaveCyclesAlone);
+        o.put("who_leads", whoLeads);
+        num(o, "who_leads_lag_s", whoLeadsLagS);
+        o.put("slave_vp_state", slaveVpState);
+        num(o, "slave_vp_mismatch_share", slaveVpMismatchShare);
+        o.put("slave_shape_state", slaveShapeState);
+        o.put("master_bad_share", masterBadShare);
+        o.put("slave_bad_share", slaveBadShare);
+        o.put("problem_exists", problemExists);
+        o.put("cause", cause);
+        o.put("cause_loop_id", causeLoopId);
+        o.put("affected_loop_id", affectedLoopId);
+        o.put("counted_on_loop_id", countedOnLoopId);
+        o.put("cause_reason", causeReason);
+        o.put("own_judged_share", ownJudgedShare);
+        o.put("own_exclusion", ownExclusion);
+        o.put("own_masked_samples", ownMaskedSamples);
+        num(o, "own_masked_good_error_pct", ownMaskedGoodErrorPct);
+        num(o, "own_masked_mae", ownMaskedMae);
+        if (ownDiagnosis != null) o.put("own_diagnosis", ownDiagnosis);
+    }
+
+    /** The JSON of {@link #write}; null when the node is absent (a record from a jar without Phase 2). */
+    public static PairAssessment read(JsonNode n) {
+        if (n == null || !n.isObject()) return null;
+        PairAssessment p = new PairAssessment();
+        p.methodId = n.path("method_id").asText(METHOD_ID);
+        p.structureId = text(n, "structure_id");
+        p.role = text(n, "role");
+        p.partnerLoopId = text(n, "partner_loop_id");
+        p.masterLoopId = text(n, "master_loop_id");
+        p.slaveLoopId = text(n, "slave_loop_id");
+        p.samples = n.path("samples").asInt(0);
+        p.dominantState = n.path("dominant_state").asText(CascadeState.UNKNOWN.name());
+        JsonNode s = n.path("state_shares");
+        p.closedShare = s.path("CLOSED").asDouble(0);
+        p.masterManualShare = s.path("MASTER_MANUAL").asDouble(0);
+        p.masterNotControllingShare = s.path("MASTER_NOT_CONTROLLING").asDouble(0);
+        p.openShare = s.path("OPEN").asDouble(0);
+        p.openSlaveManualShare = s.path("OPEN_SLAVE_MANUAL").asDouble(0);
+        p.primaryDirectShare = s.path("PRIMARY_DIRECT").asDouble(0);
+        p.slaveNotControllingShare = s.path("SLAVE_NOT_CONTROLLING").asDouble(0);
+        p.unknownShare = s.path("UNKNOWN").asDouble(0);
+        p.unexpectedMasterModeShare = n.path("unexpected_master_mode_share").asDouble(0);
+        p.spQuietShare = n.path("sp_quiet_share").asDouble(0);
+        p.linkState = n.path("link_state").asText("NOT_RESOLVABLE");
+        p.linkMismatchShare = num(n, "link_mismatch_share");
+        p.followState = n.path("follow_state").asText("NOT_RESOLVABLE");
+        p.followOutsideShare = num(n, "follow_outside_share");
+        p.followLagS = num(n, "follow_lag_s");
+        p.speedRatioState = n.path("speed_ratio_state").asText("NOT_RESOLVABLE");
+        p.speedRatio = num(n, "speed_ratio");
+        p.speedRatioBasis = n.path("speed_ratio_basis").asText("INTEGRAL_TIME");
+        p.slaveLimited = n.path("slave_limited").asBoolean(false);
+        p.slaveLimitedShare = num(n, "slave_limited_share");
+        p.masterPeriodS = num(n, "master_period_s");
+        p.slavePeriodS = num(n, "slave_period_s");
+        p.slaveCyclesAlone = n.path("slave_cycles_alone").asText("NOT_RESOLVABLE");
+        p.whoLeads = n.path("who_leads").asText("NOT_DECIDED");
+        p.whoLeadsLagS = num(n, "who_leads_lag_s");
+        p.slaveVpState = n.path("slave_vp_state").asText("NO_VP");
+        p.slaveVpMismatchShare = num(n, "slave_vp_mismatch_share");
+        p.slaveShapeState = n.path("slave_shape_state").asText("NOT_EVALUATED");
+        p.masterBadShare = n.path("master_bad_share").asDouble(0);
+        p.slaveBadShare = n.path("slave_bad_share").asDouble(0);
+        p.problemExists = n.path("problem_exists").asBoolean(false);
+        p.cause = n.path("cause").asText(CauseRules.Cause.NO_PAIR_PROBLEM.name());
+        p.causeLoopId = text(n, "cause_loop_id");
+        p.affectedLoopId = text(n, "affected_loop_id");
+        p.countedOnLoopId = text(n, "counted_on_loop_id");
+        p.causeReason = n.path("cause_reason").asText("");
+        p.ownJudgedShare = n.path("own_judged_share").asDouble(0);
+        p.ownExclusion = text(n, "own_exclusion");
+        p.ownMaskedSamples = n.path("own_masked_samples").asInt(0);
+        p.ownMaskedGoodErrorPct = num(n, "own_masked_good_error_pct");
+        p.ownMaskedMae = num(n, "own_masked_mae");
+        p.ownDiagnosis = text(n, "own_diagnosis");
+        return p;
+    }
+
+    private static void num(ObjectNode o, String k, double v) {
+        if (Double.isFinite(v)) o.put(k, v); else o.putNull(k);
+    }
+
+    private static double num(JsonNode n, String k) {
+        JsonNode v = n.get(k);
+        return v != null && v.isNumber() ? v.asDouble() : Double.NaN;
+    }
+
+    private static String text(JsonNode n, String k) {
+        JsonNode v = n.get(k);
+        return v == null || v.isNull() ? null : v.asText();
+    }
+}

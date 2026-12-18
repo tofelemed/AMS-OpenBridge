@@ -39,6 +39,20 @@ public sealed class CpmStructuresController : ControllerBase
             return Ok(new { count = rows.Count, structures = rows });
         });
 
+    /// <summary>
+    /// Loop types Phase 2 (CHG-272): the per-role default settings and pair thresholds (contracts/loop-roles/v1.json), read-only.
+    /// ?role=CASCADE/SLAVE answers the same document with only that role under "roles"; an unknown role is 404.
+    /// </summary>
+    [HttpGet("structures/role-defaults")]
+    [Authorize(Policy = "analytics.view")]
+    public IActionResult RoleDefaultSettings([FromQuery] string? role)
+    {
+        if (role is null) return Content(RoleDefaults.RawJson, "application/json");
+        return RoleDefaults.Find(role) is { } r
+            ? Content(RoleDefaults.JsonForRole(r), "application/json")
+            : NotFound(Error("NOT_FOUND", $"No default settings for the role '{role.Trim()}'."));
+    }
+
     [HttpGet("structures/{id:guid}")]
     [Authorize(Policy = "analytics.view")]
     public Task<IActionResult> Get(Guid id, CancellationToken ct) =>

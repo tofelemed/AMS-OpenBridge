@@ -28,6 +28,9 @@
     <EmbeddedResource Include="Config\factory-layer.json" LogicalName="Traverse.CplmApi.Config.factory-layer.json" />
     <!-- CHG-224: per catalogue property, what decides the value in use and where it is changed (kind, wording, resolver). -->
     <EmbeddedResource Include="Config\property-sources.json" LogicalName="Traverse.CplmApi.Config.property-sources.json" />
+    <!-- Loop types Phase 2 (CHG-272): byte-identical copy of contracts/loop-roles/v1.json (RoleDefaultsTests proves it),
+         served read-only at GET /api/v1/cpm/structures/role-defaults. -->
+    <EmbeddedResource Include="Services\Structures\loop-roles.v1.json" LogicalName="Traverse.CplmApi.Services.Structures.loop-roles.v1.json" />
   </ItemGroup>
 
   <ItemGroup>

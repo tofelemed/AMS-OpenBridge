@@ -1,10 +1,13 @@
 package com.ams.flink.cplm;
 
 import com.ams.flink.cplm.condition.OpenConditions;
+import com.ams.flink.cplm.structure.PairAssessment;
+import com.ams.flink.cplm.structure.RoleVerdict;
 import com.ams.flink.cplm.fusion.HealthLanes;
 import com.ams.flink.cplm.fusion.BlockingExclusions;
 import com.ams.flink.cplm.fusion.Confirmation;
 import com.ams.flink.cplm.fusion.DiagnosisBands;
+import com.ams.flink.cplm.fusion.FamilyOutcome;
 import com.ams.flink.cplm.fusion.FusionEvidence;
 import com.ams.flink.cplm.fusion.FusionInputs;
 import com.ams.flink.cplm.fusion.FusionVerdictV2;
@@ -91,6 +94,21 @@ public final class CplmGateFusionEngine implements Serializable {
             CplmLoopDynamicsProfile profileOrNull,
             OpenConditions openConditions,
             HealthLanes healthLanes) {
+        CplmGateResult r = fuseCore(shortF, longD, hasStepTestEvidence, hasPeerLinks, profileOrNull, openConditions, healthLanes);
+        if (r.normalMode == null && r.cascade == null) return r;            // CHG-265/266: every other loop as today
+        CplmLoopDynamicsProfile profile = profileOrNull != null ? profileOrNull
+                : CplmDynamicsParameterSetSupport.resolveDefault(r.loopId, firstNonEmpty(longD.loopType, shortF.loopType), null);
+        return RoleVerdict.finish(r, profile);
+    }
+
+    private static CplmGateResult fuseCore(
+            CplmShortFeatureResult shortF,
+            CplmLongDiagnosticsResult longD,
+            boolean hasStepTestEvidence,
+            boolean hasPeerLinks,
+            CplmLoopDynamicsProfile profileOrNull,
+            OpenConditions openConditions,
+            HealthLanes healthLanes) {
         CplmGateResult result = new CplmGateResult();
         result.loopId = longD.loopId != null ? longD.loopId : shortF.loopId;
         String loopType = firstNonEmpty(longD.loopType, shortF.loopType);
@@ -122,6 +140,7 @@ public final class CplmGateFusionEngine implements Serializable {
         // excluded below - an excluded window reads NOT_EVALUATED with the analysis state and reason, never
         // "LEGACY_FLAG_ONLY" (that label is reserved for a long row that carries no analysis at all).
         carryInteractionIdentity(result, longD);
+        PairAssessment pair = RoleVerdict.carry(result, longD);             // CHG-266: null outside a cascade
 
         if (!shortF.sufficientData) {
             return BlockingExclusions.insufficientData(result);
@@ -131,6 +150,7 @@ public final class CplmGateFusionEngine implements Serializable {
         if ("FAIL".equalsIgnoreCase(shortF.gate0Status)) {
             return BlockingExclusions.block(result, "EXCLUDED_DATA_QUALITY", "G0 data quality FAIL");
         }
+        if (RoleVerdict.excluded(pair)) return RoleVerdict.exclude(result, pair);   // CHG-264: cascade state
         if ("EXCLUDED".equalsIgnoreCase(shortF.gate1Status)) {
             return BlockingExclusions.block(result, "EXCLUDED_MODE", "G1 mode/service EXCLUDED");
         }
@@ -174,12 +194,13 @@ public final class CplmGateFusionEngine implements Serializable {
         FusionVerdictV2 v2 = result.verdictV2;
 
         FusionEvidence ev = FusionEvidence.evaluate(result, longD, profile, hasPeerLinks);
+        RoleVerdict.restrict(ev, result, pair);                             // CHG-266/267: role + masks
         VerdictAssembly.assemble(v2, ev, result, longD, oc, profile);
         result.stictionQualified = ev.stictionQualified;
         result.oscillationQualified = ev.oscillationQualified || ev.oscillationEvidence;
         result.effortQualified = ev.effortQualified;
         result.geometryQualified = ev.geometrySelectable;
-        recordDisqualifiers(result, ev, profile);
+        FamilyOutcome.recordDisqualifiers(result, ev, profile);
 
         String[] names = {"stiction", "oscillation", "effort", "geometry"};
         double[] scores = {ev.familyStiction, ev.familyOscillation, ev.familyEffort, ev.familyGeometry};
@@ -194,7 +215,7 @@ public final class CplmGateFusionEngine implements Serializable {
         }
 
         if (!anyQualified) {
-            noFamily(result, v2, conf, vpGap);
+            FamilyOutcome.noFamily(result, v2, conf, vpGap);
             result.recommendation = result.insufficientEvidenceReason
                     + (vpGap ? " Bind VP or obtain a valid oscillation period before diagnosing."
                              : " Obtain a valid oscillation period before diagnosing.");
@@ -220,7 +241,7 @@ public final class CplmGateFusionEngine implements Serializable {
         if ("geometry".equals(selected) && profile.isGeometryDecisiveForbidden()) {
             if (!ev.geometryPrereqsMet || !ev.stictionQualified) {
                 result.familyDisqualifiers.add("geometry:GEOMETRY_ALONE_FORBIDDEN");
-                noFamily(result, v2, conf, vpGap);
+                FamilyOutcome.noFamily(result, v2, conf, vpGap);
                 result.recommendation = result.insufficientEvidenceReason
                         + " Geometry alone cannot diagnose valve nonlinearity on this loop class.";
                 result.statusReason = String.format(
@@ -352,34 +373,6 @@ public final class CplmGateFusionEngine implements Serializable {
                 result.observabilityFlags.add("NO_STEP_TEST");
             }
         }
-    }
-
-    private static void recordDisqualifiers(CplmGateResult result, FusionEvidence ev, CplmLoopDynamicsProfile profile) {
-        result.familyDisqualifiers = result.familyDisqualifiers == null ? new ArrayList<>() : result.familyDisqualifiers;
-        if (!ev.stictionQualified) result.familyDisqualifiers.add("stiction:FAMILY_DISQUALIFIED");
-        if (!ev.oscillationQualified) result.familyDisqualifiers.add("oscillation:FAMILY_DISQUALIFIED");
-        if (!ev.effortQualified) result.familyDisqualifiers.add("effort:FAMILY_DISQUALIFIED");
-        if (!ev.geometrySelectable) {
-            if (ev.geometryEvidenceOk && profile.isGeometryDecisiveForbidden() && !ev.geometryPrereqsMet) {
-                result.familyDisqualifiers.add("geometry:GEOMETRY_ALONE_FORBIDDEN");
-            } else {
-                String joined = ev.geometryReasons.isEmpty() ? "FAMILY_DISQUALIFIED" : String.join(",", ev.geometryReasons);
-                result.familyDisqualifiers.add("geometry:" + joined);
-            }
-        }
-    }
-
-    /** No family qualified (or the only one is forbidden): INSUFFICIENT_EVIDENCE, G14 not applicable. */
-    private static void noFamily(CplmGateResult result, FusionVerdictV2 v2, Confirmation conf, boolean vpGap) {
-        result.selectedFamily = "NONE";
-        result.familyScore = 0;
-        result.confidence = 0;
-        result.diagnosis = "INSUFFICIENT_EVIDENCE";
-        result.gate15Status = "INSUFFICIENT_EVIDENCE";
-        result.severity = "LOW";
-        result.gate14Status = "NOT_APPLICABLE";
-        v2.confirmation = conf.notApplicable();
-        result.insufficientEvidenceReason = DiagnosisBands.insufficientEvidenceReason(result, !vpGap);   // CHG-088
     }
 
     /**

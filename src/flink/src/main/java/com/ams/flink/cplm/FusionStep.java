@@ -71,6 +71,7 @@ public final class FusionStep {
 
         List<String> prior = priorFamilies != null ? priorFamilies : new ArrayList<>();
         CplmGateFusionEngine.applyPersistence(fused, prior, p);
+        com.ams.flink.cplm.structure.PairAttribution.apply(fused);           // CHG-270: one problem per pair
 
         List<String> next = new ArrayList<>(prior);
         next.add(elevatedFamily);
