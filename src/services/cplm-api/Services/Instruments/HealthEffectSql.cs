@@ -71,14 +71,33 @@ public static class HealthEffectSql
                 {Where} GROUP BY x.effect ORDER BY x.effect
                 """, args))
             .ToDictionary(r => r.Effect, r => r.Count, StringComparer.Ordinal);
-        var items = (await conn.QueryAsync<HealthEffectItem>($"""
+        // CHG-330 (6B lab fix): Npgsql reports text[] columns as System.Array, so Dapper cannot match the record's constructor
+        // (string[] parameters); read into a settable row and build the record from it.
+        var items = (await conn.QueryAsync<EffectRow>($"""
             SELECT e.loop_id AS LoopId, e.window_kind AS WindowKind, e.window_start AS WindowStart, e.window_end AS WindowEnd,
                    e.health_mode AS HealthMode, e.applied AS Applied, e.changed AS Changed, e.effects AS Effects,
                    e.with_diagnosis AS WithDiagnosis, e.without_diagnosis AS WithoutDiagnosis
             FROM cpm.instrument_health_effect e {Where}
             ORDER BY e.window_end DESC, e.loop_id, e.window_kind LIMIT @limit OFFSET @offset
-            """, args)).ToList();
+            """, args)).Select(r => r.ToItem()).ToList();
         return new HealthEffectPage(total, items, new HealthEffectSummary(total, loops, byEffect));
+    }
+
+    private sealed class EffectRow
+    {
+        public string LoopId { get; set; } = "";
+        public string WindowKind { get; set; } = "";
+        public DateTime WindowStart { get; set; }
+        public DateTime WindowEnd { get; set; }
+        public string? HealthMode { get; set; }
+        public bool Applied { get; set; }
+        public string[]? Changed { get; set; }
+        public string[]? Effects { get; set; }
+        public string? WithDiagnosis { get; set; }
+        public string? WithoutDiagnosis { get; set; }
+
+        public HealthEffectItem ToItem() => new(LoopId, WindowKind, WindowStart, WindowEnd, HealthMode, Applied, Changed ?? [],
+            Effects ?? [], WithDiagnosis, WithoutDiagnosis);
     }
 
     private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();

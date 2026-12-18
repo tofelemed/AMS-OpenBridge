@@ -5,6 +5,8 @@
  * Relationships tab, then the lineage in a disclosure that starts closed. What G13 needs is behind the ?, and the
  * empty state gives the action instead of restating the consequence the workspace banner already states.
  * CHG-203: the ? names the Loop Registry's button, Resend to analysis (the old "republish evidence" went), in one plain sentence.
+ * CHG-333 (loop types Phase 6B): a loop in a confirmed cascade gains the Pair view at the top (./pair/PairView); a structure
+ * still waiting for confirmation, one muted line. The Loop links and the Lineage below stay as they were.
  */
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -14,9 +16,10 @@ import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/butto
 import { Toggletip } from '../../../ui/Toggletip';
 import { EmptyState, KvRow, PanelHead } from '../shared';
 import { explorerHref, registryHref } from '../cpaHref';
+import { PairView } from './pair/PairView';
 
 /** CHG-184 (owner review item 0): the lineage names no engine and no calculation version, so it reads no latest verdict. */
-export const RelationshipsTab: React.FC<{ loop: CpmLoop }> = ({ loop }) => {
+export const RelationshipsTab: React.FC<{ loop: CpmLoop; windowKind?: string }> = ({ loop, windowKind = '12h' }) => {
   const navigate = useNavigate();
   // The gate count was hardcoded as "17 gates". The catalogue endpoint reports
   // what the engine actually computes (and which gates have been observed in
@@ -38,6 +41,8 @@ export const RelationshipsTab: React.FC<{ loop: CpmLoop }> = ({ loop }) => {
 
   return (
     <div>
+      {/* CHG-333: nothing for a single loop */}
+      <PairView loopId={loop.loopId} windowKind={windowKind} />
       <PanelHead
         title="Loop links"
         help={(

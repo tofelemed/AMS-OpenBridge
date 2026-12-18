@@ -8,6 +8,8 @@
  * CHG-158 (owner review, the owner's design): the second line says what the signal is for this loop; the UNS path moved
  * to the hover of that line (Signal bindings → shows and changes it). The signal quality is on Summary, and whether the
  * bindings resolve is a readiness cause in Open details, so the foot no longer repeats them.
+ * CHG-333 (loop types Phase 6B): a loop with linked devices shows, under the PV / VP / OP signal, its device and the device's
+ * state ("No comm", "Not checked"), from the Loop Registry's links (./signalDevices). A loop with no device looks as before.
  */
 import React, { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -18,6 +20,10 @@ import { registryHref, trendHref } from '../cpaHref';
 import { PEN_ROLES, loopPens } from '../../Designer/trend/loopPens';
 import { useSignalValues } from './summary/useSignalValues';
 import { signalDescription, signalName } from './signalMeaning';
+import { useLoopDevices } from '../../../hooks/useLoopRelations';
+import { SignalDevices } from '../looptypes/LoopTypeParts';
+import { deviceCellFor } from './signalDevices';
+import './pair/pair.css';
 
 /**
  * Required roles first, then optional — the order the registry contract lists
@@ -29,6 +35,8 @@ const SIGNAL_ORDER = ['PV', 'SP', 'OP', 'MODE', 'VP', 'STATUS', 'QUALITY', 'UPST
 export const SignalsTab: React.FC<{ loop: CpmLoop }> = ({ loop }) => {
   const navigate = useNavigate();
   const values = useSignalValues(loop);
+  // CHG-333: two shared reads (the loop's links, the device list); an empty map adds nothing to the table
+  const { bySignal } = useLoopDevices(loop.loopId);
 
   const roles = useMemo(() => {
     const rank = (r: string) => {
@@ -65,6 +73,7 @@ export const SignalsTab: React.FC<{ loop: CpmLoop }> = ({ loop }) => {
           <tbody>
             {roles.map(([role, path]) => {
               const v = shown(role);
+              const devices = deviceCellFor(role, loop.tags, bySignal);
               // One pen per row: the same helper as the foot link, given this signal alone.
               const rowHref = (PEN_ROLES as readonly string[]).includes(role) ? trendHref(loop.loopId, { roles: [role], range: '8h' }) : null;
               return (
@@ -72,6 +81,10 @@ export const SignalsTab: React.FC<{ loop: CpmLoop }> = ({ loop }) => {
                   <th scope="row">
                     <span className="cpm-signal-table__name"><strong>{role}</strong> {signalName(role)}</span>
                     <span className="cpm-signal-table__about" title={path}>{signalDescription(role, loop)}</span>
+                    {/* CHG-333: the signal's device and its state */}
+                    {devices && (
+                      <span className="lt6x-sigdev"><span className="lt6x-sigdev__label">Device</span><SignalDevices devices={devices} /></span>
+                    )}
                   </th>
                   <td className="cpm-signal-table__value">{v.unit ? `${v.value} ${v.unit}` : v.value}</td>
                   <td>

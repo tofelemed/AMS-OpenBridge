@@ -1,0 +1,12 @@
+/* CHG-337 (loop types Phase 6B round 1): the pair group of the Calculations list and its panel. Placement only: rows, pills
+   and type are the page's own classes; colours and spaces are Traverse tokens. */
+.calc-pair { margin-top: var(--traverse-space-4); }
+.calc-pair__head {
+  display: flex; align-items: center; gap: var(--traverse-space-1); padding: var(--traverse-space-2) 0 var(--traverse-space-1);
+  border-top: 1px solid var(--traverse-border-subtle);
+}
+.calc-pair__title { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); font-weight: 600; text-transform: uppercase; }
+
+/* the panel's two short lists: what the measure came from, and what it was compared with */
+.calc-pair-panel__part { margin: var(--traverse-space-3) 0 var(--traverse-space-1); }
+.calc-pair-panel__note { margin: var(--traverse-space-1) 0 0; color: var(--traverse-text-secondary); }

@@ -26,9 +26,14 @@ vi.mock('./summary/useSignalValues', () => ({
   }),
 }));
 
-import { SignalsTab } from './SignalsTab';
+// CHG-333: the loop's linked devices by signal (empty = a loop with no device, which must look as before)
+const devs = vi.hoisted(() => ({ bySignal: new Map<string, unknown[]>() }));
+vi.mock('../../../hooks/useLoopRelations', () => ({ useLoopDevices: () => ({ bySignal: devs.bySignal, links: [], isLoading: false, isError: false }) }));
 
-afterEach(() => { cleanup(); nav.mockReset(); });
+import { SignalsTab } from './SignalsTab';
+import { deviceCellFor } from './signalDevices';
+
+afterEach(() => { cleanup(); nav.mockReset(); devs.bySignal = new Map(); });
 
 const LOOP = {
   loopId: 'FIC00701', loopType: 'FIC', tags: { PV: 'root.a.pv', SP: 'root.a.sp', OP: 'root.a.op', MODE: 'root.a.mode', UTILITY: 'root.a.util' },
@@ -76,5 +81,39 @@ describe('SignalsTab', () => {
     tab();
     expect(screen.queryByText('Signal mappings')).toBeNull();
     expect(screen.queryByText(/role\(s\) mapped/)).toBeNull();
+  });
+
+  it('CHG-333: a loop with no linked device gains no device line', () => {
+    tab();
+    expect(screen.queryByText('Device')).toBeNull();
+    expect(screen.queryByText('No device')).toBeNull();
+  });
+
+  it('CHG-333: shows the device and its state under PV, and "No device" where the registry expects one', () => {
+    devs.bySignal = new Map([['PV', [{
+      link: { linkId: 'k1', tagKey: 'FT00701', signalRole: 'PV' }, device: { tagKey: 'FT00701', tagName: 'FT-00701' },
+      health: { state: 'F', noComm: true },
+    }]]]);
+    tab();
+    const pv = screen.getByRole('row', { name: /PV/ });
+    expect(within(pv).getByRole('link', { name: 'FT-00701' }).getAttribute('href')).toBe('/cpm/registry/instruments/FT-00701');
+    expect(within(pv).getByText('Failure')).toBeTruthy();
+    expect(within(pv).getByText('No comm')).toBeTruthy();
+    // no VP mapped: the OP row is where the valve device belongs
+    expect(within(screen.getByRole('row', { name: /OP/ })).getByText('No device')).toBeTruthy();
+    expect(within(screen.getByRole('row', { name: /SP/ })).queryByText('Device')).toBeNull();
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Signal', 'Value', 'Trend']);
+  });
+});
+
+describe('deviceCellFor (CHG-333)', () => {
+  const one = new Map([['PV', [{ link: { linkId: 'a' } }]]]) as unknown as Map<string, never[]>;
+  it('expects the valve device on VP when the loop maps VP, else on OP; nothing on other roles or without any device', () => {
+    expect(deviceCellFor('VP', { PV: 'p', VP: 'v', OP: 'o' }, one)).toEqual([]);
+    expect(deviceCellFor('OP', { PV: 'p', VP: 'v', OP: 'o' }, one)).toBeNull();
+    expect(deviceCellFor('OP', { PV: 'p', OP: 'o' }, one)).toEqual([]);
+    expect(deviceCellFor('SP', { PV: 'p', SP: 's' }, one)).toBeNull();
+    expect(deviceCellFor('PV', { PV: 'p' }, one)).toHaveLength(1);
+    expect(deviceCellFor('PV', { PV: 'p' }, new Map())).toBeNull();
   });
 });

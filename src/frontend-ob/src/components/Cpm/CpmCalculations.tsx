@@ -9,6 +9,9 @@
  * card (loop, 12h fused / 24h fused, the window list with its verdict and ‹ › … Investigation ↗); the list head one row named by
  * its options; values in the loop's unit; the window, its samples and the run once in the list's foot strip with Run details;
  * 32 px controls. CHG-184 (owner review items 0, Q6): no Record details, no metric codes beside the names.
+ * CHG-337 (loop types Phase 6B): a loop in a confirmed cascade also lists its pair measures, as one more group under the 19
+ * (calc/pair); the category filter gains "Pair measures"; a pair row selects as the others do (?metric=pair-...) and the right
+ * column shows its inputs and the limits it was compared with. Any other loop's page is unchanged.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -30,6 +33,9 @@ import CalcPanel from './calc/CalcPanel';
 import CalcList from './calc/CalcList';
 import { loopUnit } from './calc/calcView';
 import { useCalcValues } from './calc/useCalcValues';
+import PairGroup from './calc/pair/PairGroup';
+import PairPanel from './calc/pair/PairPanel';
+import { isPairId, pairShownIds, type PairMeasureId } from './calc/pair/pairMeasures';
 
 export const CpmCalculations: React.FC = () => {
   const navigate = useNavigate();
@@ -81,8 +87,14 @@ export const CpmCalculations: React.FC = () => {
   const named = metricParam
     ? visible.find(x => x.metric.id.toLowerCase() === metricParam.toLowerCase() || x.metric.field === metricParam)
     : undefined;
-  const selected = named ?? visible[0];
-  const selectedId = selected?.metric.id;
+  // CHG-337: the pair measures of a cascade member (the window's own cascade object; absent on every other loop)
+  const cascade = v.matrix?.cascade ?? null;
+  const pairShown = cascade ? pairShownIds({ search, category, gate, result }) : [];
+  const pairNamed = isPairId(metricParam) && pairShown.includes(metricParam.toLowerCase() as PairMeasureId)
+    ? metricParam.toLowerCase() as PairMeasureId : undefined;
+  const selected = pairNamed ? undefined : named ?? visible[0];
+  const selectedPair = pairNamed ?? (selected ? undefined : pairShown[0]);
+  const selectedId = selectedPair ?? selected?.metric.id;
   // With no metric named the URL names the first visible row. A named one that a filter hides stays in the URL: the panel shows
   // the first visible row meanwhile, and the address changes only when the user picks a row.
   useEffect(() => {
@@ -158,13 +170,19 @@ export const CpmCalculations: React.FC = () => {
             <CalcFilters search={search} onSearch={setSearch} gate={gate} gates={gates} onGate={setGate}
               result={result} results={results} onResult={setResult} category={category}
               onCategory={c => { setCategory(c); if (gateParam !== 'all' && !METRICS.some(m => (c === 'All' || m.category === c) && m.gate === gateParam)) setGate('all'); }}
-              filtered={!!q || result !== 'all' || category !== 'All' || gate !== 'all'} onClear={clearFilters} />
-            <CalcList rows={visible} selectedId={selectedId} onSelect={pick} head={head} pvUnit={pvUnit} />
-            {visible.length === 0 && (
+              filtered={!!q || result !== 'all' || category !== 'All' || gate !== 'all'} onClear={clearFilters} pair={!!cascade} />
+            {(visible.length > 0 || pairShown.length === 0) && (
+              <CalcList rows={visible} selectedId={selectedId} onSelect={pick} head={head} pvUnit={pvUnit} />
+            )}
+            {cascade && <PairGroup cascade={cascade} shown={pairShown} selectedId={selectedPair} onSelect={pick} />}
+            {visible.length === 0 && pairShown.length === 0 && (
               <EmptyState title="No calculation matches the filters" />
             )}
             {v.matrix && <CalcFoot matrix={v.matrix} timeZone={timeZone} />}
           </section>
+          {selectedPair && cascade && (
+            <PairPanel cascade={cascade} id={selectedPair} loopId={loop.loopId} open={drawer} onClose={() => setDrawer(false)} />
+          )}
           {selected && (
             <CalcPanel view={selected} loopId={loop.loopId} runId={v.runIdOf(selected.metric.gate)} pvUnit={pvUnit}
               stamped={v.stamped} deployed={v.deployed}

@@ -1,0 +1,41 @@
+/* CHG-337 (loop types Phase 6B round 1): the cascade block of a System Response event and the model pair card on the Models tab.
+   Placement only: type, pills and surfaces are the app's own classes; colours and spaces are Traverse tokens. */
+
+/* ── the event's cascade facts ── */
+.rc-event { display: grid; gap: var(--traverse-space-2); }
+.rc-event__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--traverse-space-1) var(--traverse-space-2); }
+.rc-event__model { color: var(--traverse-text-primary); font-weight: 600; }
+.rc-event__partner { color: var(--traverse-text-secondary); }
+.rc-event__facts {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--traverse-space-2) var(--traverse-space-4); margin: 0;
+}
+.rc-event__fact { display: grid; gap: var(--traverse-space-1); min-width: 0; }
+.rc-event__fact dt { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); }
+.rc-event__fact dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-1) var(--traverse-space-2); margin: 0; }
+.rc-event__modes { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); }
+
+/* ── the model pair ── */
+.rc-pair { display: grid; gap: var(--traverse-space-3); }
+.rc-pair__head { display: flex; align-items: center; gap: var(--traverse-space-1); }
+.rc-pair__head .cpm-panel-title { margin: 0; }
+.rc-pair__sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--traverse-space-4); }
+.rc-pair__side { display: grid; align-content: start; gap: var(--traverse-space-2); min-width: 0; }
+.rc-pair__side-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--traverse-space-1) var(--traverse-space-2); }
+.rc-pair__side-name { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); font-weight: 600; text-transform: uppercase; }
+.rc-pair__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--traverse-space-2) var(--traverse-space-3); margin: 0; }
+.rc-pair__facts dt { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); }
+.rc-pair__facts dd { margin: 0; }
+.rc-pair__ratio {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-1) var(--traverse-space-3);
+  padding-top: var(--traverse-space-2); border-top: 1px solid var(--traverse-border-subtle);
+}
+.rc-pair__ratio-label { color: var(--traverse-text-secondary); font-weight: 600; }
+.rc-pair__ratio-value { font-weight: 600; }
+.rc-pair__band, .rc-pair__when, .rc-pair__muted { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); }
+.rc-pair__muted { margin: 0; }
+.rc-pair__when { margin-inline-start: auto; }
+
+@media (max-width: 768px) {
+  .rc-pair__sides { grid-template-columns: minmax(0, 1fr); }
+  .rc-pair__when { margin-inline-start: 0; }
+}

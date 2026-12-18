@@ -83,4 +83,14 @@ describe('GateRail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Key' }));
     expect(within(screen.getByRole('dialog', { name: 'Gate status key' })).getByRole('note', { name: 'Gate symbols' })).toBeTruthy();
   });
+
+  // CHG-335 (loop types): a gate that does not apply to the loop's role says so in its tooltip and spoken label; the mark is unchanged
+  it('names a check that does not apply to the role in place of the mark word', () => {
+    const na = chipsOf({ siblings, cells: [...cells.filter(c => c.key !== 'G3'), { key: 'G3', status: 'NOT_APPLICABLE', reason: null }], result: null, catalogue });
+    const rc = { code: 'ROLE_MASK_CASCADE_NOT_CLOSED' as const, word: 'Not checked: the cascade was not closed long enough', help: 'closed too little' };
+    render(<GateRail chips={na} selected="G0" onSelect={() => {}} roleChecks={{ G3: rc }} />);
+    const g3 = screen.getByRole('button', { name: /^G3 / });
+    expect(g3.getAttribute('title')).toBe('Base performance — Not checked: the cascade was not closed long enough (closed too little)');
+    expect(g3.textContent).toContain(gateMark('NOT_APPLICABLE', 'G3').glyph);
+  });
 });

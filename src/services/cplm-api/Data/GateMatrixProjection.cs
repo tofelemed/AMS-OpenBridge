@@ -79,6 +79,9 @@ public static class GateMatrixProjection
             // v2.5 (2G.1, NR-016): {G5|G6|G12: {state, reason, detail}} - what the acquisition grid lets each method claim
             ["methodEligibility"] = payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("method_eligibility", out var me) && me.ValueKind == JsonValueKind.Object ? me.Clone() : (JsonElement?)null,
             ["insufficientEvidenceReason"] = ReadString(payload, "insufficient_evidence_reason"),
+            // CHG-330 (loop types Phase 6B): the cascade object of a confirmed cascade member and the declared normal mode; null otherwise
+            ["cascade"] = GateMatrixCascade.Full(payload),
+            ["normalMode"] = GateMatrixCascade.NormalMode(payload),
             // U5 Investigation — the numeric evidence behind the verdict (family
             // scores, freeze index, shape metrics, …). All numeric payload fields
             // pass through as-is; inventing a curated subset here would just mean
@@ -179,6 +182,8 @@ public static class GateMatrixProjection
             ["familyDisqualifiers"] = full["familyDisqualifiers"],
             ["insufficientEvidenceReason"] = full["insufficientEvidenceReason"],
             ["methodEligibility"] = full["methodEligibility"],
+            // CHG-330: the cascade state, role, partner and cause of the window (null outside a confirmed cascade)
+            ["cascade"] = GateMatrixCascade.Compact((JsonElement?)full["cascade"]),
             // CHG-139: the four values the Historical window list shows, so a window older than the 14 d of Postgres rows
             // (served from the IoTDB history through this same projection) keeps them. Only what was stored; never 0.
             ["metrics"] = ((Dictionary<string, double>)full["metrics"]!)

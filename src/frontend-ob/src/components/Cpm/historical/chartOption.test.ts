@@ -4,7 +4,7 @@
 // Normalise toggle puts everything on "fraction of own span" and SAYS so.
 import { describe, it, expect } from 'vitest';
 import { chartPalette } from '../../../charts/chartTheme';
-import { buildChartOption, type ChartInput } from './chartOption';
+import { CHART_HEIGHT, buildChartOption, chartHeightFor, type ChartInput } from './chartOption';
 
 const palette = chartPalette();
 
@@ -65,5 +65,55 @@ describe('historical chart axes (R14)', () => {
     expect(html).toContain('Asia/Dubai');
     expect(html).toContain('PV: 401.00 °C');
     expect(html).toContain('OP: 41.00 %');
+  });
+});
+
+// CHG-334 (loop types Phase 6B): the Cascade and device lanes sit under the others on the same time axis; with none the chart
+// is exactly as before.
+describe('extra lanes (CHG-334)', () => {
+  const t0 = Date.UTC(2026, 8, 16, 12, 0, 0);
+  const lanes = [
+    { key: 'cascade', name: 'Cascade', title: 'Cascade', segments: [{ startMs: t0, endMs: t0 + 120_000, tone: 'muted' as const, label: 'Cascade closed' }] },
+    { key: 'device-FT1', name: 'FT-1', title: 'Device FT-1 (PV)', segments: [{ startMs: t0, endMs: t0 + 180_000, tone: 'bad' as const, label: 'F <Failure>' }] },
+  ];
+  type Ax = { gridIndex: number; axisLabel?: { show?: boolean } };
+
+  it('changes nothing without extra lanes', () => {
+    const o = buildChartOption(input());
+    expect((o.grid as unknown[]).length).toBe(4);
+    expect((o.xAxis as Ax[]).map(a => a.axisLabel?.show)).toEqual([false, false, false, true]);
+    expect(seriesByName(o, 'OP').yAxisIndex).toBe(4);
+    expect(chartHeightFor(false, 0)).toBe(CHART_HEIGHT);
+    expect(chartHeightFor(true, 0)).toBe(CHART_HEIGHT);
+  });
+
+  it('adds one grid, time axis, band axis and series per lane, keeps the zoom on every lane, and the labels on the last', () => {
+    const o = buildChartOption(input({ extraLanes: lanes, healthSegments: [] }));
+    expect((o.grid as Array<{ top: number }>).map(g => g.top).slice(4)).toEqual([402, 424, 446]);
+    const x = o.xAxis as Ax[];
+    expect(x).toHaveLength(7);
+    expect(x.map(a => a.axisLabel?.show)).toEqual([false, false, false, false, false, false, true]);
+    // the OP / VP axis moves after the lane axes
+    expect(seriesByName(o, 'OP').yAxisIndex).toBe(7);
+    expect((o.yAxis as Array<{ name?: string }>)[7].name).toBe('OP / VP (%)');
+    const lane = seriesByName(o, 'lane-device-FT1') as unknown as { xAxisIndex: number; yAxisIndex: number };
+    expect([lane.xAxisIndex, lane.yAxisIndex]).toEqual([6, 6]);
+    const slider = (o.dataZoom as Array<{ type: string; xAxisIndex: number[] }>).find(z => z.type === 'slider')!;
+    expect(slider.xAxisIndex).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    const names = (o.graphic as Array<{ style: { text: string } }>).map(g => g.style.text);
+    expect(names).toEqual(['Mode', 'Result', 'Cascade', 'FT-1']);
+    expect(chartHeightFor(true, 2)).toBe(CHART_HEIGHT + 44);
+  });
+
+  it('names each lane state in the one tooltip, escaped, and lists no lane series as a value', () => {
+    const o = buildChartOption(input({ extraLanes: lanes }));
+    const fmt = (o.tooltip as { formatter: (p: unknown) => string }).formatter;
+    const html = fmt([
+      { seriesName: 'PV', marker: '', value: [t0 + 60_000, 401] },
+      { seriesName: 'lane-cascade', marker: '', value: [t0, 0.5] },
+    ]);
+    expect(html).toContain('Cascade: Cascade closed');
+    expect(html).toContain('Device FT-1 (PV): F &lt;Failure&gt;');
+    expect(html).not.toContain('lane-cascade');
   });
 });

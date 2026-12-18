@@ -7,6 +7,7 @@
  * Turn off / Turn on · Delete (owner answer 10a: the button read On / Off) with the test's answer under them. CHG-184 (owner
  * review Q1, Q6): no Record details (the configuration id, client id and record version). CHG-251: the Backfill button (CHG-234)
  * went; backfill has its own Administration tab (backfill/BackfillTab).
+ * CHG-338 (loop types Phase 6B round 1): a PRM source (MQTT_PRM) shows its live status (PrmSourceStatus).
  */
 import React from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
@@ -14,6 +15,7 @@ import { Inspector } from '../../ui/Inspector';
 import { KvRow, TonePill } from '../Cpm/shared';
 import type { DataSourceDto, ProfileInfo, TestResult } from './dataSourcesApi';
 import LoopIngestPanel from './LoopIngestPanel';
+import { PRM_PROFILE, PrmSourceStatus } from './PrmSourceStatus';   // CHG-338
 import { stamp, zoneTag } from './adminTime';
 
 export const SourceState: React.FC<{ active: boolean }> = ({ active }) =>
@@ -60,6 +62,8 @@ export const DataSourceDetail: React.FC<Props> = ({
 
         {/* loop_ingest: a missing MODE map once excluded the whole fleet unnoticed. Loop-samples profile only. */}
         {source.profileType === 'MQTT_LOOP_SAMPLES' && <LoopIngestPanel source={source} canManage={canManage} onSaved={onSaved} />}
+        {/* CHG-338: a PRM source's live status (connected, received, refused) */}
+        {source.profileType === PRM_PROFILE && <PrmSourceStatus source={source} />}
 
         {canManage && (
           <div className="cpm-admin-part">

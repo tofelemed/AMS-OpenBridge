@@ -1,0 +1,29 @@
+/* CHG-333 (loop types Phase 6B round 1): the Pair view at the top of Loop Explorer > Relationships. Placement only: every
+   size and colour is a Traverse token; the rows are the app's cpm-kv, the band the shared StateBand. */
+
+.lt6x-pair-wrap { margin-bottom: var(--traverse-space-5); }
+.lt6x-pair { display: grid; gap: var(--traverse-space-3); }
+.lt6x-pair__cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--traverse-space-4); }
+.lt6x-pair__card {
+  min-width: 0; padding: var(--traverse-space-3) var(--traverse-space-4);
+  border: 1px solid var(--traverse-border-subtle); border-radius: var(--traverse-radius-panel);
+  background: var(--traverse-surface-panel);
+}
+.lt6x-pair__card--self { background: var(--traverse-surface-raised); }
+.lt6x-pair__name {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--traverse-space-1) var(--traverse-space-2);
+  min-height: var(--traverse-space-8); margin-bottom: var(--traverse-space-1);
+}
+.lt6x-pair__band { padding-top: var(--traverse-space-1); }
+.lt6x-pair__waiting { margin: 0 0 var(--traverse-space-2); }
+
+@media (max-width: 600px) {
+  .lt6x-pair__cards { grid-template-columns: minmax(0, 1fr); gap: var(--traverse-space-2); }
+}
+
+/* CHG-333: Loop Explorer > Signals - the device line under a PV / VP / OP signal (wraps at any width; no extra column) */
+.lt6x-sigdev {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-1) var(--traverse-space-2);
+  margin-top: var(--traverse-space-1);
+}
+.lt6x-sigdev__label { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); }

@@ -1,0 +1,26 @@
+/* CHG-335 / CHG-336 (loop types Phase 6B round 1): the pair parts of the evidence pages - the cause lines on the Investigation
+   result, the cascade state shares of a window, the partner's signals and the state bands. Placement only: every size and
+   colour is a Traverse token or a shared class (lt6-band__*, cpm-panel-title, lt-link). */
+
+.pe-lines { display: grid; gap: var(--traverse-space-1); margin: var(--traverse-space-1) 0 0; padding: 0; list-style: none; }
+.pe-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-1) var(--traverse-space-2);
+  color: var(--traverse-text-secondary); font-size: var(--cpm-text-small); font-weight: normal;
+}
+.pe-line__lead { color: var(--traverse-text-primary); }
+
+/* the cascade state shares of one window: a bar (one run per state, sized by its share) and the words under it */
+.pe-shares { display: grid; gap: var(--traverse-space-1); min-width: 0; }
+.pe-shares__track { height: var(--traverse-space-4); }
+.pe-shares__words { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); overflow-wrap: anywhere; }
+
+.pe-section { display: grid; gap: var(--traverse-space-2); margin-top: var(--traverse-space-4); min-width: 0; }
+.pe-section__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--traverse-space-1) var(--traverse-space-2); }
+.pe-section__sub { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); }
+
+/* the Investigation result's cause cell: the pair lines under the cause (a second dd of the same dt) */
+.pe-cause { margin: 0; min-width: 0; }
+
+/* a labelled block in a detail panel (the Window Inspector): the label over a full-width bar or band, the rows' rhythm kept */
+.pe-panel-block { display: grid; gap: var(--traverse-space-1); padding-block: var(--traverse-space-2); min-width: 0; }
+.pe-panel-block .lt6-band__row { grid-template-columns: minmax(0, 1fr); gap: var(--traverse-space-1); }

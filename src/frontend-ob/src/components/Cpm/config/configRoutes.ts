@@ -18,6 +18,8 @@ export const loopPath = (loopId: string) => `${CONFIG_BASE}/loops/${enc(loopId)}
 export const typePath = (profileId: string) => `${CONFIG_BASE}/types/${enc(profileId)}`;
 export const plantPath = (site: string) => `${CONFIG_BASE}/plant/${enc(site)}`;
 export const regionsPath = () => `${CONFIG_BASE}/regions`;
+/** CHG-338: the read-only settings per role (loop types). */
+export const rolesPath = () => `${CONFIG_BASE}/roles`;
 export const changePath = (bundleId: string, step?: ChangeStep) =>
   `${CONFIG_BASE}/changes/${enc(bundleId)}${step ? `?step=${step}` : ''}`;
 

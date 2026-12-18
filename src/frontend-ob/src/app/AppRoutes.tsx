@@ -22,6 +22,9 @@ const CpmLoopRegistry  = React.lazy(() => import('../components/Cpm/LoopRegistry
 const CpmLoopDetail    = React.lazy(() => import('../components/Cpm/registry/detail/LoopDetailPage'));   // CHG-201
 const CpmStructurePage = React.lazy(() => import('../components/Cpm/registry/structures/StructurePage'));   // CHG-329
 const CpmDevicePage    = React.lazy(() => import('../components/Cpm/registry/instruments/DevicePage'));     // CHG-329
+const CpmHealthModePage    = React.lazy(() => import('../components/Cpm/registry/instruments/health/HealthModePage'));    // CHG-339
+const CpmHealthEffectsPage = React.lazy(() => import('../components/Cpm/registry/instruments/health/HealthEffectsPage')); // CHG-339
+const ConfigRolesPage      = React.lazy(() => import('../components/Cpm/config/RoleSettingsPage'));                      // CHG-338
 const CpmEvents       = React.lazy(() => import('../components/Cpm/CpmEvents'));
 const OverviewPage     = React.lazy(() => import('../pages/cpa/OverviewPage'));
 const CpmPerformance   = React.lazy(() => import('../components/Cpm/CpmPerformance'));
@@ -91,6 +94,8 @@ export const AppRoutes: React.FC = () => (
         <Route path="/cpm/config/loops/:loopId" element={<RequirePermission permission="cpm.config.read"><ConfigScopePage kind="LOOP" /></RequirePermission>} />
         <Route path="/cpm/config/types/:profileId" element={<RequirePermission permission="cpm.config.read"><ConfigScopePage kind="PROFILE" /></RequirePermission>} />
         <Route path="/cpm/config/plant/:site" element={<RequirePermission permission="cpm.config.read"><ConfigScopePage kind="SITE" /></RequirePermission>} />
+        {/* CHG-338: the read-only settings per role (loop types) */}
+        <Route path="/cpm/config/roles" element={<RequirePermission permission="cpm.config.read"><ConfigRolesPage /></RequirePermission>} />
         <Route path="/cpm/config/regions" element={<RequirePermission permission="cpm.config.read"><ConfigRegionsPage /></RequirePermission>} />
         <Route path="/cpm/config/changes/:bundleId" element={<RequirePermission permission="cpm.config.read"><ConfigChangePage /></RequirePermission>} />
         <Route path="/cpm/investigation" element={<RequirePermission permission="analytics.view"><CpmInvestigation /></RequirePermission>} />
@@ -103,6 +108,9 @@ export const AppRoutes: React.FC = () => (
         {/* CHG-329 (loop types, owner change of 18 Dec: no side drawers): a structure's and a device's own pages under Loop Registry */}
         <Route path="/cpm/registry/structures/:structureId" element={<RequirePermission permission="analytics.view"><CpmStructurePage /></RequirePermission>} />
         <Route path="/cpm/registry/instruments/:tag" element={<RequirePermission permission="analytics.view"><CpmDevicePage /></RequirePermission>} />
+        {/* CHG-339: device health in results (settings + history) and what it would change, sub-pages of the Instruments tab; the literal paths win over :tag */}
+        <Route path="/cpm/registry/instruments/health" element={<RequirePermission permission="analytics.view"><CpmHealthModePage /></RequirePermission>} />
+        <Route path="/cpm/registry/instruments/health/effects" element={<RequirePermission permission="analytics.view"><CpmHealthEffectsPage /></RequirePermission>} />
         <Route path="/cpm/events"    element={<RequirePermission permission="analytics.view"><CpmEvents /></RequirePermission>} />
         {/* Published-HMI launcher — every role with display.view */}
         <Route path="/displays"       element={CPA_SLICE_ONLY ? <Navigate to={HOME_PATH} replace /> : <RequirePermission permission="display.view"><DisplayLauncher /></RequirePermission>} />

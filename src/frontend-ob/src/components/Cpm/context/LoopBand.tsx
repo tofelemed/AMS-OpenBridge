@@ -2,6 +2,8 @@
  * CHG-128: the band under the tabs of every page about one loop. It stays at the top of the content while the page scrolls. It
  * holds the one loop control, then only what this tab needs: the result on Summary, range and Export on Historical, window and
  * gate on Evidence. The control follows the header scope. CHG-160: the control is a search field with one drop-down list.
+ * CHG-332 (loop types Phase 6B): after the loop, a loop in a structure shows its type and role, the partner loop (opening the
+ * same page for it, through onLoop) and, for a confirmed cascade, its state now. Nothing for a single loop.
  */
 import React from 'react';
 import type { CpmLoop } from '../../../api/cpmApi';
@@ -10,6 +12,7 @@ import { useCpmScope } from '../plantScope';
 import { useStickyOffset } from './LoopContextBar';
 import { LoopCombobox } from './LoopCombobox';
 import { TonePill } from '../shared';
+import { LoopStructureHeader } from '../looptypes/LoopStructureHeader';
 
 export const LoopBand: React.FC<{
   loopId: string | null | undefined;
@@ -37,6 +40,7 @@ export const LoopBand: React.FC<{
         <LoopCombobox loops={inScope} loopId={loopId} loop={loop} onSelect={onLoop}
           isLoading={loops.isLoading} isError={loops.isError} retry={() => void loops.refetch()} />
         {loop && loop.isActive === false && <TonePill tone="muted">Retired</TonePill>}
+        {loop && <LoopStructureHeader loopId={loop.loopId} onLoop={onLoop} />}
         {children}
         {end && <div className="cpm-band__end">{end}</div>}
       </div>

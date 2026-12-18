@@ -11,6 +11,7 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getWindowSummaries, type CpmGateMatrix, type CpmWindowSummary } from '../../../api/cpm/gates';
 import { useGateHistory } from '../../../hooks/useCpm';
+import type { CpmCascadeCompact } from '../../../api/cpm/looptypes';
 
 /** Most windows asked for in one read. At one result every 15 minutes this is about 5 days. */
 export const WINDOW_CAP = 500;
@@ -37,6 +38,8 @@ export interface HistoryWindow {
   gates: CpmWindowSummary['gates'];
   /** Only what the window stored; a missing key is not zero. */
   metrics?: Record<string, number>;
+  /** CHG-334: the window's cascade state (confirmed cascade members only; absent elsewhere and on an older server). */
+  cascade?: CpmCascadeCompact | null;
 }
 
 export function fromFullRow(m: CpmGateMatrix): HistoryWindow | null {
@@ -44,7 +47,7 @@ export function fromFullRow(m: CpmGateMatrix): HistoryWindow | null {
   return {
     windowStart: m.windowStart, windowEnd: m.windowEnd, diagnosis: m.diagnosis, confidence: m.confidence,
     sampleCount: m.sampleCount, insufficientEvidenceReason: m.insufficientEvidenceReason,
-    methodRunIds: m.methodRunIds ?? {}, metrics: m.metrics,
+    methodRunIds: m.methodRunIds ?? {}, metrics: m.metrics, cascade: m.cascade ?? null,
     gates: m.gates.map(g => ({ key: g.key, status: g.status, reason: g.reason, methodRunId: g.methodRunId ?? null })),
   };
 }
@@ -52,7 +55,7 @@ export function fromFullRow(m: CpmGateMatrix): HistoryWindow | null {
 export const fromSummary = (s: CpmWindowSummary): HistoryWindow => ({
   windowStart: s.windowStart, windowEnd: s.windowEnd, diagnosis: s.diagnosis, confidence: s.confidence,
   sampleCount: s.sampleCount, insufficientEvidenceReason: s.insufficientEvidenceReason,
-  methodRunIds: s.methodRunIds ?? {}, gates: s.gates, metrics: s.metrics ?? {},
+  methodRunIds: s.methodRunIds ?? {}, gates: s.gates, metrics: s.metrics ?? {}, cascade: s.cascade ?? null,
 });
 
 /** Oldest first, full rows winning over a summary of the same window. */

@@ -54,6 +54,8 @@ import { backLink, replayLink } from './runLinks';
 import { useAuthStore } from '../../../store/authStore';
 import { inputContextOf, vpAbsent } from '../optionalInputs';
 import { effectiveInputFlags } from '../inputLimits';
+import { useLoopMembership } from '../../../hooks/useLoopRelations';
+import { roleCheckOf, type RoleCheck } from '../pairEvidence/pairWords';
 
 const DEFAULT_KIND = '12h';   // CHG-089
 const TABS: Array<TabOption<WorkbenchTab>> = [
@@ -180,6 +182,15 @@ export const GateEvidenceWorkspace: React.FC = () => {
     inputFlags,
   }), [run.data, currentOption, catalogue.data, inputFlags, analysisRunParam]);
 
+  // CHG-335 (loop types): the checks that do not apply to a cascade member's role say so in words (head and rail tooltips)
+  const role = useLoopMembership(loopId).cascade?.role ?? null;
+  const disqualifiers = fusedRow.row?.familyDisqualifiers ?? currentOption?.flags?.familyDisqualifiers;
+  const roleChecks = useMemo(() => Object.fromEntries(chips.flatMap(c => {
+    const rc = roleCheckOf(c.gate, c.status, { reason: c.reason, disqualifiers, role });
+    return rc ? [[c.gate, rc] as [string, RoleCheck]] : [];
+  })), [chips, disqualifiers, role]);
+  const headRoleCheck = selection ? roleCheckOf(selection.gate, status, { reason, disqualifiers, role }) : null;
+
   const reconstructReason = !run.data ? undefined
     : !canReconstruct ? 'Reconstructing evidence needs the cpm.analysis.create permission'
     : !run.data.reconstruction.supported ? reconstructRefusal(run.data.reconstruction.reason) : undefined;
@@ -278,10 +289,10 @@ export const GateEvidenceWorkspace: React.FC = () => {
       {evaluate}
       <div className="cpm-workbench">
       {run.data || currentOption
-        ? <GateRail chips={chips} selected={selection.gate} onSelect={g => { const id = chips.find(c => c.gate === g)?.methodRunId; if (id) goTo(id, g); }} />
+        ? <GateRail chips={chips} selected={selection.gate} roleChecks={roleChecks} onSelect={g => { const id = chips.find(c => c.gate === g)?.methodRunId; if (id) goTo(id, g); }} />
         : <div className="cpm-rail" aria-hidden />}
       <section className="cpm-surface cpm-workbench__main">
-      <WorkbenchHead gate={selection.gate} name={entry?.name ?? selection.gate} status={status} inputFlags={inputFlags}
+      <WorkbenchHead gate={selection.gate} name={entry?.name ?? selection.gate} status={status} inputFlags={inputFlags} roleCheck={headRoleCheck}
         actions={(
           <RunSummaryBar run={run.data} retention={retention}
             reconstructReason={reconstructReason} onReconstruct={recon.ask}

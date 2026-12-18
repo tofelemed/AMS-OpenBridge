@@ -3,6 +3,8 @@
  * and mark (gateMark, through chipsOf), in place of the gate dropdown. One roving tab stop: Up and Down move, Home and End
  * jump, Enter or a click opens; a gate with no run on this tier is disabled and says so. Below 850 px the rail is a native
  * select with the same groups (CSS swaps them; both are in the page). The Key opens in a dialog.
+ * CHG-335 (loop types): a gate that does not apply to the loop's role names it in its tooltip and spoken label ("Not applicable
+ * for this role" and why) in place of the mark's own word; the mark stays gateMark's.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
@@ -11,16 +13,19 @@ import { GateLegend } from '../GateLegend';
 import { buildTierGroups } from '../gateStatus';
 import { phrase } from '../vocabulary';
 import type { GateChip } from './GateChipStrip';
+import type { RoleCheck } from '../pairEvidence/pairWords';
 
 export interface GateRailProps {
   chips: GateChip[];
   selected: string;
   onSelect: (gate: string) => void;
+  /** CHG-335: gate -> its role reason, for the gates that do not apply to the loop's role. */
+  roleChecks?: Record<string, RoleCheck>;
 }
 
 const NAV_KEYS = ['ArrowUp', 'ArrowDown', 'Home', 'End'];
 
-export const GateRail: React.FC<GateRailProps> = ({ chips, selected, onSelect }) => {
+export const GateRail: React.FC<GateRailProps> = ({ chips, selected, onSelect, roleChecks }) => {
   const groups = buildTierGroups(chips.map(c => c.gate));
   const byGate = new Map(chips.map(c => [c.gate, c]));
   const enabled = chips.filter(c => c.methodRunId).map(c => c.gate);
@@ -57,6 +62,8 @@ export const GateRail: React.FC<GateRailProps> = ({ chips, selected, onSelect })
             {g.keys.map(key => {
               const c = byGate.get(key)!;
               const isSelected = c.gate === selected;
+              const rc = roleChecks?.[c.gate];
+              const word = rc ? `${rc.word} (${rc.help})` : c.glyph.word;
               return (
                 <button
                   key={c.gate}
@@ -64,8 +71,8 @@ export const GateRail: React.FC<GateRailProps> = ({ chips, selected, onSelect })
                   className={`cpm-rail__gate cpm-matrix__cell--${c.glyph.tone}${isSelected ? ' cpm-rail__gate--selected' : ''}`}
                   data-gate={c.gate}
                   aria-current={isSelected ? 'true' : undefined}
-                  aria-label={`${c.gate} ${c.name}: ${c.glyph.word}, ${c.glyph.label}${c.reason ? `, ${phrase(c.reason)}` : ''}`}
-                  title={c.methodRunId ? `${c.name} — ${c.glyph.word}${c.reason ? ` · ${phrase(c.reason)}` : ''}` : `${c.name} — no run on this tier for ${c.gate}`}
+                  aria-label={`${c.gate} ${c.name}: ${word}, ${c.glyph.label}${c.reason && !rc ? `, ${phrase(c.reason)}` : ''}`}
+                  title={c.methodRunId ? `${c.name} — ${word}${c.reason && !rc ? ` · ${phrase(c.reason)}` : ''}` : `${c.name} — no run on this tier for ${c.gate}`}
                   disabled={!c.methodRunId}
                   tabIndex={c.gate === cursor ? 0 : -1}
                   onFocus={() => setCursor(c.gate)}

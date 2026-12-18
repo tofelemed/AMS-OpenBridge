@@ -22,7 +22,7 @@ import { formatInZone } from '../evidence/timezone';
 import { MODEL_PARAMS, displayUnit, fmt, paramLabel, paramPoints, stateTone, uncertaintyMeaning } from './responseSupport';
 import { codeLabel } from '../vocabulary';
 import { downloadTextFile } from '../../../utils/csv';
-import { familyLabel, pathLabel } from './responseLabels';
+import { familyLabel, pathHelp, pathLabel } from './responseLabels';
 import { paddedRange } from '../evidence/niceRange';
 
 const GROUPS: Array<[string, string[]]> = [['Candidate', ['CANDIDATE']], ['Validated', ['VALIDATED']], ['Baseline', ['ACTIVE_BASELINE']]];
@@ -63,7 +63,8 @@ export const ModelHistoryBody: React.FC<{
   const columns: Array<Column<GroupedModel>> = [
     { key: 'created', header: 'Created', mono: true, cell: ({ model: m }) => <span className="cpm-nowrap">{formatInZone(Date.parse(m.createdAt), timeZone)}</span> },
     { key: 'family', header: 'Family', cell: ({ model: m }) => familyLabel(m.family) },
-    { key: 'path', header: 'Path', cell: ({ model: m }) => <span className="cpm-nowrap">{pathLabel(m.pathId)}</span> },
+    // CHG-337: a cascade master's path (slave set point) says in its tooltip that no valve is modelled
+    { key: 'path', header: 'Path', cell: ({ model: m }) => <span className="cpm-nowrap" title={pathHelp(m.pathId)}>{pathLabel(m.pathId)}</span> },
     { key: 'state', header: 'State', cell: ({ model: m }) => <TonePill tone={stateTone(m.modelState)}>{codeLabel(m.modelState)}</TonePill> },
     { key: 'revision', header: 'Revision', mono: true, cell: ({ model: m }) => m.revision },
     { key: 'reviewed', header: 'Reviewed by', cell: ({ model: m }) => (m.reviewedBy ? `${m.reviewedBy}${m.reviewNote ? ` — ${m.reviewNote}` : ''}` : '—') },

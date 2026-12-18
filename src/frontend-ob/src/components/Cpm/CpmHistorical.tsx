@@ -7,6 +7,8 @@
  * own files under ./historical. Signals, KPI overlay, mode and result share ONE time axis in a single chart, with a
  * linked crosshair and a zoom slider. Under it, the evaluated windows on the left and the selected window on the right;
  * the list and the Result lane both write the same `?window=` (the window END).
+ * CHG-334 (loop types Phase 6B): a loop that needs them gains the Cascade lane and one lane per linked device under the
+ * others (./historical/structureLanes); every other loop's chart is unchanged.
  */
 import { sameInstant } from './evidence/useWindowAt';
 import React, { useMemo } from 'react';
@@ -32,7 +34,8 @@ import ChartCaptions from './historical/ChartCaptions';
 import { WINDOW_CAP, packageReason, useWindowKpis } from './historical/useWindowKpis';
 import { selectedWindowOf } from './historical/selectWindow';
 import { modeSegmentsOf, resultMarkers } from './historical/lanes';
-import { CHART_HEIGHT, buildChartOption } from './historical/chartOption';
+import { buildChartOption, chartHeightFor } from './historical/chartOption';
+import { useStructureLanes } from './historical/structureLanes';
 import { useInstrumentHealthHistory } from './health/useInstrumentHealth';
 import { explorerHref, registryHref, replayHref, trendHref } from './cpaHref';
 import { useBoxZoom, useKeepSelecting } from '../charts/useBoxZoom';
@@ -130,6 +133,9 @@ export const CpmHistorical: React.FC = () => {
     () => healthHistory.data ? toHealthSegments(healthHistory.data.intervals, from, to, 'PV') : undefined,
     [healthHistory.data, from, to]);
 
+  // CHG-334: the cascade state and the linked devices' states, as lanes; empty for a loop in no structure and with no device
+  const extraLanes = useStructureLanes(loopId, windows, from, to);
+
   const theme = useChartTheme();
   const normalize = params.get('normalize') === '1';
   const timeZone = loop?.timezone || 'UTC';
@@ -140,11 +146,11 @@ export const CpmHistorical: React.FC = () => {
     [selectedSpan, focus]);
   const box = useBoxZoom({ hasY: true });
   const option = useMemo(() => buildChartOption({
-    points, kpiRows, overlay, signals, modeSegments, verdictSegments, healthSegments: healthLane, from, to,
+    points, kpiRows, overlay, signals, modeSegments, verdictSegments, healthSegments: healthLane, extraLanes, from, to,
     palette: chartPalette(), pvUnit: loop?.engineering?.pvUnit ?? '', timeZone, normalize, zoom: box.zoom, highlight,
   }),
   // eslint-disable-next-line react-hooks/exhaustive-deps -- theme is a recompute trigger: the palette is read from CSS variables that change with it.
-  [points, kpiRows, overlay, signals, modeSegments, verdictSegments, healthLane, from, to, theme, timeZone, normalize, box.zoom, highlight]);
+  [points, kpiRows, overlay, signals, modeSegments, verdictSegments, healthLane, extraLanes, from, to, theme, timeZone, normalize, box.zoom, highlight]);
   useKeepSelecting(box, option);
 
   // Zoom explores; Apply commits: writing the x span back to ?from/?to is what makes the KPI and window queries refetch.
@@ -249,7 +255,7 @@ export const CpmHistorical: React.FC = () => {
         )}
 
         {hasAnyLane && (
-          <ReactECharts option={option} style={{ height: CHART_HEIGHT }} notMerge
+          <ReactECharts option={option} style={{ height: chartHeightFor(healthLane != null, extraLanes.length) }} notMerge
             onChartReady={box.onChartReady} onEvents={{ datazoom: box.onDataZoom, click: onChartClick }} />
         )}
 
@@ -259,7 +265,8 @@ export const CpmHistorical: React.FC = () => {
           history={{ isError: !!windowsError, error: windowsError, refetch: () => { void history.refetch(); void summaries.refetch(); } }} />
 
         {/* CHG-159: the panel's foot strip */}
-        {hasAnyLane && <ChartFoot results={windows.length} windowKind={windowKind} capped={truncated} cap={WINDOW_CAP} />}
+        {hasAnyLane && <ChartFoot results={windows.length} windowKind={windowKind} capped={truncated} cap={WINDOW_CAP}
+          lanes={{ cascade: extraLanes.some(l => l.key === 'cascade'), devices: extraLanes.some(l => l.key.startsWith('device-')) }} />}
       </section>
 
       <div className="cpm-hist-lower">

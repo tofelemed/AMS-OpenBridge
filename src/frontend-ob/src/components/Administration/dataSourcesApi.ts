@@ -149,6 +149,29 @@ export const testDataSource = async (id: string): Promise<TestResult> =>
 export const setDataSourceActive = async (id: string, active: boolean): Promise<DataSourceDto> =>
   (await authedAxios.post<DataSourceDto>(`${BASE}/data-sources/${id}/${active ? 'activate' : 'deactivate'}`)).data;
 
+/**
+ * CHG-338 (loop types Phase 6B round 1): one running subscriber's live counters (GET /stats). Counted since the subscriber
+ * started (`startedAt`); a source that is off has no row. `instrumentalHealth` is set for the device-health feeds
+ * (INSTRUMENTAL_HEALTH and the PRM source MQTT_PRM): received / forwarded / duplicates / dlq (refused) / conflicts / parked.
+ */
+export interface IngestionStatsRow {
+  configId: string;
+  name: string;
+  profileType?: string | null;
+  startedAt?: string | null;
+  connected: boolean;
+  connectionError?: string | null;
+  messagesReceived: number;
+  deadLettered: number;
+  lastMessageAt?: string | null;
+  instrumentalHealth?: {
+    received: number; forwarded: number; duplicates: number; dlq: number; conflicts: number; parked: number;
+  } | null;
+}
+
+export const listIngestionStats = async (): Promise<IngestionStatsRow[]> =>
+  (await authedAxios.get<IngestionStatsRow[]>(`${BASE}/stats`, { skipActivity: true })).data;
+
 /** Server 400s carry { error, field } so the wizard can route focus to the owning step. */
 export function extractApiError(err: unknown): { message: string; field?: string } {
   if (axios.isAxiosError(err)) {

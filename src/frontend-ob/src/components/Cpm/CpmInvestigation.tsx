@@ -178,8 +178,10 @@ export const CpmInvestigation: React.FC = () => {
       {matrix && loopId && (
         <InvestigationSteps step={step} onStep={setStep}>
           {step === 'Result' && (
+            // CHG-335: onLoop opens this page for the loop a cascade cause names (the loop's other keys go, as with the band)
             <InvestigationHero matrix={matrix} episode={episode} latest={isLatest} windowKind={windowKind} timeZone={timeZone}
-              basis={basis} limits={conclusionLimits(matrix, { basis, limits, machineReason })} />
+              basis={basis} limits={conclusionLimits(matrix, { basis, limits, machineReason })}
+              onLoop={id => patch(p => { p.set('loop', id); for (const k of LOOP_KEYS) p.delete(k); })} />
           )}
           {step === 'Evidence' && (
             <WhyResult matrix={matrix} flags={flags} vpAbsentOnLoop={vpAbsent(inputs)} tier={tier} gate={gate}

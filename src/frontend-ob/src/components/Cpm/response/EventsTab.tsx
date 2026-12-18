@@ -6,6 +6,7 @@
  * site zone, as the band's options do; the zone is named once, in the heading ("Time · UTC").
  * CHG-195 (owner review item 19): the counts are KPI cards and the events the standard table (ui/DataTable): same columns,
  * same order, the censored choice; a row (click or Enter) opens its event; a censored row is muted.
+ * CHG-337 (loop types): a cascade master's path says in its tooltip that it is modelled against the slave's set point.
  */
 import React from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
@@ -16,7 +17,7 @@ import { zoneAbbr } from '../../../cpa/siteTime';
 import { fmtInstantBare } from '../context/LoopContextBar';
 import { codeLabel } from '../vocabulary';
 import { eventRowView } from './responseCopy';
-import { modelBrief, modelOfEvent, pathLabel, typeLabel } from './responseLabels';
+import { modelBrief, modelOfEvent, pathHelp, pathLabel, typeLabel } from './responseLabels';
 import { ResponseTiles, type ModelsStatus } from './ResponseSummary';
 
 export interface EventsTabProps {
@@ -49,7 +50,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
   const columns: Array<Column<ResponseEventSummary>> = [
     { key: 'time', header: `Time · ${events.length > 0 ? zoneAbbr(timeZone, events[0].t0Ms) : ''}`, mono: true, cell: e => <span className="cpm-nowrap">{fmtInstantBare(e.t0Ms, timeZone)}</span> },
     { key: 'type', header: 'Type', cell: e => typeLabel(e.eventType) },
-    { key: 'path', header: 'Path', cell: e => <span className="cpm-nowrap">{pathLabel(e.pathId)}</span> },
+    { key: 'path', header: 'Path', cell: e => <span className="cpm-nowrap" title={pathHelp(e.pathId)}>{pathLabel(e.pathId)}</span> },
     { key: 'state', header: 'State', cell: e => { const v = eventRowView(e); return <TonePill tone={v.tone}>{codeLabel(v.state)}</TonePill>; } },
     { key: 'finding', header: 'Finding', cell: e => eventRowView(e).reason },
     { key: 'model', header: 'Model', cell: e => { const m = modelOfEvent(models, e.eventId); return m ? modelBrief(m) : '—'; } },

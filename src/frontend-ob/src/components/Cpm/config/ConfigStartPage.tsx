@@ -18,7 +18,7 @@ import { ReasonedButton } from '../ReasonedButton';
 import { useEffectiveSummary } from './useConfig';
 import { useRegionActions, useStaleLoops } from './useConfigRegions';
 import { ConfigHowToRead } from './ConfigHowToRead';
-import { changePath, legacyTarget, loopContextPath, plantPath, regionsBatchPath, regionsPath, scoped, typePath } from './configRoutes';
+import { changePath, legacyTarget, loopContextPath, plantPath, regionsBatchPath, regionsPath, rolesPath, scoped, typePath } from './configRoutes';
 import { NEEDS } from './lifecycle';
 import { changesInProgress, runningNow } from './startPageData';
 import { StartBar } from './StartBar';
@@ -95,7 +95,11 @@ const StartPage: React.FC = () => {
   return (
     <div className="cpm-screen cpm-config-workspace">
       <WorkspaceHeader eyebrow="Set up" title="Gate Configuration" copy=""
-        actions={<ObcButton variant="normal" onClick={() => setGuide(true)}>How to read</ObcButton>} />
+        actions={<>
+          {/* CHG-338: the read-only settings per role (loop types) */}
+          <ObcButton className="ui-link" variant="normal" onClick={() => go(rolesPath())}>Settings per role</ObcButton>
+          <ObcButton variant="normal" onClick={() => setGuide(true)}>How to read</ObcButton>
+        </>} />
       {effective.isError && <QueryError title="Loop types unavailable" error={effective.error} retry={() => void effective.refetch()} />}
       <StartBar
         search={<LoopCombobox loops={loopList.filter(l => scope.matches(l))} loopId={contextLoop} loop={contextLoop ? byId.get(contextLoop) : undefined}

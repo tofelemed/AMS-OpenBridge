@@ -31,6 +31,7 @@ import { RegionTab } from './RegionTab';
 import { StartChangeDialog } from './StartChangeDialog';
 import { EditRegionHost } from './EditRegionDialog';
 import { UsePlantWideDialog } from './UsePlantWideDialog';
+import { RoleDefaultsLine } from './RoleDefaultsLine';   // CHG-338
 
 type Tab = 'values' | 'region' | 'versions';
 const TAB_TITLE: Record<Tab, string> = { values: 'Values in use', region: 'Operating region', versions: 'Versions' };
@@ -151,11 +152,13 @@ const LoopScope: React.FC<{ loopId: string }> = ({ loopId }) => {
   const eff = effQ.data;
   const values = effQ.isError ? <QueryError error={effQ.error} retry={() => void effQ.refetch()} />
     : eff ? <ValuesInUse eff={eff} catalogue={catalogue} gate={gate} onGate={onGate} /> : <Skeleton />;
+  // CHG-338: a confirmed cascade member says once that its role's settings apply (nothing for any other loop)
+  const withRole = <><RoleDefaultsLine loopId={loopId} />{values}</>;
   return (
     <Frame kind="LOOP" scopeRef={loopId} site={eff?.site ?? loop.site} title={loopId} loopId={loopId} profileId={eff?.profileId}
       lead={[realName(loop), locationLabel(loop.unit)].filter(Boolean).join(' · ')}
       governing={eff?.bundle ? { bundleId: eff.bundle.bundleId, scopeKind: eff.bundle.scopeKind, version: eff.bundle.version } : null}
-      values={values} />
+      values={withRole} />
   );
 };
 

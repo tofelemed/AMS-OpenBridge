@@ -1,0 +1,44 @@
+/* CHG-331 (loop types Phase 6B round 1): the shared loop-type parts on the loop pages - the header's role badge,
+   partner link and cascade state, device chips, and the state band. Placement and tone only: every size and colour is a
+   Traverse token or the app's own class (cpm-pill, the NE107 chips of Phase 6A). */
+
+.lt6-structure { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-1) var(--traverse-space-2); min-width: 0; }
+.lt6-role { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-1); }
+.lt6-partner { color: var(--traverse-text-secondary); font-size: var(--cpm-text-small); white-space: nowrap; }
+
+.lt6-devices { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-1) var(--traverse-space-3); }
+.lt6-device { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-1) var(--traverse-space-2); min-width: 0; }
+.lt6-device__label { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); }
+.lt6-na { color: var(--traverse-text-secondary); font-style: italic; }
+
+/* ── a band of state runs over a time range ── */
+.lt6-band { display: grid; gap: var(--traverse-space-1); }
+.lt6-band__row { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); align-items: center; gap: var(--traverse-space-2); }
+.lt6-band__name {
+  overflow: hidden; color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata);
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.lt6-band__track {
+  position: relative; height: var(--traverse-space-6); border: 1px solid var(--traverse-border-subtle);
+  border-radius: var(--traverse-space-1); background: var(--traverse-surface-page); overflow: hidden;
+}
+.lt6-band__empty {
+  position: absolute; inset: 0; display: flex; align-items: center; padding-inline: var(--traverse-space-2);
+  color: var(--traverse-text-muted); font-size: var(--traverse-type-metadata);
+}
+.lt6-band__seg {
+  position: absolute; top: 0; bottom: 0; display: flex; align-items: center; min-width: 2px; overflow: hidden;
+  border-inline-end: 1px solid var(--traverse-surface-panel);
+}
+.lt6-band__seg--muted { background: var(--traverse-surface-raised); color: var(--traverse-text-secondary); }
+.lt6-band__seg--good { background: var(--tone-success-bg); color: var(--tone-success); }
+.lt6-band__seg--warn { background: var(--tone-warning-bg); color: var(--tone-warning); }
+.lt6-band__seg--bad { background: var(--tone-danger-bg); color: var(--tone-danger); }
+.lt6-band__text {
+  overflow: hidden; padding-inline: var(--traverse-space-1); font-size: var(--traverse-type-metadata);
+  text-overflow: ellipsis; white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .lt6-band__row { grid-template-columns: minmax(0, 1fr); gap: var(--traverse-space-1); }
+}

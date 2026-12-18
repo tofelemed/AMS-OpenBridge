@@ -5,6 +5,7 @@
  * size under each title.
  * CHG-193 (final review I1): the metric values came back as Calculated values (never the name Record details), with the
  * window line as the panel prints it.
+ * CHG-335 (loop types): Feature flags names a check that does not apply to a cascade member's role beside its mark.
  */
 import React from 'react';
 import { createPortal } from 'react-dom';
@@ -17,6 +18,7 @@ import { KvRow, fmtDuration, fmtWindowShape } from '../shared';
 import { gateName } from '../gateStatus';
 import { fmtInstant } from '../context/LoopContextBar';
 import { SHORT_GATES, WindowResults } from './WindowResults';
+import { RoleCheckFor } from '../pairEvidence/PairParts';
 
 interface DialogProps {
   open: boolean;
@@ -37,16 +39,23 @@ export const flagStatus = (row: CpmKpiRow, key: string, field: string, declined:
   return typeof v === 'string' ? v : null;
 };
 
-export const FeatureFlagsDialog: React.FC<DialogProps & { row: CpmKpiRow; declined: boolean }> = ({ open, onClose, subtitle, row, declined }) => {
+export const FeatureFlagsDialog: React.FC<DialogProps & { row: CpmKpiRow; declined: boolean; loopId?: string }> = ({ open, onClose, subtitle, row, declined, loopId }) => {
   if (!open) return null;
   return createPortal(
     <Dialog open onClose={onClose} title="Feature flags" subtitle={subtitle} footer={<Close onClose={onClose} />}>
-      {SHORT_GATES.map(g => (
-        <div key={g.key} className="cpm-kv" data-flag={g.key}>
-          <span className="cpm-kv__label"><strong>{g.key}</strong> {gateName(g.key)}</span>
-          <span className="cpm-kv__value"><GateBadge status={flagStatus(row, g.key, g.field, declined)} gate={g.key} /></span>
-        </div>
-      ))}
+      {SHORT_GATES.map(g => {
+        const status = flagStatus(row, g.key, g.field, declined);
+        return (
+          <div key={g.key} className="cpm-kv" data-flag={g.key}>
+            <span className="cpm-kv__label"><strong>{g.key}</strong> {gateName(g.key)}</span>
+            <span className="cpm-kv__value">
+              <GateBadge status={status} gate={g.key} />
+              {/* CHG-335: mounted only for a NOT_APPLICABLE check */}
+              <RoleCheckFor loopId={loopId} gate={g.key} status={status} />
+            </span>
+          </div>
+        );
+      })}
     </Dialog>, document.body);
 };
 

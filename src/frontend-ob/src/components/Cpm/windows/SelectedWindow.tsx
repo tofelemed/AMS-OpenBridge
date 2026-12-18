@@ -7,6 +7,9 @@
  * CHG-190 (owner review items 13 and 14): the owner's reference design, built as drawn: Historical ↗ and Trend ↗ top right
  * (they stay links, Q4), the rows even, the dialogs a Details grid of buttons, Inspect this window → full width at the foot.
  * CHG-193 (final review I1): the window's metric values are back, as the Calculated values item (not Record details).
+ * CHG-335 (loop types): a cascade member's cascade state in this window and its partner's signals, and the linked devices'
+ * states over the window, after the rows (WindowPairFacts draws nothing for any other loop); Feature flags names a check that
+ * does not apply to the loop's role.
  */
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -26,6 +29,7 @@ import { CalculatedValuesDialog, EngineTimingDialog, FeatureFlagsDialog } from '
 import { isDeclined } from './WindowResults';
 import { countCheck, fmtCount, nominalOf } from './windowMath';
 import { inspectTarget, windowRef } from './windowNav';
+import { WindowPairFacts } from '../pairEvidence/WindowPairFacts';
 
 type Dialogs = 'values' | 'flags' | 'engine' | 'density' | null;
 
@@ -89,9 +93,10 @@ export const SelectedWindow: React.FC<{
         )}
         <KvRow label="Tag"><TonePill tone="muted">{isLong ? 'Long diagnostics' : 'Short features'}</TonePill></KvRow>
         <KvRow label="Stored">{fmtInstant(row.created_at, timeZone)}</KvRow>
+        <WindowPairFacts loopId={loopId} kind={kind} windowStart={row.window_start} windowEnd={row.window_end} />
       </Inspector>
       <CalculatedValuesDialog open={dialog === 'values'} onClose={close} row={row} tier={tier} timeZone={timeZone} subtitle={subtitle} />
-      <FeatureFlagsDialog open={dialog === 'flags'} onClose={close} row={row} declined={declined} subtitle={subtitle} />
+      <FeatureFlagsDialog open={dialog === 'flags'} onClose={close} row={row} declined={declined} subtitle={subtitle} loopId={loopId} />
       <SampleDensityDialog open={dialog === 'density'} onClose={close} row={row} loopId={loopId} subtitle={subtitle} />
       <EngineTimingDialog open={dialog === 'engine'} onClose={close} spec={spec} kind={kind} subtitle={subtitle} />
     </>

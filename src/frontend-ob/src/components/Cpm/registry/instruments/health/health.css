@@ -1,0 +1,43 @@
+/* CHG-339 (loop types Phase 6B round 1): the device-health line of the Instruments tab and its two sub-pages. Placement only;
+   every size and colour is the app's token or class (Traverse tokens, the shared lt-* parts of looptypes.css). */
+
+/* the one line under the to-do tiles: how device health is used, and what it would change */
+.hl-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-2) var(--traverse-space-4);
+  margin-bottom: var(--traverse-space-4); padding: var(--traverse-space-2) var(--traverse-space-4);
+  border: 1px solid var(--traverse-border-subtle); border-radius: var(--traverse-radius-panel);
+  background: var(--traverse-surface-panel); font-size: var(--cpm-text-small);
+}
+.hl-line__part { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-1) var(--traverse-space-2); }
+.hl-line__part + .hl-line__part { padding-inline-start: var(--traverse-space-4); border-inline-start: 1px solid var(--traverse-border-subtle); }
+.hl-line--quiet { border-style: dashed; color: var(--traverse-text-secondary); }
+.hl-num { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* the settings page: the site's row of facts and its button */
+.hl-site { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--traverse-space-3); }
+.hl-site__facts { flex: 1 1 18rem; min-width: 0; }
+.hl-receipt { margin: 0; color: var(--traverse-text-secondary); font-size: var(--cpm-text-small); }
+
+/* the change dialog: the choices stacked, the confirmation in the warning tone */
+.hl-choices { display: flex; flex-direction: column; gap: var(--traverse-space-2); margin: 0; padding: 0; border: 0; }
+.hl-part { margin-top: var(--traverse-space-3); }
+.hl-choices legend { margin-bottom: var(--traverse-space-1); }
+.hl-choice { display: flex; align-items: flex-start; gap: var(--traverse-space-2); cursor: pointer; }
+.hl-choice input { margin-top: var(--traverse-space-1); }
+.hl-ack {
+  display: flex; align-items: flex-start; gap: var(--traverse-space-2); margin-top: var(--traverse-space-3);
+  padding: var(--traverse-space-2) var(--traverse-space-3); border-radius: var(--traverse-space-2);
+  background: var(--traverse-status-warning-bg); font-size: var(--cpm-text-small);
+}
+.hl-ack input { margin-top: var(--traverse-space-1); }
+
+/* the effects page: the summary counts and the filter row */
+.hl-summary { margin-bottom: var(--traverse-space-3); }
+.hl-filters .cpm-select { flex: 0 1 14rem; }
+.hl-filters .cpm-input { flex: 1 1 12rem; }
+.hl-finding { display: flex; flex-direction: column; gap: var(--traverse-space-1); min-width: 14rem; text-align: start; }
+@media (max-width: 600px) {
+  .hl-line__part + .hl-line__part { padding-inline-start: 0; border-inline-start: 0; }
+  .hl-filters .cpm-select, .hl-filters .cpm-input { flex: 1 1 100%; }
+  .hl-finding { min-width: 0; }
+}

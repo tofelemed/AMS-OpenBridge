@@ -33,6 +33,10 @@ vi.mock('../../store/authStore', () => ({
   useAuthStore: (pick: (s: { hasPermission: (p: string) => boolean }) => unknown) => pick({ hasPermission: p => held.includes(p) }),
 }));
 vi.mock('../../hooks/useCpm', () => ({ useCpmLoops: () => ({ data: loopsState.loading || loopsState.error ? undefined : { loops: LOOPS }, isLoading: loopsState.loading, isError: !!loopsState.error, error: loopsState.error, refetch }) }));
+// CHG-334: FIC1 is the master of a confirmed cascade with TIC2; every other loop is in no structure
+vi.mock('../../hooks/useLoopRelations', () => ({
+  useLoopMembership: (id: string) => ({ memberships: [], cascade: null, partnerId: id === 'FIC1' ? 'TIC2' : null }),
+}));
 vi.mock('./TrendCore', () => ({
   default: (p: CoreProps) => {
     core = p;
@@ -373,5 +377,41 @@ describe('without analytics.view', () => {
     open('/trend');
     expect(screen.getByTestId('core-empty').textContent).toBe('No tags selected');
     expect(screen.queryByText('Select a loop')).toBeNull();
+  });
+});
+
+describe('partner signals (CHG-334)', () => {
+  it('adds the cascade partner\'s PV, SP and OP in one click, dotted and named, and takes them away again', () => {
+    open('/trend?loop=FIC1');
+    fireEvent.click(screen.getByRole('button', { name: 'Add TIC2 signals' }));
+    expect(where()).toContain('partner=TIC2');
+    // TIC2 maps PV and SP only
+    expect(core.pens.map(p => p.label)).toEqual(['PV', 'SP', 'OP', 'VP', 'TIC2 PV', 'TIC2 SP']);
+    expect(core.pens.find(p => p.label === 'TIC2 PV')).toMatchObject({ color: 'var(--signal-pv)', lineStyle: 'dotted', needsModelBinding: true });
+    expect(core.pens.find(p => p.label === 'TIC2 SP')).toMatchObject({ color: 'var(--signal-sp)', lineStyle: 'dotted' });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove TIC2 signals' }));
+    expect(where()).not.toContain('partner=');
+    expect(core.pens.map(p => p.label)).toEqual(['PV', 'SP', 'OP', 'VP']);
+  });
+
+  it('keeps the partner in the address: the legend × removes one partner pen, the last one removes the partner', () => {
+    open('/trend?loop=FIC1&partner=TIC2');
+    act(() => core.onRemovePen?.('root.h.cpm.TIC2.pv'));
+    expect(where()).toContain('partnerRoles=SP');
+    expect(where()).not.toContain('roles=SP,'); // the loop's own pens are untouched
+    expect(core.pens.map(p => p.label)).toEqual(['PV', 'SP', 'OP', 'VP', 'TIC2 SP']);
+    act(() => core.onRemovePen?.('root.h.cpm.TIC2.sp'));
+    expect(where()).not.toContain('partner');
+    expect(screen.getByRole('button', { name: 'Add TIC2 signals' })).toBeTruthy();
+  });
+
+  it('shows nothing for a loop in no confirmed cascade, and a chosen loop drops the partner', () => {
+    open('/trend?loop=TIC2');
+    expect(screen.queryByRole('button', { name: /signals$/ })).toBeNull();
+    cleanup();
+    open('/trend?loop=FIC1&partner=TIC2&partnerRoles=PV');
+    fireEvent.click(screen.getByText('pick TIC2'));
+    expect(where()).not.toContain('partner');
+    expect(core.pens.map(p => p.label)).toEqual(['PV', 'SP']);
   });
 });

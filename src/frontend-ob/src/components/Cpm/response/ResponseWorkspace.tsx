@@ -9,6 +9,7 @@
  * CHG-195 (owner review item 19): no foot line under the tabs (the band names the event).
  * CHG-198: an event redrawn from the historian is held in the page cache (useRedrawn) and handed to the tabs.
  * CHG-218: with no loop chosen, the review shortlist under "Pick a loop" (one row per loop and path with a model to review).
+ * CHG-337 (loop types): for a loop in a confirmed cascade the Models tab opens with the cascade's model pair and speed ratio.
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -36,6 +37,7 @@ import { ResponseTabs, needsEvent, tabOf, type ResponseTab } from './ResponseTab
 import { EventPanes } from './EventPanes';
 import { eventPick } from './responseLabels';
 import { useRedrawn } from './redraw/useRedraw';
+import { PairModelsCard } from './cascade/PairModelsCard';
 
 export { responseHref } from '../cpaHref';
 
@@ -149,9 +151,10 @@ export const ResponseWorkspace: React.FC = () => {
     );
   } else if (tab === 'models') {
     const list = models.data?.models ?? [];
-    body = models.isError ? <QueryError error={models.error} retry={() => void models.refetch()} />
+    const history = models.isError ? <QueryError error={models.error} retry={() => void models.refetch()} />
       : list.length === 0 ? <EmptyState title={models.isSuccess ? 'No system model yet' : 'Loading the models…'} copy={models.isSuccess ? 'A model is estimated from an accepted response event.' : undefined} />
         : <ModelHistoryBody models={list} timeZone={timeZone} pvUnit={loop?.engineering?.pvUnit} canReview={canReview} onReview={m => { review.reset(); setReviewing(m); }} />;
+    body = <><PairModelsCard loopId={loopId} timeZone={timeZone} />{history}</>;
   } else if (needsEvent(tab) && !eventParam) {
     body = methodRunParam
       ? (runLookup.isError ? <QueryError title="Method run not found" error={runLookup.error} retry={() => void runLookup.refetch()} /> : <EmptyState title="Resolving the method run to its event…" />)

@@ -3,13 +3,20 @@
  * one-line finding, the result card (model family from the kernel's method, parameters with ± and
  * units, validation verdict, one sentence on identifiability), the key results apart from the 52-row
  * catalogue, the subgates A–H as steps. Everything here re-shapes what the kernel reported.
+ * CHG-337 (loop types): the censor reason CASCADE_NOT_CLOSED reads "Cascade opened".
  */
 import type { ResponseEventDetail, ResponseEventSummary, ResponseQuantity, ResponseRetention, ResponseSubgate } from '../../../api/cpm/response';
 import type { CpmTone } from '../shared';
 import { fmt, metricOf, quantityText, stateTone, typographicUnit } from './responseSupport';
 import { codeLabel, phrase } from '../vocabulary';
+import { cascadeCodeWord } from './cascade/cascadeResponseWords';
 
 export const humanise = (code: string | null | undefined): string => (code ?? '').trim() ? phrase(code) : '';
+/** CHG-337: a censor reason in words, the cascade's own ("cascade opened") included. */
+const censorWords = (code: string | null | undefined): string => {
+  const w = cascadeCodeWord(code);
+  return w ? w.charAt(0).toLowerCase() + w.slice(1) : humanise(code);
+};
 const sentence = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 /** `finding` is the row's one line; `reason` is the same without the state it repeats (CHG-165, the Events table's column). */
@@ -18,14 +25,14 @@ export interface EventRowView { censored: boolean; state: string; tone: CpmTone;
 /** One state per row: the model outcome when there is one, else what stopped the event. */
 export function eventRowView(e: ResponseEventSummary): EventRowView {
   if (e.captureState === 'CENSORED') {
-    const reason = sentence(humanise(e.censorReason)) || 'No reason recorded';
-    return { censored: true, state: 'CENSORED', tone: 'muted', finding: `Candidate censored · ${humanise(e.censorReason) || 'no reason recorded'}`, reason };
+    const reason = sentence(censorWords(e.censorReason)) || 'No reason recorded';
+    return { censored: true, state: 'CENSORED', tone: 'muted', finding: `Candidate censored · ${censorWords(e.censorReason) || 'no reason recorded'}`, reason };
   }
   if (e.eligibility === 'INELIGIBLE') {
     return { censored: false, state: 'INELIGIBLE', tone: 'bad', finding: `Ineligible · ${humanise(e.finding) || 'no reason recorded'}`, reason: sentence(humanise(e.finding)) || 'No reason recorded' };
   }
   if (e.captureState === 'REJECTED' || e.evaluationState === 'REJECTED') {
-    const why = humanise(e.censorReason || e.finding);
+    const why = e.censorReason ? censorWords(e.censorReason) : humanise(e.finding);
     return { censored: false, state: 'REJECTED', tone: 'bad', finding: `Rejected · ${why || 'no reason recorded'}`, reason: sentence(why) || 'No reason recorded' };
   }
   const model = (e.modelState || 'NONE').toUpperCase();

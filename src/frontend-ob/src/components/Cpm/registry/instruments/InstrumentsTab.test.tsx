@@ -62,6 +62,12 @@ vi.mock('../../../../hooks/useLoopTypes', () => ({
   useImportDevices: () => ({ mutate: importMutate, isPending: false }),
 }));
 
+// CHG-339: the device-health line under the tiles reads the switch; it is tested in health/Health.test.tsx
+vi.mock('../../../../hooks/useLoopRelations', () => ({
+  useHealthMode: () => ({ data: undefined, isLoading: true, isError: false, isSuccess: false, error: null, refetch: vi.fn() }),
+  useHealthEffects: () => ({ data: undefined, isLoading: true, isError: false, isSuccess: false, error: null, refetch: vi.fn() }),
+}));
+
 import { InstrumentsTab } from './InstrumentsTab';
 import { DevicePage } from './DevicePage';
 

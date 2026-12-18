@@ -25,4 +25,17 @@ describe('ChartFoot', () => {
     render(<ChartFoot results={500} windowKind="24h" capped cap={500} />);
     expect(screen.getByText('500 results · 24h rolling windows · newest 500 read')).toBeTruthy();
   });
+
+  it('CHG-334: names the Cascade and device lanes in the key only when the chart draws them', () => {
+    render(<ChartFoot results={1} windowKind="12h" capped={false} cap={500} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Result key' }));
+    expect(screen.queryByText('Cascade lane')).toBeNull();
+    expect(screen.queryByText('Device lanes')).toBeNull();
+    cleanup();
+    render(<ChartFoot results={1} windowKind="12h" capped={false} cap={500} lanes={{ cascade: true, devices: true }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Result key' }));
+    expect(screen.getByText('Cascade lane')).toBeTruthy();
+    expect(screen.getByText('Device lanes')).toBeTruthy();
+    expect(screen.getByText('F Failure')).toBeTruthy();
+  });
 });

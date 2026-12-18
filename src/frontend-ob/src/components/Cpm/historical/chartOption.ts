@@ -16,6 +16,10 @@
  *
  * Phase 5 (cpa-ui-fix-plan): rectangle zoom — x across every lane, y on the
  * signals grid only; the box components, the slider and the wheel share state.
+ *
+ * CHG-334 (loop types Phase 6B): optional extra lanes UNDER the existing ones (the cascade state, one lane per linked
+ * device; ./structureLanes builds them), each on its own grid sharing the one time axis, so the crosshair, the slider and
+ * the box zoom cover them too. With no extra lane every grid, axis and the height are exactly as before.
  */
 import type { CpmKpiRow, CpmTrendPoint } from '../../../api/cpmApi';
 import { axisChrome, onStatusInk, plainOption, toneColors, zoomChrome, type ChartPalette } from '../../../charts/chartTheme';
@@ -42,6 +46,33 @@ export const LANES = {
 };
 export const CHART_HEIGHT = 464;
 
+/** CHG-334: an extra lane under the existing ones (Cascade, a device): its label, its tooltip name and its runs. */
+export interface ExtraLane {
+  key: string;
+  /** The label at the start of the lane (cut to the gutter); the full name is the tooltip row's. */
+  name: string;
+  /** The tooltip row's name ("Cascade", "Device FT-101 (PV)"). */
+  title: string;
+  segments: Segment[];
+}
+
+/** CHG-334: each extra lane is as tall as the Mode lane, 8 px under the lane above. */
+export const EXTRA_LANE = { height: 14, step: 22 } as const;
+
+/** CHG-334: the top of extra lane i: where the optional health lane sits, or under it when it is drawn. */
+export const extraLaneTop = (hasHealth: boolean, i: number): number =>
+  LANES.health.top + (hasHealth ? EXTRA_LANE.step : 0) + i * EXTRA_LANE.step;
+
+/**
+ * CHG-334: the chart's height - CHART_HEIGHT up to one lane under Result (the room the health lane always had), one step
+ * taller for every lane after that, so the time labels and the slider stay under the last lane.
+ */
+export const chartHeightFor = (hasHealth: boolean, extraCount: number): number =>
+  CHART_HEIGHT + Math.max(0, (hasHealth ? 1 : 0) + extraCount - 1) * EXTRA_LANE.step;
+
+/** CHG-334: the extra lanes' series are scaffolding for the axis tooltip, which names their state in its own rows. */
+const extraSeriesName = (key: string) => `lane-${key}`;
+
 export interface Segment {
   startMs: number;
   endMs: number;
@@ -63,6 +94,8 @@ export interface ChartInput {
   verdictSegments: Segment[];
   /** v2.5 (1H.6): PV instrument eligibility intervals; omitted = no health lane drawn. */
   healthSegments?: Segment[];
+  /** CHG-334: lanes under the existing ones (cascade state, device states); omitted or empty = none drawn. */
+  extraLanes?: ExtraLane[];
   from: Date;
   to: Date;
   palette: ChartPalette;
@@ -133,14 +166,18 @@ export function buildChartOption(input: ChartInput) {
 
   const domain = { min: from.getTime(), max: to.getTime() };
   const hasHealth = healthSegments != null;
-  const zoomAxes = hasHealth ? [0, 1, 2, 3, 4] : [0, 1, 2, 3];
+  // CHG-334: the extra lanes' grids follow the health lane's; every lane index below is counted, not written out
+  const extras = input.extraLanes ?? [];
+  const firstExtra = hasHealth ? 5 : 4;
+  const laneCount = firstExtra + extras.length;
+  const zoomAxes = Array.from({ length: laneCount }, (_, i) => i);
   const pvUnit = input.pvUnit?.trim() || '';
   const tz = input.timeZone || 'UTC';
   const normalize = !!input.normalize;
   // v2.5 (2E.2, R14): a 400 °C PV and a 0-100 pp OP never share an axis. The signals grid carries
   // an EU axis (PV / SP) and a percentage-point axis (OP / VP); the pp axis is appended AFTER the
   // lane axes so their indices stay put. Normalise collapses both onto "fraction of own span".
-  const ppAxisIndex = hasHealth ? 5 : 4;
+  const ppAxisIndex = laneCount;
   // Phase 5: the box zooms x on every lane and y on the signals grid's own axes only (the lanes'
   // 0..1 band axes must never zoom). The slider stays as the coarse x control on the same axes.
   const box = boxZoomOption(
@@ -200,12 +237,18 @@ export function buildChartOption(input: ChartInput) {
       { left: 60, right: 60, top: LANES.mode.top, height: LANES.mode.height },
       { left: 60, right: 60, top: LANES.verdict.top, height: LANES.verdict.height },
       ...(hasHealth ? [{ left: 60, right: 60, top: LANES.health.top, height: LANES.health.height }] : []),
+      ...extras.map((_, i) => ({ left: 60, right: 60, top: extraLaneTop(hasHealth, i), height: EXTRA_LANE.height })),
     ],
     // The point of the rebuild: one crosshair, four lanes.
     axisPointer: { link: [{ xAxisIndex: 'all' as const }], snap: false },
     graphic: [
       { type: 'text', left: 8, top: LANES.mode.top, style: { text: 'Mode', fill: tick, font: '12px sans-serif' } },
       { type: 'text', left: 8, top: LANES.verdict.top + 4, style: { text: 'Result', fill: tick, font: '12px sans-serif' } },
+      // CHG-334: each extra lane names itself in the gutter, cut to fit; the tooltip row carries the full name
+      ...extras.map((l, i) => ({
+        type: 'text', left: 8, top: extraLaneTop(hasHealth, i),
+        style: { text: l.name, fill: tick, font: '12px sans-serif', width: 50, overflow: 'truncate', ellipsis: '…' },
+      })),
     ],
     toolbox: box.toolbox,
     dataZoom: [
@@ -227,7 +270,7 @@ export function buildChartOption(input: ChartInput) {
         const ts = params[0].value?.[0];
         const p = points.find(pt => pt.ts === ts);
         const rows = params
-          .filter(x => !HELPER_SERIES.has(x.seriesName))
+          .filter(x => !HELPER_SERIES.has(x.seriesName) && !x.seriesName.startsWith('lane-'))
           .map(x => {
             const base = x.seriesName.replace(' (÷ own span)', '');
             const isSignal = base === 'PV' || base === 'SP' || base === 'OP' || base === 'VP';
@@ -247,13 +290,17 @@ export function buildChartOption(input: ChartInput) {
         const verdict = typeof ts === 'number' ? segmentAt(verdictSegments, ts) : undefined;
         if (mode) rows.push(`Mode: ${mode.label}`);
         if (verdict) rows.push(`Result: ${verdict.label}${verdict.detail ? ` · ${verdict.detail}` : ''}`);
+        // CHG-334: the cascade and device lanes join the same tooltip (a device tag is registry input, so escaped)
+        for (const l of extras) {
+          const seg = typeof ts === 'number' ? segmentAt(l.segments, ts) : undefined;
+          if (seg) rows.push(`${escapeHtml(l.title)}: ${escapeHtml(seg.label)}`);
+        }
         const when = typeof ts === 'number' ? `${formatInZone(ts, tz)} — ${zoneLabel(tz, ts)}` : String(ts);
         return [`<strong>${when}</strong>`, ...rows].join('<br/>');
       },
     },
-    xAxis: hasHealth
-      ? [timeAxis(0, false), timeAxis(1, false), timeAxis(2, false), timeAxis(3, false), timeAxis(4, true)]
-      : [timeAxis(0, false), timeAxis(1, false), timeAxis(2, false), timeAxis(3, true)],
+    // the time labels sit under the last lane only
+    xAxis: Array.from({ length: laneCount }, (_, i) => timeAxis(i, i === laneCount - 1)),
     yAxis: [
       { ...axis, type: 'value', gridIndex: 0, scale: !normalize, ...(normalize ? { min: 0, max: 1 } : {}),
         name: normalize ? 'fraction of own span (normalised)' : pvAxisName(pvUnit), nameTextStyle: axisName,
@@ -262,6 +309,7 @@ export function buildChartOption(input: ChartInput) {
       laneY(2),
       laneY(3),
       ...(hasHealth ? [laneY(4)] : []),
+      ...extras.map((_, i) => laneY(firstExtra + i)),
       // the percentage-point axis of the signals grid (OP / VP), on the right; absent when normalised
       ...(normalize ? [] : [{ ...axis, type: 'value' as const, gridIndex: 0, scale: true, position: 'right' as const, name: 'OP / VP (%)',
         nameTextStyle: axisName, splitLine: { show: false } }]),
@@ -322,6 +370,12 @@ export function buildChartOption(input: ChartInput) {
         renderItem: laneRenderer(healthSegments!, tones),
         data: healthSegments!.map(s => [s.startMs, 0.5]),
       }] : []),
+      // CHG-334: an extra lane names its state inside a band wide enough to hold the word, as the Mode lane does
+      ...extras.map((l, i) => ({
+        name: extraSeriesName(l.key), type: 'custom' as const, xAxisIndex: firstExtra + i, yAxisIndex: firstExtra + i, silent: true,
+        renderItem: laneRenderer(l.segments, tones, { text: true }),
+        data: l.segments.map(s => [s.startMs, 0.5]),
+      })),
     ],
   };
 }

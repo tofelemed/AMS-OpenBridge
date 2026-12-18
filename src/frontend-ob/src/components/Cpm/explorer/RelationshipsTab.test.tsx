@@ -16,6 +16,9 @@ vi.mock('../../../hooks/useCpm', () => ({
   useLatestGates: () => ({ data: { metadata: { calculationVersion: '2.9' } } }),
 }));
 
+// CHG-333: a loop in no structure gains nothing (the Pair view has its own test, ./pair/PairView.test.tsx)
+vi.mock('../../../hooks/useLoopRelations', () => ({ useLoopMembership: () => ({ memberships: [], cascade: null, partnerId: null }) }));
+
 import { RelationshipsTab } from './RelationshipsTab';
 
 afterEach(() => { cleanup(); nav.mockReset(); });
@@ -63,5 +66,11 @@ describe('RelationshipsTab', () => {
     const d = container.querySelector('details')!;
     expect(d.textContent).toContain('1 gates (1 observed)');
     expect(d.textContent).not.toMatch(/Flink|calc 2\.9/);
+  });
+
+  it('CHG-333: a loop in no structure shows no Pair view', () => {
+    tab(loop([]));
+    expect(screen.queryByTestId('pair-view')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Pair' })).toBeNull();
   });
 });

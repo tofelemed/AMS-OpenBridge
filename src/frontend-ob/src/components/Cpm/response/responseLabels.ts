@@ -2,6 +2,8 @@
  * CHG-165 (owner review): the words of the System Response tabs. An event is named once in the band (time · type · path ·
  * state); an event row names the model it produced from the loop's models already loaded (no request per row). CHG-195: the
  * foot line went. Nothing here derives a number.
+ * CHG-337 (loop types Phase 6B): the cascade codes in words - the event type CASCADE_SP_STEP, the censor reason
+ * CASCADE_NOT_CLOSED and a master's path SLAVE_SP_TO_PV (modelled against the slave's set point, not a valve).
  */
 import type { ResponseEventSummary, SystemModel } from '../../../api/cpm/response';
 import { fmtInstantBare } from '../context/LoopContextBar';
@@ -9,15 +11,22 @@ import { codeLabel, humanise as words } from '../vocabulary';
 import { plainNumber } from '../evidence/format';
 import { eventRowView } from './responseCopy';
 import { fmt } from './responseSupport';
+import { RESPONSE_WORD } from '../looptypes/cascadeWords';
+import { cascadeCodeWord } from './cascade/cascadeResponseWords';
 
-/** "OP_TO_PV" → "OP → PV". */
+/** "OP_TO_PV" → "OP → PV"; CHG-337: a cascade master's "SLAVE_SP_TO_PV" → "Slave set point → PV". */
 export const pathLabel = (pathId: string | null | undefined): string => {
   const p = (pathId ?? '').trim().toUpperCase();
+  if (p === 'SLAVE_SP_TO_PV') return RESPONSE_WORD.SLAVE_SP_TO_PV;
   return p ? p.split('_TO_').map(s => s.replace(/_/g, ' ')).join(' → ') : '—';
 };
 
-/** "INPUT_TEST" → "Input test". */
-export const typeLabel = (eventType: string | null | undefined): string => codeLabel(eventType);
+/** CHG-337: the path's tooltip where the words alone could mislead (a cascade master moves no valve). */
+export const pathHelp = (pathId: string | null | undefined): string | undefined =>
+  (pathId ?? '').trim().toUpperCase() === 'SLAVE_SP_TO_PV' ? 'Modelled against the slave’s set point: the master moves no valve.' : undefined;
+
+/** "INPUT_TEST" → "Input test"; CHG-337: "CASCADE_SP_STEP" → "Set-point step from the master". */
+export const typeLabel = (eventType: string | null | undefined): string => cascadeCodeWord(eventType) ?? codeLabel(eventType);
 
 /** The band's option: "7 Oct 05:43 · Input test · OP → PV · Candidate". */
 export const eventPick = (e: ResponseEventSummary, timeZone?: string): string =>
@@ -63,6 +72,8 @@ export function outputValue(key: string, v: unknown): string {
   if (typeof v === 'object') return JSON.stringify(v);
   const t = String(v);
   if (key === 'path_id' || /^[A-Z]+(_[A-Z]+)*_TO_[A-Z_]+$/.test(t)) return pathLabel(t);
+  const cascade = cascadeCodeWord(t);
+  if (cascade) return cascade;
   return /^[A-Z][A-Z0-9_]*$/.test(t) ? codeLabel(t) : t;
 }
 

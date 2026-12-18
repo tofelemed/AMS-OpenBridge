@@ -5,6 +5,8 @@
  * pressed tile returns to the list. The view is kept in the address (?view=nodev|unknown|never) beside the page's other
  * parameters; area and unit come from the plant selector at the top (owner Q7). The page header's Import device list button
  * belongs to the page; this tab renders the dialog while `importOpen`.
+ * CHG-339 (loop types Phase 6B round 1): one line under the tiles says how device health is used in results and what it would
+ * change; both open sub-pages (health/HealthModePage, health/HealthEffectsPage). The tiles are unchanged.
  */
 import React, { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -15,6 +17,7 @@ import { gapInScope, inScope, parseView, type InstrumentView } from './deviceWor
 import { DeviceList } from './DeviceList';
 import { LoopsWithoutDeviceView, UnknownTagsView } from './CoverageViews';
 import { DeviceImportDialog } from './DeviceImportDialog';
+import { HealthLine } from './health/HealthLine';   // CHG-339
 import '../looptypes/looptypes.css';
 import './instruments.css';
 
@@ -83,6 +86,7 @@ export const InstrumentsTab: React.FC<{
           sub="Reported, but not in the device list" onClick={() => go('unknown')}
           tip="Devices that report a state but are missing from the imported device list" />
       </div>
+      <HealthLine />
       {coverage.isError && view === 'list' && (
         <p className="lt-error" role="status">
           {'The to-do counts could not be loaded. '}

@@ -23,7 +23,7 @@ const model = (over: Partial<SystemModel> = {}): SystemModel => ({
 describe('response labels', () => {
   it('says a path and an event type in words', () => {
     expect(pathLabel('OP_TO_PV')).toBe('OP → PV');
-    expect(pathLabel('SLAVE_SP_TO_PV')).toBe('SLAVE SP → PV');
+    expect(pathLabel('SLAVE_SP_TO_PV')).toBe('Slave set point → PV');   // CHG-337: a cascade master's path in words
     expect(pathLabel('')).toBe('—');
     expect(typeLabel('INPUT_TEST')).toBe('Input test');
   });

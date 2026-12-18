@@ -1,0 +1,95 @@
+/**
+ * CHG-331 (loop types Phase 6B round 1): the small parts every loop page shares for structured loops.
+ * - RoleBadge: "Cascade · master" ("! To confirm" while a second person still has to confirm it).
+ * - PartnerLink: the other loop, opening the SAME page for it (the page's own loop switch, so its filters stay).
+ * - CascadeStateChip: the cascade state in words, the detail in the tooltip; closed is neutral, other states amber.
+ * - DeviceChip: a signal's device - its tag (to the device's page) and its NE107 state (code + word, "No comm", "Not checked").
+ * - NotApplicableForRole: the words a check shows when it does not apply to the loop's role.
+ * Pills are the app's cpm-pill; NE107 chips are Phase 6A's (registry/looptypes/LtParts); no new colour.
+ */
+import React from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import type { InstrumentHealth } from '../../../api/cpm/instruments';
+import type { SignalDevice } from '../../../hooks/useLoopRelations';
+import { DeviceState, LtPill } from '../registry/looptypes/LtParts';
+import { kindWord, roleInLine } from '../registry/structures/structureWords';
+import { NOT_APPLICABLE_FOR_ROLE, cascadeStateHelp, cascadeStateTone, cascadeStateWord, notApplicableHelp, pct } from './cascadeWords';
+import './looptypes6b.css';
+
+export const RoleBadge: React.FC<{ kind: string; role: string; waiting?: boolean }> = ({ kind, role, waiting }) => (
+  <span className="lt6-role">
+    <LtPill title={`This loop is the ${roleInLine(kind, role)} of a ${kindWord(kind).toLowerCase()}.`}>
+      {kindWord(kind)} · {roleInLine(kind, role)}
+    </LtPill>
+    {waiting && <LtPill tone="warn" glyph="!" title="Waiting for a second person to confirm it. Until then the loop is judged on its own.">To confirm</LtPill>}
+  </span>
+);
+
+/** The current address with the loop id swapped for the partner's (path or query), so a new tab opens the same view. */
+export function partnerHref(path: string, search: string, loopId: string, partnerId: string): string {
+  const esc = loopId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(^|[/=])${esc}(?=$|[/&?#])`, 'gi');
+  const swap = (s: string) => s.replace(re, (_m, pre: string) => `${pre}${partnerId}`);
+  const encoded = encodeURIComponent(loopId);
+  const swapEnc = (s: string) => (encoded === loopId ? s : s.split(encoded).join(encodeURIComponent(partnerId)));
+  return `${swap(path)}${swapEnc(swap(search))}`;
+}
+
+/** The partner loop; a plain click switches this page to it through `onOpen` (the page's own loop switch). */
+export const PartnerLink: React.FC<{ loopId: string; partnerId: string; onOpen: (id: string) => void; prefix?: string }> = ({
+  loopId, partnerId, onOpen, prefix = 'with',
+}) => {
+  const loc = useLocation();
+  return (
+    <span className="lt6-partner">
+      {prefix}{' '}
+      <Link
+        className="lt-link" to={partnerHref(loc.pathname, loc.search, loopId, partnerId)} title={`Open ${partnerId} on this page`}
+        onClick={e => {
+          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          onOpen(partnerId);
+        }}
+      >
+        {partnerId}
+      </Link>
+    </span>
+  );
+};
+
+export const CascadeStateChip: React.FC<{ state: string | null | undefined; closedShare?: number | null; when?: string | null }> = ({ state, closedShare, when }) => {
+  const tone = cascadeStateTone(state);
+  const title = [
+    cascadeStateHelp(state),
+    typeof closedShare === 'number' ? `Closed ${pct(closedShare)} of the time.` : null,
+    when ? `From the newest result (${when}).` : null,
+  ].filter(Boolean).join(' ');
+  return (
+    <LtPill tone={tone === 'plain' ? undefined : tone} glyph={tone === 'warn' ? '!' : undefined} title={title}>
+      {cascadeStateWord(state)}
+    </LtPill>
+  );
+};
+
+export const DeviceChip: React.FC<{ tag: string; health: InstrumentHealth | null | undefined; label?: string }> = ({ tag, health, label }) => (
+  <span className="lt6-device">
+    {label && <span className="lt6-device__label">{label}</span>}
+    <Link className="lt-link lt-mono" to={`/cpm/registry/instruments/${encodeURIComponent(tag)}`} title={`Open device ${tag}`}>{tag}</Link>
+    <DeviceState health={health} showSource={false} />
+  </span>
+);
+
+/** The devices of one signal (usually one), or "No device" in muted words. */
+export const SignalDevices: React.FC<{ devices: SignalDevice[] | undefined }> = ({ devices }) => {
+  if (!devices?.length) return <span className="lt-muted" title="No device is linked to this signal in the Loop Registry.">No device</span>;
+  return (
+    <span className="lt6-devices">
+      {devices.map(d => <DeviceChip key={d.link.linkId} tag={d.device?.tagName ?? d.link.tagKey} health={d.health} />)}
+    </span>
+  );
+};
+
+/** A check that does not apply to the loop's role: the words, the reason in the tooltip. */
+export const NotApplicableForRole: React.FC<{ role: string | null | undefined }> = ({ role }) => (
+  <span className="lt6-na" title={notApplicableHelp(role)}>{NOT_APPLICABLE_FOR_ROLE}</span>
+);

@@ -20,6 +20,8 @@ vi.mock('./historical/RangeToolbar', () => ({ default: (p: { tools?: React.React
 vi.mock('./historical/SelectedWindowPanel', () => ({ default: (p: { window?: { windowEnd: string } }) => <div data-testid="panel">{p.window?.windowEnd ?? 'none'}</div> }));
 vi.mock('./historical/useHistoryExports', () => ({ useHistoryExports: () => ({ run: vi.fn(), busy: null, error: null }) }));
 vi.mock('./health/useInstrumentHealth', () => ({ useInstrumentHealthHistory: () => ({ data: undefined }) }));
+// CHG-334: a loop in no structure and with no linked device gains no lane
+vi.mock('./historical/structureLanes', () => ({ useStructureLanes: () => [] }));
 vi.mock('./historical/useWindowKpis', async (orig) => {
   const win = (end: string) => ({ windowStart: new Date(Date.parse(end) - 12 * 3_600_000).toISOString(), windowEnd: end, diagnosis: 'NO_CALL', confidence: null, sampleCount: 10, insufficientEvidenceReason: null, methodRunIds: {}, gates: [], metrics: {} });
   const windows = [win('2026-11-05T06:00:00Z'), win('2026-11-05T12:00:00Z')];

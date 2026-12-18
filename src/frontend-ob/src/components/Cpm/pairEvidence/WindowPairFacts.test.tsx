@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+// CHG-335 / CHG-336 (loop types Phase 6B round 1): the window panels gain the cascade state, the partner and the device states
+// for a cascade member with linked devices, and nothing at all for a loop in no structure with no device.
+import React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+const state = vi.hoisted(() => ({
+  cascade: null as null | { kind: string; role: string; partners: Array<{ loopId: string; role: string }> },
+  links: [] as Array<{ signalRole: string; validTo?: string | null }>,
+  row: undefined as unknown,
+  summaries: [] as unknown[],
+}));
+vi.mock('../../../hooks/useLoopRelations', () => ({
+  useLoopMembership: () => ({ memberships: [], cascade: state.cascade, partnerId: state.cascade?.partners[0]?.loopId ?? null }),
+  useLoopDevices: () => ({ bySignal: new Map([['PV', [{ link: { linkId: 'l1', tagKey: 'FT2' }, device: { tagName: 'FT-2' }, health: null }]]]) }),
+  useDeviceHealthHistories: (tags: string[]) => tags.map(tag => ({
+    tag, isLoading: false, isError: false, rows: [{ observationId: 'o', observedAt: '2026-12-01T00:00:00Z', receivedAt: '2026-12-01T00:00:00Z', state: 'F', commLoss: false }],
+  })),
+}));
+vi.mock('../../../hooks/useLoopTypes', () => ({ useLoopLinks: () => ({ data: state.links }) }));
+vi.mock('../evidence/useWindowAt', () => ({ useWindowAt: (loop?: string) => ({ row: loop ? state.row : undefined }) }));
+vi.mock('../../../api/cpm/gates', () => ({ getWindowSummaries: async () => ({ windows: state.summaries }) }));
+vi.mock('echarts-for-react', () => ({ default: () => null }));
+vi.mock('../../../hooks/useCpm', () => ({
+  useCpmLoops: () => ({ data: { loops: [] } }),
+  useCpmTrend: () => ({ isLoading: false, data: { points: [] } }),
+}));
+import { WindowPairFacts } from './WindowPairFacts';
+import { ReplayPairLanes, partnerOption } from './ReplayPairLanes';
+
+afterEach(() => { cleanup(); state.cascade = null; state.links = []; state.row = undefined; state.summaries = []; });
+
+const wrap = (node: React.ReactNode) => render(
+  <QueryClientProvider client={new QueryClient()}><MemoryRouter>{node}</MemoryRouter></QueryClientProvider>);
+const START = '2026-12-01T00:00:00Z';
+const END = '2026-12-01T12:00:00Z';
+
+describe('WindowPairFacts', () => {
+  it('adds nothing for a loop in no structure and with no device', () => {
+    const { container } = wrap(<WindowPairFacts loopId="TIC9" kind="12h" windowStart={START} windowEnd={END} />);
+    expect(container.textContent).toBe('');
+  });
+
+  it('shows the cascade state shares, the partner and the device states for a cascade member', () => {
+    state.cascade = { kind: 'CASCADE', role: 'MASTER', partners: [{ loopId: 'FIC2', role: 'SLAVE' }] };
+    state.links = [{ signalRole: 'PV' }];
+    state.row = { cascade: { state_shares: { CLOSED: 0.9, OPEN: 0.1 } } };
+    wrap(<WindowPairFacts loopId="TIC1" kind="12h" windowStart={START} windowEnd={END} />);
+    expect(screen.getByTestId('window-cascade').textContent).toMatch(/Cascade closed 90 % · Cascade open 10 %/);
+    const partner = screen.getByText(/FIC2/).closest('a')!;
+    expect(partner.getAttribute('href')).toMatch(/^\/trend\?loop=FIC2&from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-01T12%3A00%3A00.000Z$/);
+    expect(screen.getByText('PV · FT-2')).toBeTruthy();
+    expect(screen.getByText('F Failure')).toBeTruthy();
+  });
+
+  it('never reads a cascade for a short window: no shares row', () => {
+    state.cascade = { kind: 'CASCADE', role: 'SLAVE', partners: [{ loopId: 'TIC1', role: 'MASTER' }] };
+    state.row = { cascade: { state_shares: { CLOSED: 1 } } };
+    wrap(<WindowPairFacts loopId="FIC2" kind="15m" windowStart={START} windowEnd={END} />);
+    // the panel asks for the window's row only on 12 h / 24 h, so the shares row stays out
+    expect(screen.queryByTestId('window-cascade')).toBeNull();
+    expect(screen.getByText('Partner signals')).toBeTruthy();
+  });
+});
+
+describe('ReplayPairLanes', () => {
+  it('adds nothing for a loop in no structure and with no device', () => {
+    const { container } = wrap(<ReplayPairLanes loopId="TIC9" kind="12h" windowStart={START} windowEnd={END} cursorTs={null} timeZone="UTC" />);
+    expect(container.textContent).toBe('');
+  });
+
+  it('shows the partner section and, once read, the cascade band', async () => {
+    state.cascade = { kind: 'CASCADE', role: 'MASTER', partners: [{ loopId: 'FIC2', role: 'SLAVE' }] };
+    state.summaries = [{ windowEnd: '2026-12-01T11:45:00Z', cascade: { dominant_state: 'OPEN', closed_share: 0.2 } },
+      { windowEnd: END, cascade: { dominant_state: 'OPEN', closed_share: 0.1 } }];
+    wrap(<ReplayPairLanes loopId="TIC1" kind="12h" windowStart={START} windowEnd={END} cursorTs={null} timeZone="UTC" />);
+    expect(screen.getByTestId('partner-replay').textContent).toMatch(/Partner loop\s*FIC2\s*slave/i);
+    expect(screen.getByText('No samples for FIC2 in this window.')).toBeTruthy();
+    expect(await screen.findByText('Cascade')).toBeTruthy();
+    expect(screen.getAllByText('Cascade open').length).toBeGreaterThan(0);
+  });
+
+  it('holds the partner chart to the window range', () => {
+    const o = partnerOption([{ ts: 5, pv: 1 }], 5, '', 'UTC', { from: 0, to: 10 }) as { xAxis: { min: number; max: number } };
+    expect([o.xAxis.min, o.xAxis.max]).toEqual([0, 10]);
+  });
+});

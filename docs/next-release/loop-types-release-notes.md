@@ -294,6 +294,57 @@ Registry. Short actions open centred dialogs.
   device page with the End link dialog, the loop form's Structure, Signals (a device linked) and Review tabs, and `?edit=signals`.
   No console errors. Clean-up: the imported devices, their history, state, the import row and the test link were deleted;
   structures and normal modes were not changed (5 structures, 6 history rows, as before).
+## Phase 6B round 1: loop types on the loop pages (CHG-330..339)
+
+Plan section 5.2, the items whose data exists now. Owner decision 19 Dec: built and tested through 6B without a sample round;
+seeded data allowed for the screenshots. No side drawers: sub-pages with their own route and back link, or centred dialogs.
+Existing pages only gained items; nothing moved or was removed, every filter stays.
+
+**Images: ams-frontend + cplm-api.** No new endpoint. No SQL, no Flink change. cplm-api needs `cpm-28` / `cpm-29` (Phase 3 / H2)
+already applied.
+
+| CHG | Where | What changed |
+|---|---|---|
+| CHG-330 | cplm-api | Gate matrix reads (`gates/latest`, window reads) carry the engine's `cascade` object and `normalMode`; the summary projection carries a compact `cascade` (role, partner, dominant state, closed share, cause, cause loop). `GateMatrixCascade.cs`. **Fix:** `GET /instruments/health-effects` returned 500 on Postgres (Npgsql reports `text[]` as `System.Array`, Dapper could not match the record); it now reads into a row class (`HealthEffectSql.cs`). Frontend API client `api/cpm/looptypes.ts` |
+| CHG-331 | (shared) | `hooks/useLoopRelations.ts` (membership, partner, pair records, role defaults, health mode, health effects, devices per signal and their state history, all cached and shared, no per-row reads); `Cpm/looptypes/` words, state segments, `StateBand`, role badge, partner link, cascade chip, device chip, "Not applicable for this role" |
+| CHG-332 | Loop header (every loop page) | After the loop picker: type · role, "with <partner>" (one click, keeps the page and its filters), and the cascade state of the newest 12 h result |
+| CHG-333 | Loop Explorer | Relationships: a **Pair** block on top (both loops with role and normal mode, who leads, a "Last 24 h" cascade state band). Signals: a **Device** line under PV / VP (NE107 code + word, "No comm", "Not checked"), linking to the device page |
+| CHG-334 | Historical · Trend | Historical: a Cascade lane and one lane per linked device, under the existing lanes. Trend: "Add <partner> signals" adds the partner's PV / SP / OP as dotted pens (`partner=`, `partnerRoles=` in the address); "Remove … signals" takes them away |
+| CHG-335 | Investigation · Workbench · Window Inspector | Investigation: the cause line names the loop ("In the cascade: …") and the instrument when the engine names one. Workbench: checks that do not apply to the role show "Not applicable for this role" (ø mark from the gate mark source). Window Inspector: Cascade block (state band + shares), "Partner signals" link to Trend for the same window, Devices band for the window |
+| CHG-336 | Evidence Replay | The partner's trend under the loop's trend with the same cursor; a States band (cascade + devices) |
+| CHG-337 | Calculations · System Response | Calculations: a "Pair measures" category (closed share, link, follows, speed ratio incl. "not resolvable" and its basis, limits, cycles, who leads, slave valve) with inputs and thresholds (`?metric=pair-*`). System Response: a **Model pair** card on Models (inner / outer model, speed ratio with its bands or reason), event type "Cascade set point step" and censor reason "Cascade not closed" in plain words |
+| CHG-338 | Gate Configuration | "Settings per role" sub-page `/cpm/config/roles` (read-only role defaults, "applies to: cascade slaves"); a role line on the scope page. Additive only |
+| CHG-339 | Data Sources · Instruments | Data Sources: the PRM source entry shows its status (messages, last message, errors). Instruments: one line "Device health in results: Watch only · Settings and history". Sub-pages `/cpm/registry/instruments/health` (site and per-unit Watch / Use in results, centred dialog with the 14-day guard and its acknowledgement, history) and `/cpm/registry/instruments/health/effects` ("What health would change": counts per effect are filters, each row opens the loop and the window) |
+
+### Tests (Phase 6B round 1)
+
+- vitest on the 46 new or changed test files and the page tests of every LoopBand page: 46 files, 462 / 462 pass.
+- eslint `--max-warnings 0` on the 96 changed or new ts/tsx files: clean. `npm run build` (tsc + vite): pass.
+- dotnet (cplm-api.Tests, lab DB): GateMatrixCascade, GateMatrixProjection, InstrumentHealthH2DbTests: 14 / 14 pass
+  (the H2 effects read test covers the 500 fix).
+- Browser round on the lab, 19 Dec 2026 (Vite + admin, Day / Night 1440 and Day 390): every changed page except Gate
+  Configuration and Data Sources (SuperAdmin only on the lab; not used). Console: no exceptions; a few lab time-outs (503).
+  Seeded for the screenshots and deleted afterwards: 3 devices (LT_TT10101, LT_FT10102, LT_FV10102) and their links, 7 PRM
+  observations, 3 device states, 3 health effect rows, 2 pair response records. LT_ loops and the 5 structures were kept.
+  The lab cplm-api runs this build (rollback image `docker-cplm-api:pre-6b`).
+
+### Limits seen on the lab
+
+- Historical's Cascade lane uses evaluated windows only (as the result lane does); every LT_ window on the lab was "not enough
+  data", so the lane was empty there.
+- The engine writes `cascade` only on confirmed cascade members' long / fused rows; single loops and proposed structures show
+  no cascade state.
+
+### Round 2 extension points
+
+- Overview "Cascade open" and health KPI tiles: `useLoopRelations` + the compact `cascade` in window summaries.
+- Performance normal-mode / role filter, pair counted once: `cascade.counted_on_loop_id` in the compact summary.
+- Loop Events cause / affected loop: `pairCauseOf` / `PairCauseLines` (pairEvidence).
+- KPI drill-downs for the new KPIs: `HealthEffectsPage` filters (`heffect`, `hunit`, `hloop`) and `?metric=pair-*`.
+- Phase 5 types (ratio / split / override / feedforward): `RoleBadge`, `roleWords`, `pairMeasures` take new kinds by word only.
+- Backend asks: an `effect=` filter on `/instruments/health-effects` (now filtered in the page over the newest rows), and a read
+  of a unit's linked loops.
+
 ## Phase 3: System Response for cascades (CHG-290..296)
 
 Design: [loop-types-phase3-design.md](loop-types-phase3-design.md). Images: Flink jar, cplm-api. SQL: `76_cplm_cascade_response.sql`

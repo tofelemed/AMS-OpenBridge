@@ -10,6 +10,8 @@
  * panel's foot strip says the window, its samples and the run once; the evidence check panel holds Re-run; 32 px controls.
  * CHG-189 (owner review item 12): the loop notes are a "Loop notes (n)" button under the evidence check panel that opens them
  * in a dialog; the foot strip is the Workbench's one compact line (the full text in its title).
+ * CHG-336 (loop types): under the loop's chart, a cascade member's partner trend over the same window with the cursor at the
+ * same instant, and the state bands (cascade state, linked devices); ReplayPairLanes draws nothing for any other loop.
  */
 import { pipelineStep, usePipelineAccess } from './access';
 import React, { useMemo, useState } from 'react';
@@ -46,6 +48,8 @@ import { WindowResultSelect } from './replay/WindowResultSelect';
 import { RerunCard } from './replay/RerunCard';
 import { PackageDialog } from './replay/PackageDialog';
 import { RunDetailsDialog } from './replay/RunDetailsDialog';
+import { cursorIndex } from './replay/cursorIndex';
+import { ReplayPairLanes } from './pairEvidence/ReplayPairLanes';
 
 /** Gates whose evidence is the PV–OP shape, shown as a phase plane. */
 const SHAPE_GATES = new Set(['G7', 'G8', 'G9', 'G10']);
@@ -98,6 +102,9 @@ export const CpmReplay: React.FC = () => {
   const raw = useRawSlice(series, winStart, winEnd, 'pv,sp,op,vp,mode', 9_000, 200_000);
   const points = useMemo(() => raw.data?.points ?? [], [raw.data]);
   const [cursorPct, setCursorPct] = useState(100);
+  // CHG-336: the cursor's instant, so the partner's chart under the loop's shows the same moment
+  const cursorAt = cursorIndex(points.length, cursorPct);
+  const cursorTs = cursorAt >= 0 ? points[cursorAt].ts : null;
   const catalogue = useGateCatalogue();
 
   // Gate options come from the served catalogue; when that read fails the SELECTED WINDOW's own gate cells stand in.
@@ -242,6 +249,10 @@ export const CpmReplay: React.FC = () => {
               {points.length > 0 && (
                 <ReplayChart points={points} pvUnit={loop?.engineering?.pvUnit ?? ''} phasePlane={isShapeGate} cursorPct={cursorPct} onCursor={setCursorPct}
                   truncated={raw.data?.truncated ?? false} timeZone={timeZone} />
+              )}
+              {loopId && (
+                <ReplayPairLanes loopId={loopId} kind={windowKind} windowStart={selected.windowStart} windowEnd={selected.windowEnd}
+                  cursorTs={cursorTs} timeZone={timeZone} />
               )}
               {/* CHG-163: the window, its samples and the run, said once; the versions are in Run details. CHG-189: one line */}
               <div className="cpm-replay-foot">

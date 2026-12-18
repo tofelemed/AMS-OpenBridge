@@ -24,6 +24,7 @@ import { codeLabel } from '../vocabulary';
 import { windowSpan } from '../windowLabel';
 import type { ConclusionLimits } from './gateGroups';
 import { causeOf, heroFacts, heroTitle, limitCard } from './heroFacts';
+import { PairCauseLines } from '../pairEvidence/PairCauseLines';
 
 /** What the result rests on: a chip per observation seen, each with its gate codes; a phrase when there is no list. */
 const Basis: React.FC<{ basis: ConclusionBasis }> = ({ basis }) => (
@@ -74,7 +75,9 @@ export const InvestigationHero: React.FC<{
   /** What the result rests on (CHG-064, SME #24), said once. */
   basis: ConclusionBasis | null;
   limits: ConclusionLimits;
-}> = ({ matrix, episode, latest, windowKind, timeZone, basis, limits }) => {
+  /** CHG-335: opens this page for another loop (the loop a cascade cause names). */
+  onLoop?: (loopId: string) => void;
+}> = ({ matrix, episode, latest, windowKind, timeZone, basis, limits, onLoop }) => {
   const cause = causeOf(matrix);
   const older = staleVerdictLine(matrix.lastVerdict);
   return (
@@ -100,6 +103,8 @@ export const InvestigationHero: React.FC<{
               <dd className="cpm-inv-class__value">
                 {cause.text}{cause.unconfirmed && <StatusBadge tone="warning">Not confirmed</StatusBadge>}
               </dd>
+              {/* CHG-335: a cascade member's pair cause, naming the loop and the device; nothing for any other loop */}
+              <PairCauseLines matrix={matrix} onLoop={onLoop} />
             </div>
             <div className="cpm-inv-class__cell">
               <dt className="cpm-inv-label">Severity</dt>
