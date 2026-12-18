@@ -124,6 +124,9 @@ public final class PairEvaluator {
             s.masterOpLow = m.masterOpLow;
             s.masterOpHigh = m.masterOpHigh;
         }
+        s.modelSpeedRatio = m.speedRatio;                          // CHG-294: the model-based ratio, when cplm-api sent one
+        s.modelSpeedRatioState = m.speedRatioState;
+        s.modelSpeedRatioReason = m.speedRatioReason;
         if (m.slaveOpLow != null && m.slaveOpHigh != null && m.slaveOpHigh > m.slaveOpLow) {
             s.slaveOpLow = m.slaveOpLow;
             s.slaveOpHigh = m.slaveOpHigh;

@@ -7,12 +7,16 @@
 // CHG-235 (data-gap backfill, Task 4.2 Part B): a record with purpose BACKFILL (an event the bounded recalculation captured
 // over a gap) goes to BackfillResponseWriter instead: stored once as LIVE with its run id, replacing the live event the gap
 // censored; every other purpose takes the path below unchanged.
+// CHG-293 (loop types Phase 3): a record with record_kind CASCADE_PAIR_RESPONSE (the cascade pair record, same live topic,
+// no event_id / method_run_id) goes to CascadePairStore before the G12 checks; a G12 result (with or without its "cascade"
+// object, stored verbatim in result) takes exactly the path below.
 using System.Text.Json;
 using Dapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using NpgsqlTypes;
 using Traverse.CplmApi.Services.Backfill;
+using Traverse.CplmApi.Services.Structures;
 
 namespace Traverse.CplmApi.Services;
 
@@ -21,12 +25,22 @@ public sealed class ResponseResultStore
     private readonly NpgsqlDataSource _db;
     private readonly ILogger _logger;
     private readonly BackfillResponseWriter _backfill;
+    private readonly Func<CascadePairRecord, CancellationToken, Task<bool>> _applyPair;
 
-    public ResponseResultStore([FromKeyedServices("cplm")] NpgsqlDataSource db, ILogger<ResponseResultStore>? logger = null)
+    /// <param name="pairs">CHG-293: the cascade pair store (DI's singleton, which re-publishes envelopes); null = a store-only one.</param>
+    public ResponseResultStore([FromKeyedServices("cplm")] NpgsqlDataSource db, ILogger<ResponseResultStore>? logger = null,
+        CascadePairStore? pairs = null)
+        : this(db, logger, (pairs ?? new CascadePairStore(db)).ApplyAsync)
+    {
+    }
+
+    /// <summary>The test seam: <paramref name="applyPair"/> receives every parsed cascade pair record.</summary>
+    internal ResponseResultStore(NpgsqlDataSource db, ILogger? logger, Func<CascadePairRecord, CancellationToken, Task<bool>> applyPair)
     {
         _db = db;
         _logger = logger ?? NullLogger<ResponseResultStore>.Instance;
         _backfill = new BackfillResponseWriter(_logger);
+        _applyPair = applyPair;
     }
 
     private static string? S(JsonElement e, string n) =>
@@ -38,11 +52,14 @@ public sealed class ResponseResultStore
     private static Guid? G(string? s) => Guid.TryParse(s, out var g) ? g : null;
 
     /// <summary>Returns false when the record is not a G12Result (not JSON, or no method_run_id / event_id). A BACKFILL record
-    /// returns true when stored or deliberately skipped (CHG-235).</summary>
+    /// returns true when stored or deliberately skipped (CHG-235). CHG-293: a cascade pair record returns true when stored,
+    /// false when malformed (no pair_record_id or structure_id).</summary>
     public async Task<bool> ApplyAsync(string json, CancellationToken ct)
     {
         JsonElement root;
         try { root = JsonDocument.Parse(json).RootElement; } catch (JsonException) { return false; }
+        if (CascadePairRecord.IsPairRecord(root))
+            return CascadePairRecord.TryParse(root, json) is { } pair && await _applyPair(pair, ct);
         var (eventId, methodRunId) = RecordRejectedException.Parse(() => (G(S(root, "event_id")), G(S(root, "method_run_id"))));   // N-1: parse step
         if (eventId is null || methodRunId is null || root.ValueKind != JsonValueKind.Object) return false;
         if (BackfillGateRule.IsBackfill(S(root, "purpose")))

@@ -18,10 +18,11 @@ public sealed class CpmStructuresController : ControllerBase
 {
     private readonly ControlStructureStore _store;
     private readonly ICplmAuditEmitter _audit;
+    private readonly CascadePairStore _pairs;
 
-    public CpmStructuresController(ControlStructureStore store, ICplmAuditEmitter audit)
+    public CpmStructuresController(ControlStructureStore store, ICplmAuditEmitter audit, CascadePairStore pairs)
     {
-        _store = store; _audit = audit;
+        _store = store; _audit = audit; _pairs = pairs;
     }
 
     // identity comes from the principal the edge-trust handler built (TraverseAuth maps the gateway's X-Auth-* headers to claims)
@@ -64,6 +65,17 @@ public sealed class CpmStructuresController : ControllerBase
         Run(async () => await _store.HistoryAsync(id, ct) is { } h
             ? Ok(new { structureId = id, count = h.Count, history = h })
             : NotFound(Error("NOT_FOUND", $"No structure {id}.")));
+
+    /// <summary>
+    /// Loop types Phase 3 (CHG-293): the cascade's model-based speed ratio records from the Response job, newest first
+    /// (?limit 1..200, default 20). A known structure without a record answers latest null and an empty history.
+    /// </summary>
+    [HttpGet("structures/{id:guid}/response")]
+    [Authorize(Policy = "analytics.view")]
+    public async Task<IActionResult> CascadeResponse(Guid id, [FromQuery] int? limit, CancellationToken ct) =>
+        await _pairs.HistoryAsync(id, CascadePairView.ClampLimit(limit), ct) is { } records
+            ? Content(CascadePairView.ResponseJson(id, records), "application/json")
+            : NotFound(Error("NOT_FOUND", $"No structure {id}."));
 
     /// <summary>Propose a structure (an Admin / SuperAdmin saving a cascade confirms it at once).</summary>
     [HttpPost("structures")]

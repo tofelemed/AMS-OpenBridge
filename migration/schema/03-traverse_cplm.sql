@@ -1449,3 +1449,37 @@ CREATE TABLE IF NOT EXISTS cpm.instrument_state (
     last_received_at   TIMESTAMPTZ,
     message_count      INTEGER      NOT NULL DEFAULT 0,
     updated_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW());
+
+-- Loop types Phase 3 (76_cplm_cascade_response.sql, CHG-293): the cascade pair records of the Response job. Same objects as
+-- cplm-api's start-up schema (Services/Structures/CascadePairSchema.cs); live plant: scripts/cpm-28-cascade-response.sql.
+CREATE TABLE IF NOT EXISTS analytics.cascade_response_pair (
+    pair_record_id     uuid             PRIMARY KEY,                -- uuid v5 from the engine: a re-delivery updates the same row
+    structure_id       uuid             NOT NULL,                   -- cpm.control_structure (no FK: a record is never refused)
+    master_loop_id     text,
+    slave_loop_id      text,
+    speed_ratio        double precision,                            -- outer / inner effective time; null = not resolvable
+    speed_ratio_state  text             NOT NULL,                   -- GOOD | ACCEPTABLE | POOR | NOT_RESOLVABLE
+    speed_ratio_reason text,                                        -- e.g. INNER_MODEL_MISSING, SAMPLES_TOO_SLOW
+    speed_ratio_basis  text             NOT NULL,                   -- MODEL
+    ratio_lower_bound  double precision,                            -- set when the inner loop is faster than the samples show
+    inner_event_id     uuid,
+    outer_event_id     uuid,
+    inner_model_state  text,
+    outer_model_state  text,
+    computed_at_ms     bigint           NOT NULL,
+    purpose            text             NOT NULL DEFAULT 'LIVE',
+    record             jsonb            NOT NULL,                   -- the CASCADE_PAIR_RESPONSE record as received
+    created_at         timestamptz      NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS ix_cascade_response_pair_structure ON analytics.cascade_response_pair (structure_id, computed_at_ms DESC);
+
+-- cplm-api self-heals this DDL at its first pair record (CREATE INDEX IF NOT EXISTS needs the owner): the table goes to the
+-- owner of cpm.loop_registry (the role cplm-api runs as), and ams_user gets the grants (as 74_ / cpm-26).
+DO $$
+DECLARE o name;
+BEGIN
+    SELECT pg_get_userbyid(relowner) INTO o FROM pg_class WHERE oid = 'cpm.loop_registry'::regclass;
+    EXECUTE format('ALTER TABLE analytics.cascade_response_pair OWNER TO %I', o);
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ams_user') THEN
+        GRANT ALL ON analytics.cascade_response_pair TO ams_user;
+    END IF;
+END $$;

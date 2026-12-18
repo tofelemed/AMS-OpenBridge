@@ -84,6 +84,9 @@ public final class CaptureStateMachine {
 
     public void onSourceGap(double atS) { censor("SOURCE_GAP", atS); }
 
+    /** CHG-290 (loop types Phase 3): a cascade master's event whose cascade left CLOSED (the outer model holds only while closed). */
+    public void onCascadeNotClosed(double atS) { censor("CASCADE_NOT_CLOSED", atS); }
+
     public void onHealthIneligible(double atS) { censor("HEALTH_INELIGIBLE", atS); }
 
     public void onBindingOrConfigChange(double atS) { censor("CONTEXT_CHANGED", atS); }

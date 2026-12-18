@@ -1,5 +1,7 @@
 // Loop types Phase 1 (design section 3): what the per-loop metadata envelope gains. Set-based reads for a whole publish
 // batch (one query each, grouped in memory) and the JSON the engine receives. No new topic, job or consumer group.
+// CHG-294 (loop types Phase 3): a CASCADE membership gains "speedRatio" (the structure's newest cascade pair record, read for
+// the whole batch in one query) ONLY when such a record exists, so every envelope without one stays byte-identical.
 using System.Globalization;
 using System.Text.Json;
 using Dapper;
@@ -17,8 +19,12 @@ public static class StructureEnvelope
 
     public sealed record Partner(string LoopId, string Role);
 
-    /// <summary>One active confirmed structure a loop belongs to, with the other members.</summary>
-    public sealed record Membership(Guid StructureId, string Kind, string Role, string? OutputDrives, DateTime ValidFrom, IReadOnlyList<Partner> Partners);
+    /// <summary>One active confirmed structure a loop belongs to, with the other members. CHG-294: <paramref name="SpeedRatio"/>
+    /// = the structure's newest cascade pair record, null when it has none (then the key is not sent).</summary>
+    public sealed record Membership(Guid StructureId, string Kind, string Role, string? OutputDrives, DateTime ValidFrom, IReadOnlyList<Partner> Partners,
+        EnvelopeSpeedRatio? SpeedRatio = null);
+
+    public const string CascadeKind = "CASCADE";
 
     public const string LinksSql = """
         SELECT from_loop_id AS Loop, to_loop_id AS Other, rel_type AS RelType, 'OUT' AS Direction FROM cpm.loop_link WHERE from_loop_id = ANY(@ids)
@@ -49,7 +55,20 @@ public static class StructureEnvelope
     {
         var rows = await conn.QueryAsync<(string Loop, Guid StructureId, string Kind, string Role, string? OutputDrives, DateTime ValidFrom,
             string? PartnerId, string? PartnerRole)>(MembershipsSql, new { ids });
-        return Group(rows);
+        var grouped = Group(rows);
+        // CHG-294: one more query for the batch, only when a cascade is in it
+        var cascades = grouped.Values.SelectMany(l => l).Where(m => m.Kind == CascadeKind).Select(m => m.StructureId).Distinct().ToList();
+        return cascades.Count == 0 ? grouped : AttachSpeedRatios(grouped, await CascadePairStore.ReadLatestAsync(conn, cascades));
+    }
+
+    /// <summary>Pure (CHG-294): each CASCADE membership gets its structure's speed ratio when one is known; the rest unchanged.</summary>
+    public static Dictionary<string, List<Membership>> AttachSpeedRatios(Dictionary<string, List<Membership>> memberships,
+        IReadOnlyDictionary<Guid, EnvelopeSpeedRatio> ratios)
+    {
+        if (ratios.Count == 0) return memberships;
+        return memberships.ToDictionary(e => e.Key,
+            e => e.Value.Select(m => m.Kind == CascadeKind && ratios.TryGetValue(m.StructureId, out var r) ? m with { SpeedRatio = r } : m).ToList(),
+            StringComparer.Ordinal);
     }
 
     /// <summary>Pure: the flat (member x partner) rows of the memberships query grouped per loop and structure.</summary>
@@ -100,22 +119,30 @@ public static class StructureEnvelope
         });
 
     /// <summary>The cplm.loop.structure value, sent for every loop: an empty memberships list (and a null normalMode) when the
-    /// loop is in no active confirmed structure, so a loop that leaves one is told so.</summary>
+    /// loop is in no active confirmed structure, so a loop that leaves one is told so. CHG-294: a CASCADE membership with a
+    /// known speed ratio ends with "speedRatio" (after partners); without one the membership is exactly as before.</summary>
     public static string StructureJson(string? normalMode, IReadOnlyList<Membership>? memberships) =>
         JsonSerializer.Serialize(new Dictionary<string, object?>
         {
             ["version"] = Version,
             ["normalMode"] = string.IsNullOrWhiteSpace(normalMode) ? null : normalMode.Trim().ToUpperInvariant(),
-            ["memberships"] = (memberships ?? Array.Empty<Membership>()).Select(m => new Dictionary<string, object?>
-            {
-                ["structureId"] = m.StructureId.ToString(),
-                ["kind"] = m.Kind,
-                ["role"] = m.Role,
-                ["outputDrives"] = m.OutputDrives,
-                ["validFrom"] = IsoUtc(m.ValidFrom),
-                ["partners"] = m.Partners.Select(p => new Dictionary<string, string> { ["loopId"] = p.LoopId, ["role"] = p.Role }).ToList(),
-            }).ToList(),
+            ["memberships"] = (memberships ?? Array.Empty<Membership>()).Select(MembershipJson).ToList(),
         });
+
+    private static Dictionary<string, object?> MembershipJson(Membership m)
+    {
+        var d = new Dictionary<string, object?>
+        {
+            ["structureId"] = m.StructureId.ToString(),
+            ["kind"] = m.Kind,
+            ["role"] = m.Role,
+            ["outputDrives"] = m.OutputDrives,
+            ["validFrom"] = IsoUtc(m.ValidFrom),
+            ["partners"] = m.Partners.Select(p => new Dictionary<string, string> { ["loopId"] = p.LoopId, ["role"] = p.Role }).ToList(),
+        };
+        if (m.SpeedRatio is { } r && m.Kind == CascadeKind) d["speedRatio"] = r.ToJsonObject();   // CHG-294
+        return d;
+    }
 
     public static Dictionary<string, string> StructureParameter(string? normalMode, IReadOnlyList<Membership>? memberships) => new()
     {

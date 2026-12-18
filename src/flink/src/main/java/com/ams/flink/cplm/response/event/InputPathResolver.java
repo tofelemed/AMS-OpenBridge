@@ -22,6 +22,10 @@ public final class InputPathResolver {
         String cp = commandPath == null ? "UNKNOWN" : commandPath;
         if (approvedTestRecord) return new Resolution(Path.EXOGENOUS_TEST, true, "APPROVED_TEST_RECORD");
         switch (cp) {
+            case "SLAVE_SP_WHILE_CLOSED":
+                // CHG-290 (loop types Phase 3, owner rule 18 Dec: master output range = slave SP range): while the cascade is
+                // closed the slave takes the master's OP as its set point, so the OP is the applied input of the outer model
+                return new Resolution(Path.SLAVE_SP_TO_PV, true, "MASTER_OP_IS_THE_SLAVE_SP_WHILE_CLOSED");
             case "OP_TO_SLAVE_SP":
                 return new Resolution(Path.SLAVE_SP_TO_PV, false, "CASCADE_MASTER_OP_IS_NOT_AN_APPLIED_INPUT");
             case "OP_TO_VALVE":

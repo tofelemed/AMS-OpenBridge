@@ -148,7 +148,25 @@ public final class CplmLoopStructureParser {
             reject(loopId, "PARTNERS_NOT_AN_ARRAY", ps.toString());
         }
         x.partners = partners.toArray(new CplmLoopStructure.Partner[0]);
+        speedRatio(x, m.get("speedRatio"));
         return x;
+    }
+
+    /**
+     * CHG-294 (loop types Phase 3): the membership's model-based speed ratio ({@code speedRatio}: value, state, reason, atMs),
+     * absent until cplm-api has a pair record for the structure. An unreadable value leaves the fields null (the Long job then
+     * keeps the integral-time proxy); never throws.
+     */
+    static void speedRatio(CplmLoopStructure.Membership x, JsonNode r) {
+        if (r == null || !r.isObject()) return;
+        String state = upper(r.get("state"));
+        if (state == null || !java.util.Arrays.asList("GOOD", "ACCEPTABLE", "POOR", "NOT_RESOLVABLE").contains(state)) return;
+        x.speedRatioState = state;
+        JsonNode v = r.get("value");
+        x.speedRatio = v != null && v.isNumber() && Double.isFinite(v.asDouble()) && v.asDouble() > 0 ? v.asDouble() : null;
+        x.speedRatioReason = text(r.get("reason"));
+        JsonNode at = r.get("atMs");
+        x.speedRatioAtMs = at != null && at.isNumber() ? at.asLong() : null;
     }
 
     /** The typed links of {@code cplm.loop.evidence}; empty when the value or its {@code links} is absent (an older cplm-api). */

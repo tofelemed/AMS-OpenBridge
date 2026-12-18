@@ -6,7 +6,7 @@ namespace Traverse.CplmApi.Services;
 
 /// <summary>What one sweep did; every count is rows.</summary>
 public sealed record SweepResult(int Promoted, int TransientPurged, int Expired, int ChunksDeleted, int Purged, int ResponsePurged,
-    int ResponseModelsPurged = 0, int ResponseChartsKept = 0, int ResponseChartsDeleted = 0);
+    int ResponseModelsPurged = 0, int ResponseChartsKept = 0, int ResponseChartsDeleted = 0, int CascadePairsPurged = 0);
 
 /// <summary>
 /// v2.5 Task 1G.5 (spec v6 §1.6 retention; NR-060) + CHG-033: evidence is retained by RECORD CLASS.
@@ -58,9 +58,9 @@ public sealed class EvidenceRetentionSweeper : BackgroundService
             try
             {
                 var r = await SweepOnceAsync(_db, stoppingToken, _expiredGraceDays, 20_000, _transientHours, _transientBudgetBytes);
-                if (r.Promoted + r.TransientPurged + r.Expired + r.Purged + r.ResponsePurged + r.ResponseModelsPurged + r.ResponseChartsKept + r.ResponseChartsDeleted > 0)
-                    _logger.LogInformation("Evidence retention: {Promoted} promoted to EPISODE, {Transient} TRANSIENT deleted, {Expired} expired, {Chunks} chunk(s) deleted, {Purged} purged, {Response} response event(s) and {Models} unreviewed model(s) purged, {ChartsKept} response chart(s) kept, {ChartsDeleted} orphaned or over-cap response chart(s) deleted",
-                        r.Promoted, r.TransientPurged, r.Expired, r.ChunksDeleted, r.Purged, r.ResponsePurged, r.ResponseModelsPurged, r.ResponseChartsKept, r.ResponseChartsDeleted);
+                if (r.Promoted + r.TransientPurged + r.Expired + r.Purged + r.ResponsePurged + r.ResponseModelsPurged + r.ResponseChartsKept + r.ResponseChartsDeleted + r.CascadePairsPurged > 0)
+                    _logger.LogInformation("Evidence retention: {Promoted} promoted to EPISODE, {Transient} TRANSIENT deleted, {Expired} expired, {Chunks} chunk(s) deleted, {Purged} purged, {Response} response event(s) and {Models} unreviewed model(s) purged, {ChartsKept} response chart(s) kept, {ChartsDeleted} orphaned or over-cap response chart(s) deleted, {Pairs} cascade pair record(s) purged",
+                        r.Promoted, r.TransientPurged, r.Expired, r.ChunksDeleted, r.Purged, r.ResponsePurged, r.ResponseModelsPurged, r.ResponseChartsKept, r.ResponseChartsDeleted, r.CascadePairsPurged);
             }
             catch (Exception ex) { _logger.LogWarning(ex, "Evidence retention sweep failed; will retry next interval"); }
             try { await Task.Delay(_interval, stoppingToken); } catch (OperationCanceledException) { return; }
@@ -101,7 +101,7 @@ public sealed class EvidenceRetentionSweeper : BackgroundService
         //    CHG-091: unreviewed models first (that unpins their events), then the events, then CENSORED by its own row.
         //    CHG-105: the event purge takes its RESPONSE charts with it; then orphans, then the class's byte cap.
         //    CHG-199: then the accepted events' charts older than row RESPONSE_CHARTS days (no row = with the event).
-        int responsePurged = 0, modelsPurged = 0, chartsDeleted = 0;
+        int responsePurged = 0, modelsPurged = 0, chartsDeleted = 0, pairsPurged = 0;
         int? responseDays, censoredDays, chartDays;
         long? responseMaxBytes;
         await using (var conn = await db.OpenConnectionAsync(ct))
@@ -117,10 +117,12 @@ public sealed class EvidenceRetentionSweeper : BackgroundService
             modelsPurged = await ResponseRetention.PurgeModelsAsync(db, rd, 2_000, ct);
             responsePurged = await ResponseRetention.PurgeAsync(db, rd, 5_000, ct);
             chartsDeleted = await ResponseEvidenceRetention.PurgeOrphansAsync(db, rd, 5_000, ct);
+            // CHG-293: the cascade pair records with the RESPONSE days, the newest of each structure always kept
+            pairsPurged = await Structures.CascadePairStore.PurgeAsync(db, rd, 5_000, ct);
         }
         if (censoredDays is { } cd) responsePurged += await ResponseRetention.PurgeAsync(db, cd, 5_000, ct, censoredOnly: true);
         chartsDeleted += await ResponseEvidenceRetention.PurgeAgedChartsAsync(db, chartDays, 5_000, ct);
         if (responseMaxBytes is { } cap) chartsDeleted += await ResponseEvidenceRetention.TrimOverBudgetAsync(db, cap, 2_000, ct);
-        return new SweepResult(promoted, transient, expired, chunks, purged, responsePurged, modelsPurged, chartsKept, chartsDeleted);
+        return new SweepResult(promoted, transient, expired, chunks, purged, responsePurged, modelsPurged, chartsKept, chartsDeleted, pairsPurged);
     }
 }

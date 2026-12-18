@@ -41,6 +41,8 @@ public class PairAssessment implements Serializable {
     public String speedRatioState = "NOT_RESOLVABLE";
     public double speedRatio = Double.NaN;
     public String speedRatioBasis = "INTEGRAL_TIME";
+    /** CHG-294: the model-based ratio's state and reason when the envelope carried one (null = no pair record yet). */
+    public String speedRatioModelState, speedRatioModelReason;
     public boolean slaveLimited;
     public double slaveLimitedShare = Double.NaN;
     public double masterPeriodS = Double.NaN;
@@ -113,6 +115,10 @@ public class PairAssessment implements Serializable {
         o.put("speed_ratio_state", speedRatioState);
         num(o, "speed_ratio", speedRatio);
         o.put("speed_ratio_basis", speedRatioBasis);
+        if (speedRatioModelState != null) {                       // CHG-294: only once a pair record exists
+            o.put("speed_ratio_model_state", speedRatioModelState);
+            o.put("speed_ratio_model_reason", speedRatioModelReason);
+        }
         o.put("slave_limited", slaveLimited);
         num(o, "slave_limited_share", slaveLimitedShare);
         num(o, "master_period_s", masterPeriodS);
@@ -170,6 +176,10 @@ public class PairAssessment implements Serializable {
         p.speedRatioState = n.path("speed_ratio_state").asText("NOT_RESOLVABLE");
         p.speedRatio = num(n, "speed_ratio");
         p.speedRatioBasis = n.path("speed_ratio_basis").asText("INTEGRAL_TIME");
+        if (n.path("speed_ratio_model_state").isTextual()) {
+            p.speedRatioModelState = n.path("speed_ratio_model_state").asText();
+            p.speedRatioModelReason = n.path("speed_ratio_model_reason").isTextual() ? n.path("speed_ratio_model_reason").asText() : null;
+        }
         p.slaveLimited = n.path("slave_limited").asBoolean(false);
         p.slaveLimitedShare = num(n, "slave_limited_share");
         p.masterPeriodS = num(n, "master_period_s");

@@ -1,6 +1,7 @@
 package com.ams.flink.cplm.response;
 
 import com.ams.flink.cplm.CplmNormalizedSample;
+import com.ams.flink.cplm.response.cascade.RoleInput;
 import com.ams.flink.cplm.response.event.CaptureStateMachine;
 import com.ams.flink.cplm.response.event.EventType;
 import com.ams.flink.cplm.response.event.InputPathResolver;
@@ -115,6 +116,14 @@ public final class ResponseCapture implements Serializable {
         return closeLast();
     }
 
+    /** CHG-290: the open event (if any) is censored CONTEXT_CHANGED and closed - its loop's cascade role changed under it. */
+    public List<Closed> onContextChanged(double atS) {
+        if (machine.open() == null) return Collections.emptyList();
+        machine.onBindingOrConfigChange(atS);
+        guards.reset();
+        return closeLast();
+    }
+
     public void setCommandPath(String commandPath) { this.commandPath = commandPath == null ? "UNKNOWN" : commandPath; }
 
     /** Called when the loop's PV instrument becomes INELIGIBLE / recovers (from the health context stream). */
@@ -133,11 +142,21 @@ public final class ResponseCapture implements Serializable {
      * input, otherwise OP is (spec §2.3, §2.7).
      */
     public List<Closed> onSample(CplmNormalizedSample s, boolean vpUsable) {
+        return onSample(s, vpUsable, null);
+    }
+
+    /**
+     * CHG-290 (loop types Phase 3): one sample of a cascade member, entering the capture by its role ({@link RoleInput}: when
+     * it counts for capture, the master's OP as the applied input, the slave's remote set-point steps, the master's
+     * CASCADE_NOT_CLOSED censor, the command path). {@code role} null = the standalone rule, exactly as before.
+     */
+    public List<Closed> onSample(CplmNormalizedSample s, boolean vpUsable, RoleInput role) {
         double tS = s.eventTsMs / 1000.0;
-        // owner decision 22 Nov 2026: capture only in the job's capture modes (default AUT); CAS is the next phase
-        boolean auto = cfg.capturesIn(s.mode);
+        // owner decision 22 Nov 2026: capture only in the job's capture modes (default AUT); a cascade member by its role
+        boolean auto = role == null ? cfg.capturesIn(s.mode) : role.capture;
+        if (role != null && role.commandPath != null) commandPath = role.commandPath;
         boolean good = s.isGoodQuality() && Double.isFinite(s.pv) && Double.isFinite(s.sp) && Double.isFinite(s.op);
-        boolean vpMapped = vpUsable && s.vp != null && Double.isFinite(s.vp);
+        boolean vpMapped = (role == null || !role.forceOp) && vpUsable && s.vp != null && Double.isFinite(s.vp);
         double uApplied = vpMapped ? s.vp : s.op;
         List<Closed> closed = new ArrayList<>();
         // A re-delivered sample (same event time) or a late one (earlier time) is not a new observation on the
@@ -163,7 +182,7 @@ public final class ResponseCapture implements Serializable {
                 machine.onSourceGap(lastTs);
                 closed.addAll(closeLast());
             } else if (lastMode != null && auto != "AUT".equals(lastMode) && !auto) {
-                machine.onModeTransfer(tS);
+                if (role != null && role.cascadeLeave) machine.onCascadeNotClosed(tS); else machine.onModeTransfer(tS);
                 closed.addAll(closeLast());
             }
         }
@@ -182,7 +201,7 @@ public final class ResponseCapture implements Serializable {
         if (healthIneligible) return closed;
 
         if (machine.open() == null) {
-            if (auto && good) closed.addAll(detect(vpMapped, tS));               // no authority, no capture (spec §2.4)
+            if (auto && good) closed.addAll(detect(vpMapped, tS, role != null && role.remoteReference));               // no authority, no capture (spec §2.4)
         } else {
             // NR-007 (lab finding: the streaming capture never looked for a second step while one was open, so an interrupted
             // step read COMPLETE): a sustained change of the open event's driving signal supersedes it - the first event is
@@ -233,7 +252,7 @@ public final class ResponseCapture implements Serializable {
         double now = isReference ? sp : uApplied;
         if (Double.isNaN(now)) return false;
         // CHG-204: a reference event's signal is in PV units (the loop-scaled floor); an input test's is in % (unchanged)
-        double threshold = isReference ? ResponseScale.of(cfg).refStepFloorEu() : inputStepFloorEu();
+        double threshold = isReference ? ResponseScale.of(cfg).refStepFloorEu() : CaptureDetectorSettings.inputStepFloorEu(cfg);
         // the signal's level after the LAST change of the open event (its post amplitude, or the newest carried change)
         double level = open.postAmplitude;
         if (!open.inputSequence.isEmpty()) level = open.inputSequence.get(open.inputSequence.size() - 1)[1];
@@ -253,7 +272,7 @@ public final class ResponseCapture implements Serializable {
         return true;
     }
 
-    private List<Closed> detect(boolean vpMapped, double nowS) {
+    private List<Closed> detect(boolean vpMapped, double nowS, boolean remoteReference) {
         int n = ring.size();
         if (n < 4) return Collections.emptyList();
         int from = 0;
@@ -269,16 +288,16 @@ public final class ResponseCapture implements Serializable {
             u[i] = row[3];
             valid[i] = row[4] > 0 && row[5] > 0;
         }
-        ResponseEventDetector.Candidate ref = ResponseEventDetector.detect(t, sp, valid, referenceDetectorSettings());
+        ResponseEventDetector.Candidate ref = ResponseEventDetector.detect(t, sp, valid, CaptureDetectorSettings.reference(cfg));
         if (ref != null && alreadyCaptured(t[ref.index])) ref = null;
-        ResponseEventDetector.Candidate inp = ref == null ? ResponseEventDetector.detect(t, u, valid, inputDetectorSettings()) : null;
+        ResponseEventDetector.Candidate inp = ref == null ? ResponseEventDetector.detect(t, u, valid, CaptureDetectorSettings.input(cfg)) : null;
         if (inp != null && alreadyCaptured(t[inp.index])) inp = null;
         ResponseEventDetector.Candidate c = ref != null ? ref : inp;
         if (c == null) return Collections.emptyList();
         boolean isReference = ref != null;
         double t0 = t[c.index];
-        EventType type = isReference ? (c.type == EventType.RAMP_TRACKING ? EventType.RAMP_TRACKING : EventType.SERVO_STEP)
-                : EventType.INPUT_TEST;
+        EventType type = isReference ? (c.type == EventType.RAMP_TRACKING ? EventType.RAMP_TRACKING
+                : remoteReference ? EventType.CASCADE_SP_STEP : EventType.SERVO_STEP) : EventType.INPUT_TEST;   // CHG-290: a slave in CAS
         String pathId = InputPathResolver.resolve(commandPath, vpMapped, false).path.name();
         double pre = isReference ? sp[c.index - 1] : u[c.index - 1];
         double post = isReference ? sp[c.index] : u[c.index];
@@ -446,34 +465,5 @@ public final class ResponseCapture implements Serializable {
 
     private void evict(double nowS) {
         while (!ring.isEmpty() && nowS - ring.get(0)[0] > retainedS) ring.remove(0);
-    }
-
-    /** The applied-input step floor: the input is in %, so it is the configured floor on the fallback span, whatever the PV range. */
-    private double inputStepFloorEu() {
-        return Math.max(cfg.stepMinInputEu, cfg.stepMinSpanFraction * cfg.fallbackSpanEu);
-    }
-
-    /** Applied-input (OP / VP) events: today's settings, on the fallback span. */
-    private ResponseEventDetector.Settings inputDetectorSettings() {
-        ResponseEventDetector.Settings s = new ResponseEventDetector.Settings();
-        s.stepMinInputEu = cfg.stepMinInputEu;
-        s.stepMinSpanFraction = cfg.stepMinSpanFraction;
-        s.span = cfg.fallbackSpanEu;
-        s.noiseMultiplier = cfg.noiseMultiplier;
-        s.preSupportS = cfg.preSupportS;
-        s.eventDwellS = cfg.eventDwellS;
-        s.rampMinSlopeEuPerS = cfg.rampMinSlopeEuPerS;
-        s.rampMinDurationS = cfg.rampMinDurationS;
-        return s;
-    }
-
-    /** CHG-204: reference (SP) events, in PV units: the loop's span, and the floor and ramp slope scaled with it. */
-    private ResponseEventDetector.Settings referenceDetectorSettings() {
-        ResponseScale scale = ResponseScale.of(cfg);
-        ResponseEventDetector.Settings s = inputDetectorSettings();
-        s.stepMinInputEu = scale.refStepFloorEu();
-        s.span = scale.spanDeclared() ? cfg.pvSpanEu : cfg.fallbackSpanEu;
-        s.rampMinSlopeEuPerS = scale.rampMinSlopeEuPerS();
-        return s;
     }
 }

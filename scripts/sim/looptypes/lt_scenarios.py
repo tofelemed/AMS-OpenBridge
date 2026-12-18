@@ -106,19 +106,25 @@ SCENARIOS = [
     # cascade
     _cascade("cascade-closed", "Cascade closed, healthy (slave CAS, master AUT)", [],
              "Cascade state Closed; both loops judged; no pair findings",
-             p3="Inner and outer response separate; speed ratio well above 3"),
+             p3="Master set-point steps give outer events (path SLAVE_SP_TO_PV) with both modes stored; slave events inner; "
+                "pair record with the speed ratio from the two models well above 3 (GET /structures/{id}/response)"),
     _cascade("cascade-open", "Slave put in AUT: cascade open, master drops to IMAN and tracks the slave SP",
              [(60, mode(S, "AUT"))],
              "Cascade state Open; master 'waiting for slave' (not judged); slave 'not in normal mode'",
+             p3="A master event open at the change is censored CASCADE_NOT_CLOSED; no master events while open; the slave is "
+                "captured in AUT as before, its events store partner mode IMAN",
              p4="'Cascade open' KPI counts the open time; one event for the pair, not two",
              p1="Slave MODE 1, master MODE 4 from the change; master OP equals the slave SP (in %); results as today"),
     _cascade("cascade-slave-man", "Slave put in MAN: cascade open, one problem (the slave's)",
              [(60, mode(S, "MAN"))],
              "Cascade state 'Open, slave in manual'; one problem, the slave's; master not blamed",
+             p3="No response events on either loop while the slave is in MAN (master not closed, slave not automatic)",
              p1="Slave MODE 2, master MODE 4 from the change; results as today"),
     _cascade("cascade-master-man", "Master put in MAN, slave stays in CAS and follows the operator's value",
              [(60, mode(M, "MAN")), (240, lambda p: setattr(p[M], "op_manual", p[M].op + 5.0))],
              "Cascade state 'Master in manual'; slave judged as following; master shown as in manual",
+             p3="No master events (not in automatic); the slave's set-point step at 4 min is a CASCADE_SP_STEP (reference "
+                "REMOTE, partner mode MAN)",
              p1="Master MODE 2, slave MODE 3; slave SP steps with the operator's output at 4 min; results as today"),
     _cascade("cascade-slave-sticky", "Sticking slave valve (stick band 4 %, slip 2 %)",
              [(60, stiction(S, 4.0, 2.0))],

@@ -8,6 +8,12 @@ import com.ams.flink.cplm.CplmNormalizedSample;
 import com.ams.flink.cplm.contract.CplmTopics;
 import com.ams.flink.cplm.evidence.EvidenceArtifact;
 import com.ams.flink.cplm.evidence.EvidenceKafkaRecords;
+import com.ams.flink.cplm.response.cascade.CascadePartnerFanout;
+import com.ams.flink.cplm.response.cascade.CascadeResponseContext;
+import com.ams.flink.cplm.response.cascade.CascadeResponseStep;
+import com.ams.flink.cplm.response.cascade.PairModelNote;
+import com.ams.flink.cplm.response.cascade.PairResponseFunction;
+import com.ams.flink.cplm.response.cascade.PartnerTrack;
 import com.ams.flink.cplm.response.controller.ControllerSnapshot;
 import com.ams.flink.cplm.response.metrics.EventDataset;
 import com.ams.flink.cplm.response.model.ModelFamily;
@@ -52,14 +58,25 @@ public final class CplmResponseAnalysisJob {
         configureCheckpointing(env);
 
         DataStream<CplmNormalizedSample> normalized = CplmIngestPipeline.build(env, cfg, "cplm-response-source");
+        // CHG-290 (loop types Phase 3): a cascade member's samples also reach its partner's key (a loop in no cascade passes
+        // through as it is), so the master sees the slave's mode and the slave the master's
         SingleOutputStreamOperator<String> results = normalized
-                .keyBy(s -> s.loopId)
+                .flatMap(new CascadePartnerFanout())
+                .name("cplm-response-partner-fanout")
+                .uid("cplm-response-partner-fanout")
+                .keyBy(CascadePartnerFanout::key)
                 .process(new ResponseProcessFunction(rcfg, purpose, analysisRunId))
                 .name("cplm-response-capture-evaluate")
                 .uid("cplm-response-capture-evaluate");
+        // CHG-292: the pair stage - each cascade's two models, the model-based speed ratio - next to the results
+        DataStream<String> pairs = results.getSideOutput(ResponseProcessFunction.PAIR_NOTES)
+                .keyBy(n -> n.structureId)
+                .process(new PairResponseFunction())
+                .name("cplm-response-cascade-pair")
+                .uid("cplm-response-cascade-pair");
 
         CplmKafkaSink.attachKeyed(results.getSideOutput(ResponseProcessFunction.EVIDENCE), cfg, evidenceTopic, "cplm-response-evidence-sink", EvidenceKafkaRecords.KEY_FIELD);
-        CplmKafkaSink.attachKeyed(results, cfg, resultsTopic, "cplm-response-sink", "loop_id");
+        CplmKafkaSink.attachKeyed(results.union(pairs), cfg, resultsTopic, "cplm-response-sink", "loop_id");
         // v2.5 (3A.2): announce what this job can be configured with (readable property ids, catalogue hash,
         // compiled capacity) on the gate-config ACK topic at every start - capability from the RUNNING job
         com.ams.flink.cplm.config.CapabilityRecord.announce(env, cfg, cfg.jobName, args);
@@ -80,12 +97,18 @@ public final class CplmResponseAnalysisJob {
         private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(ResponseProcessFunction.class);
         static final OutputTag<String> EVIDENCE = new OutputTag<String>("cplm-response-evidence") {
         };
+        /** CHG-292: the models of cascade members, for the pair stage. */
+        static final OutputTag<PairModelNote> PAIR_NOTES = new OutputTag<PairModelNote>("cplm-response-cascade-notes") {
+        };
         private static final ObjectMapper MAPPER = new ObjectMapper();
         private final ResponseJobConfig cfg;
         private final String purpose, analysisRunId;
         private transient ValueState<ResponseCapture> capture;
         private transient ValueState<EventDataset> holdout;
         private transient ValueState<Double> holdoutU0;
+        // CHG-290 / CHG-291 (loop types Phase 3): written only for a cascade member - a standalone loop never has either
+        private transient ValueState<PartnerTrack> partner;
+        private transient ValueState<CascadeResponseContext> cascadeContext;
         private transient ResponseEvaluator evaluator;
         private transient java.util.Map<String, ResponseEvaluator> bundleEvaluators;
         // review I1/I2 (2026-09-25): what the capture dropped, and how often a loop's capture had to be reset
@@ -102,6 +125,9 @@ public final class CplmResponseAnalysisJob {
             capture = getRuntimeContext().getState(new ValueStateDescriptor<>("responseCapture", TypeInformation.of(ResponseCapture.class)));
             holdout = getRuntimeContext().getState(new ValueStateDescriptor<>("responseHoldout", TypeInformation.of(EventDataset.class)));
             holdoutU0 = getRuntimeContext().getState(new ValueStateDescriptor<>("responseHoldoutU0", Double.class));
+            partner = getRuntimeContext().getState(new ValueStateDescriptor<>("responseCascadePartner", TypeInformation.of(PartnerTrack.class)));
+            cascadeContext = getRuntimeContext().getState(new ValueStateDescriptor<>("responseCascadeContext",
+                    TypeInformation.of(CascadeResponseContext.class)));
             evaluator = new ResponseEvaluator(cfg);
             org.apache.flink.metrics.MetricGroup mg = getRuntimeContext().getMetricGroup();
             droppedDuplicate = mg.counter("response_samples_dropped_duplicate");
@@ -147,15 +173,29 @@ public final class CplmResponseAnalysisJob {
 
         @Override
         public void processElement(CplmNormalizedSample s, Context ctx, Collector<String> out) throws Exception {
+            if (s.peerOfLoopId != null) {                                       // CHG-290: a cascade partner's sample
+                PartnerTrack t = partner.value();
+                if (t == null) t = new PartnerTrack();
+                t.add(s);
+                partner.update(t);
+                return;
+            }
             ResponseCapture c = captureFor(s, capture.value());
             ResponseJobConfig cfg = c.config();
             // VP is the applied input only while it is evidence: a held positioner value past vp_max_age_s
             // is not (spec §2.7) - presence alone froze u_applied on the lab and hid every OP step
             boolean vpUsable = s.vpEligible(cfg.vpMaxAgeS);
             long dup0 = c.droppedDuplicate, late0 = c.droppedLate;
-            java.util.List<ResponseCapture.Closed> closedNow;
+            java.util.List<CascadeResponseStep.Stamped> closedNow;
+            CascadeResponseContext cc = cascadeContext.value();
+            boolean member = CascadeResponseStep.applies(s, cc);
             try {
-                closedNow = c.onSample(s, vpUsable);
+                if (!member) {
+                    closedNow = CascadeResponseStep.unstamped(c.onSample(s, vpUsable));        // a standalone loop: as before
+                } else {
+                    if (cc == null) cc = new CascadeResponseContext();
+                    closedNow = CascadeResponseStep.onSample(c, s, vpUsable, partner.value(), cc, cfg);
+                }
             } catch (IllegalArgumentException | IllegalStateException poisoned) {
                 // A deterministic exception from this loop's capture state must not become the engine's: with the
                 // default restart strategy it restarted every second for an hour on the lab (2026-09-25) and starved the
@@ -167,8 +207,17 @@ public final class CplmResponseAnalysisJob {
             }
             if (c.droppedDuplicate > dup0) droppedDuplicate.inc(c.droppedDuplicate - dup0);
             if (c.droppedLate > late0) droppedLate.inc(c.droppedLate - late0);
+            if (member) {
+                if (cc.signature == null) {                                     // left its cascade: back to the standalone path
+                    cascadeContext.clear();
+                    partner.clear();
+                } else {
+                    cascadeContext.update(cc);
+                }
+            }
             ResponseEvaluator evaluator = closedNow.isEmpty() ? null : evaluatorFor(cfg);   // the settings hash only when a capture closed
-            for (ResponseCapture.Closed closed : closedNow) {
+            for (CascadeResponseStep.Stamped stamped : closedNow) {
+                ResponseCapture.Closed closed = stamped.closed;
                 ModelFamily family = familyFor(s);
                 // CHG-212: the tuning in force at the event's step (CENTUM P / I / D over MQTT); unknown until the plant publishes it
                 com.ams.flink.cplm.response.controller.CentumTuning tuning = com.ams.flink.cplm.response.controller.CentumTuning.of(closed.tuningAtT0, cfg);
@@ -176,6 +225,11 @@ public final class CplmResponseAnalysisJob {
                 ResponseEvaluator.Outcome o = evaluator.evaluate(closed, family, holdout.value(), holdoutU0.value() == null ? 0 : holdoutU0.value(),
                         controller, ctx.timerService().currentProcessingTime(), purpose, analysisRunId, 0);
                 withTuning(o.result, tuning, MAPPER);
+                if (stamped.cascade != null) {                                  // CHG-291 / CHG-292: a cascade member's event
+                    o.result.cascade = stamped.cascade;
+                    PairModelNote note = PairModelNote.of(o.result, stamped.structureId, stamped.role, stamped.partnerLoopId);
+                    if (note != null) ctx.output(PAIR_NOTES, note);
+                }
                 out.collect(o.result.toJson());
                 for (EvidenceArtifact a : o.artifacts) {
                     for (String record : EvidenceKafkaRecords.records(a, MAPPER, o.result.emittedAtMs)) ctx.output(EVIDENCE, record);
