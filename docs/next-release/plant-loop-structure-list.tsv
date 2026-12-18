@@ -1,0 +1,159 @@
+sr	loop	priority	description	loop_type	template	master_slave	unit	controller	comments
+1	FIC30701	C	WASTE HEX to D-3043	Flow	Standalone		300	FCS0101
+2	FIC80104	C	LPC from 50P-8001A/B	Flow	Standalone		800	FCS0101
+3	FIC80103	C	LPC from 50P-8001A/B	Flow	Standalone		800	FCS0101
+4	FIC10401	A	Press.hexane to 50R-1021	Flow	Standalone		100	FCS0101
+5	FIC10402	A	Motherliquor to 50R-1021	Flow	Standalone		100	FCS0101
+6	FIC10501	A	Press. Hex. to 50R-1022	Flow	Standalone		100	FCS0101
+7	FIC10502	A	Mother liq. to 50R-1022	Flow	Standalone		100	FCS0101
+8	FIC10303А	A	Activator to 50R-1021/22	Flow	Standalone		100	FCS0101
+9	FIC10303B	A	Activator to 50R-1021/22	Flow	Standalone		100	FCS0101
+10	FIC10513	B	Waste gas 50R-1022	Flow	CAS	Slave	100	FCS0101	Master/Slave info ?
+11	FIC10710	A	Suspension fr. 50E-1023	Flow	CAS	Slave	100	FCS0101	Master/Slave info ?
+12	FIC10301	A	Catalyst to 50R-1021/22	Flow	Standalone		100	FCS0101
+13	FIC10302	A	Catalyst to 50R-1021/22	Flow	Standalone		100	FCS0101
+14	FIC10405	A	Hydrogen to 50R-1021	Flow	CAS	Slave	100	FCS0101	Master/Slave info ?
+15	FIC10406	A	Hydrogen to 50R-1021	Flow	CAS	Slave	100	FCS0101	Master/Slave info ?
+16	FIC10505	A	Hydrogen to 50R-1022	Flow	CAS	Slave	100	FCS0101	Master/Slave info ?
+17	FIC10506	A	Hydrogen to 50R-1022	Flow	CAS	Slave	100	FCS0101	Master/Slave info ?
+18	FIC10509	A	Ethylene to 50R-1022	Flow	Standalone		100	FCS0101
+19	FIC10409	A	Ethylene to 50R-1021	Flow	Standalone		100	FCS0101
+20	FIC10503	A	Butene to 50R-1022	Flow	CAS	Slave	100	FCS0101	Master/Slave info ?
+21	FIC10504	A	Butene to 50R-1022	Flow	Standalone		100	FCS0101
+22	FIC10403	A	Butene to 50R-1021	Flow	CAS	Slave	100	FCS0101	Master/Slave info ?
+23	FIC10404	A	Butene to 50R-1021	Flow	CAS	Slave	100	FCS0101	Master/Slave info ?
+24	FIC30303_TSW	C	Tracking    FIC30303	Flow	SPLIT		300	FCS0102
+25	FIC30501	C	MLH to 50T-3031	Flow	Standalone		300	FCS0102
+26	FIC30102	B	MLL from 50D-3011	Flow	Standalone		300	FCS0102
+27	FIC20404	C	Mother Liq. fr. 50E-2022	Flow	Standalone		200	FCS0102
+28	FIC20301	B	Drying gas to 50DR-2021	Flow	Standalone		200	FCS0102
+29	FIC20209	B	Hexane to 50R-1021/1022	Flow	Standalone		200	FCS0102
+30	FIC30502	C	HXH to 50E-3031	Flow	Standalone		300	FCS0102
+31	FIC30303	C		Flow	SPLIT		300	FCS0104
+32	FIC60210SVSET	B	Set SV from Homogenize	Flow	CAS	??	600	FCS0103	Master/Slave info ?
+33	FIC50201	B	Dosing scale 50W-5001	Flow	CAS	Slave	500	FCS0103	Master/Slave info ?
+34	FIC60210	B	Dosing scale 50W-6001	Flow	CAS	Slave	600	FCS0103	Master/Slave info ?
+35	LIC80102	B	Level 50D-8001	Level	Standalone		800	FCS0101
+36	LIC10704	C	Level control 50GH-1021	Level	SPLIT		100	FCS0101
+37	LIC10719	C	Level 50D-1029	Level	Standalone		100	FCS0101
+38	LIC10401	A	Level control 50R-1021	Level	Standalone		100	FCS0101
+39	LIC10404	B	Level control 50D-1022	Level	Standalone		100	FCS0101
+40	LIC10601	B	Level control 50R-1023	Level	Standalone		100	FCS0101
+41	LIC10501	A	Level control 50R-1022	Level	Standalone		100	FCS0101
+42	LIC30608	C	Level 50D-3043	Level	Standalone		300	FCS0102
+43	LIC30601	C	Level 50D-3043	Level	Standalone		300	FCS0102
+44	LIC30501	D	Level 50D-3031	Level	Standalone		300	FCS0102
+45	LIC30307	D	Level 50D-3021	Level	Standalone		300	FCS0102
+46	LIC30310	D	Level 50E-3021	Level	Standalone		300	FCS0102
+47	LIC30302	D	CWR from 50E-3021	Level	Standalone		300	FCS0102
+48	LIC30206	D	Level 50D-3014	Level	Standalone		300	FCS0102
+49	LIC30101	C	Level 50D-3011	Level	CAS	Master	300	FCS0102	Master/Slave info ?
+50	LIC30104	C	Level 50D-3013	Level	Standalone		300	FCS0102
+51	LIC30103	C	Level 50T-3011	Level	Standalone		300	FCS0102
+52	LIC30102	C	Level 50D-3012	Level	SPLIT		300	FCS0102
+53	LIC20601	C	50E-2041	Level	CAS	Slave	200	FCS0102	Master/Slave info ?
+54	LIC20602	C	50D-2041	Level	Standalone		200	FCS0102
+55	LIC20402	C	50E-2022	Level	CAS	Slave	200	FCS0102	Master/Slave info ?
+56	LIC20401	C	50T-2021	Level	Standalone		200	FCS0102
+57	LIC20202	C	Hexane level in 50D-2011	Level	Standalone		200	FCS0102
+58	LIC20541	B	50GH-2031	Level	Standalone		200	FCS0102
+59	LIC50303	C		Level	Standalone		500	FCS0103
+60	LIC30320	C		Level	Standalone		300	FCS0104
+61	PIC80142	C	HP steam to 50D-8002	Pressure	Standalone		800	FCS0101
+62	PIC80143	C	HP steam to 50D-8003	Pressure	Standalone		800	FCS0101
+63	PIC80150	C	LPS to 50DR2021	Pressure	SPLIT		200	FCS0101
+64	PIC80105	C	MP steam(cook) to header	Pressure	Standalone		800	FCS0101
+65	PIC80140	C	HP steam to 50D-8005	Pressure	Standalone		800	FCS0101
+66	PIC80141	C	HP steam to 50D-8004	Pressure	Standalone		800	FCS0101
+67	PIC80103	C	HP condens. fr. 50P-8001	Pressure	Standalone		800	FCS0101
+68	PIC10704	C	PRESSUR FLARE LINE	Pressure	Standalone		100	FCS0101
+69	PIC10703	C	Pressure contr. 50D-1021	Pressure	SPLIT		100	FCS0101
+70	PIC10603	C	Waste gas from 50R-1023	Pressure	Standalone		100	FCS0101
+71	PIC10323	C	Pressure cont. 50D-1015A	Pressure	SPLIT		100	FCS0101
+72	PIC10320	C	Pressure cont. 50D-1015B	Pressure	SPLIT		100	FCS0101
+73	PIC10201C	C	Pressure cont. 50D-1013C	Pressure	SPLIT		100	FCS0101
+74	PIC10201B	C	Pressure cont. 50D-1013B	Pressure	SPLIT		100	FCS0101
+75	PIC10101	D	Pressure contr. 50R-1011	Pressure	SPLIT		100	FCS0101
+76	PIC10116	C	Pressure control MPS	Pressure	Standalone		100	FCS0101
+77	PIC10104	C	Heat system 50R-1011	Pressure	Standalone		100	FCS0101
+78	PIC00551	D	Natural Gas press.contr.	Pressure	Standalone		FIELD DEVICES HD	FCS0101
+79	PIC00521	D	LP Nitrogen press.contr.	Pressure	Standalone		FIELD DEVICES HD	FCS0101
+80	PIC00605	B	Ethylene press.contr.	Pressure	Standalone		FIELD DEVICES HD	FCS0101
+81	PIC00609	B	Hydrogen press.contr.	Pressure	Standalone		FIELD DEVICES HD	FCS0101
+82	PIC00610	B	Butene press.contr.	Pressure	Standalone		100	FCS0101
+83	PIC00620	C	Propylene press.contr.	Pressure	Standalone		FIELD DEVICES HD	FCS0101
+84	PIC40202	D	D-4021 ATE storage vess.	Pressure	SPLIT		400	FCS0102
+85	PIC40201	D	D-4022 TIC storage vess.	Pressure	SPLIT		400	FCS0102
+86	PIC40101	D	TK4011 destilled Hexane	Pressure	Standalone		400	FCS0102
+87	PIC30307	C	MPS to 50EV3021	Pressure	SPLIT		300	FCS0102
+88	PIC30305	D	Level 50E-3021	Pressure	Standalone		300	FCS0102
+89	PIC30325	D	MPS to EV3022	Pressure	CAS	Slave	300	FCS0102	Master/Slave info ?
+90	PIC30204	D	Pressure 50TK3041	Pressure	Standalone		300	FCS0102
+91	PIC30104	C	Pressure 50EV3011	Pressure	CAS	Slave	300	FCS0102	Master/Slave info ?
+92	PIC30108	D	Pressure 50T-3011	Pressure	SPLIT		300	FCS0102
+93	PIC30102	D	Pressure 50D-3011	Pressure	SPLIT		300	FCS0102
+94	PIC20603	C	Nitr. Blanket. 50D-2041	Pressure	SPLIT		200	FCS0102
+95	PIC20501	D	50SI-2031 / 50SI-2032	Pressure	Standalone		200	FCS0102
+96	PIC20406	C	Drying gas from 50T-2021	Pressure	SPLIT		200	FCS0102
+97	PIC20317	D	50FT-2021	Pressure	Standalone		200	FCS0102
+98	PIC20204	C	Waste gas from D-2011	Pressure	SPLIT		200	FCS0102
+99	PIC20120	C	Waste gas to 50BL-2022	Pressure	Standalone		200	FCS0102
+100	PIC30306	D	LPS to 50EV3021	Pressure	Standalone		300	FCS0102
+101	PIC60251	D	Air control unit BW6005	Pressure	Standalone		600	FCS0103
+102	PIC50306	D	Air control unit BW5003	Pressure	Standalone		500	FCS0103
+103	PIC50216	D	Pressure 50MX5001	Pressure	Standalone		500	FCS0103
+104	PIC50206	D	Pressure 50FT5003	Pressure	Standalone		500	FCS0103
+105	PIC51208	D	Polymer pressure	Pressure	Standalone		500	FCS0103
+106	PIC30323	D		Pressure	Standalone		300	FCS0104
+107	PIC30322	D		Pressure	Standalone		300	FCS0104
+108	TIC80150	D	LPS to 50DR2021	Temperature	Standalone		200	FCS0101
+109	TIC80105	D	LPS from 50D-8002	Temperature	Standalone		800	FCS0101
+110	TIC80104	D	MPS from 50D-8003	Temperature	Standalone		800	FCS0101
+111	TIC10704	C	Temp. C. Su. to 50D-1021	Temperature	Standalone		100	FCS0101
+112	TIC10608	C	Suspension from 50E-1023	Temperature	Standalone		100	FCS0101
+113	TIC10603	C	Temperature C. 50R-1023	Temperature	Standalone		100	FCS0101
+114	TIC10503	C	Temperature C. 50R-1022	Temperature	SPLIT		100	FCS0101
+115	TIC10403	C	Temperature C. 50R-1021	Temperature	SPLIT		100	FCS0101
+116	TIC10101	D	Temperature C. 50R-1011	Temperature	CAS	Master	100	FCS0101	Master/Slave info ?
+117	TIC10102	D	Heat System 50R-1011	Temperature	CAS-SPLIT	Slave	100	FCS0101	Master/Slave info ?
+118	TIC30603	D	CWR from 50E-3041	Temperature	Standalone		300	FCS0102
+119	TIC30501	D	HX from 50T-3031	Temperature	Standalone		300	FCS0102
+120	TIC30502	D	MLH to 50T-3031	Temperature	Standalone		300	FCS0102
+121	TIC30304	D	Manual control 50P-3021	Temperature	CAS	Master	300	FCS0102	Master/Slave info ?
+122	TIC30306	D	Level 50E-3021	Temperature	CAS	Slave	300	FCS0102	Master/Slave info ?
+123	TIC30309	D	Level 50E-3021	Temperature	CAS	Master	300	FCS0102	Master/Slave info ?
+124	TIC30206	D	LPS from 50E-3016	Temperature	Standalone		300	FCS0102
+125	TIC20601	D	Cold hexane fr. 50E-2041	Temperature	CAS	Master	200	FCS0102	Master/Slave info ?
+126	TIC20607	D	Cold hexane fr. 50E-2042	Temperature	Standalone		200	FCS0102
+127	TIC51402	D	Cool.water fr.EX5001-U02	Temperature	Standalone		500	FCS0103
+128	TIC51406	D	Heating medium	Temperature	Standalone		500	FCS0103
+129	TIC50302	D	TW from 50W-5001A/B	Temperature	SPLIT		500	FCS0103
+130	TIC30325	D		Temperature	Standalone		300	FCS0104
+131	TIC30320	D		Temperature	Standalone		300	FCS0104
+132	FQIC10304	C	Hexane to 50D-1015A/B	FQIC	Standalone		100	FCS0101
+133	FQIC10103	D	Hexan to 50R-1011	FQIC	Standalone		100	FCS0101
+134	FQIC10104	D	TiCl4 to 50R-1011	FQIC	Standalone		100	FCS0101
+135	FQIC40302	D	ATE dosing	FQIC	Standalone		400	FCS0102
+136	FQIC50102C	D	Dosing scale 50W-5002C	FQIC	Standalone		500	FCS0103
+137	I_HIC20110A	D	Waste gas to 50BL-2022	HIC	Standalone		200	FCS0102
+138	I_HIC20110в	D	Waste gas to 50BL-2022	HIC	Standalone		200	FCS0102
+139	I_HIC20110C	D	Waste gas to 50BL-2022	HIC	Standalone		200	FCS0102
+140	P_HIC40202	D	FCS0102	HIC	SPLIT		400	FCS0102
+141	P_HIC40201	D	D-4022 TIC storage vess.	HIC	SPLIT		400	FCS0102
+142	S-HIC51103_TSW	D	Tracking    S-HIC51103	HIC	Standalone		500	FCS0103
+143	S-HIC51303_TSW	D	Tracking    S-HIC51303	HIC	Standalone		500	FCS0103
+144	IIC20101A	C	IIC20101A	IIC	Standalone		200	FCS0102
+145	IIC20101B	C	Flow cont. f. 50CE-2011B	IIC	Standalone		200	FCS0102
+146	IIC20101C	C	Flow cont. f. 50CE-2011C	IIC	Standalone		200	FCS0102
+147	SIC20303RMP	D	Ramp active	SIC	Standalone		200	FCS0102
+148	SIC20511RMP	D	Ramp active	SIC	Standalone		200	FCS0102
+149	SIC20521RMP	D	Ramp active	SIC	Standalone		200	FCS0102
+150	SIC20531RMP	D	Ramp active	SIC	Standalone		200	FCS0102
+151	SIC20531	D	Speed control 50BW2033	SIC	Standalone		200	FCS0102
+152	SIC20531_RAMP	D	Ramp active	SIC	Standalone		200	FCS0102
+153	SIC20521	D	Speed control 50BW2032	SIC	Standalone		200	FCS0102
+154	SIC20521_RAMP	D	Ramp active	SIC	Standalone		200	FCS0102
+155	SIC20511	D	Speed control 50BW2031	SIC	Standalone		200	FCS0102
+156	SIC20511_RAMP	D	Ramp active	SIC	Standalone		200	FCS0102
+157	SIC20303	D	Speed control 50BW2022	SIC	Standalone		200	FCS0102
+158	SIC20303_RAMP	D	Ramp active	SIC	Standalone		200	FCS0102
