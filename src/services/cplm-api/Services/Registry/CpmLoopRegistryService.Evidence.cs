@@ -7,6 +7,7 @@ using Dapper;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using NpgsqlTypes;
+using Traverse.CplmApi.Services.Instruments;
 using Traverse.CplmApi.Services.Registry;
 using Traverse.CplmApi.Services.Structures;
 
@@ -129,6 +130,11 @@ public sealed partial class CpmLoopRegistryService
         try { _producer.Flush(TimeSpan.FromSeconds(30)); }
         catch (Exception ex) { _logger.LogWarning(ex, "Evidence flush did not complete"); }
         _logger.LogInformation("Published loop evidence for {Count} loop(s)", published);
+
+        // CHG-305 (loop types H2): the instrument binding attribute rides every evidence publish (registry edits, structure
+        // changes, retire / delete, bulk republish), so a structure change reaches the members' partner dependencies too.
+        // Never fails the publish (logged).
+        await _bindings.TryPublishAsync(rows.Select(r => r.LoopId).ToList(), withPartners: false, _logger, ct);
     }
 
     /// <summary>

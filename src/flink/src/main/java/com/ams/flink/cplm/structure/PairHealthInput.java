@@ -15,5 +15,13 @@ public interface PairHealthInput extends Serializable {
     /** The measurement validity of a loop's PV over the window [start, end). */
     Validity measurement(String loopId, long start, long end);
 
+    /**
+     * H2 (CHG-303): the validity of a loop's valve positioner over the window - a failed positioner makes "the valve
+     * position does not follow" an instrument fact, not a valve finding. UNKNOWN unless the health lanes know.
+     */
+    default Validity positioner(String loopId, long start, long end) {
+        return Validity.UNKNOWN;
+    }
+
     PairHealthInput NONE = (loopId, start, end) -> Validity.UNKNOWN;
 }

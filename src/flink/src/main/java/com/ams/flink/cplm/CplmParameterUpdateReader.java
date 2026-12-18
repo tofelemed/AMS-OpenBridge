@@ -30,10 +30,30 @@ public final class CplmParameterUpdateReader {
     }
 
     public static List<String> readParameterUpdates(String brokers) {
-        List<String> out = new ArrayList<>();
         List<String> topics = new ArrayList<>();
         topics.add(CplmParameterSetBroadcastSupport.legacyMetadataTopic());
         if (CplmParameterSetBroadcastSupport.consumeCanonical()) topics.add(CplmParameterSetBroadcastSupport.parameterSetTopic());
+        return readToEnd(brokers, topics, v -> true);
+    }
+
+    /**
+     * CHG-306 (H2.5): the device intervals the Instrument Context job published (DEVICE_INTERVAL records of the
+     * compacted context topic, one per interval and revision), for the bounded jobs' health timeline
+     * ({@link com.ams.flink.cplm.health.HealthHistory}). Empty when the topic does not exist or holds none.
+     */
+    public static List<String> readDeviceIntervals(String brokers) {
+        List<String> topics = new ArrayList<>();
+        topics.add(com.ams.flink.cplm.contract.CplmTopics.INSTRUMENT_HEALTH_CONTEXT);
+        try {
+            return readToEnd(brokers, topics, v -> v.contains("\"DEVICE_INTERVAL\""));
+        } catch (RuntimeException e) {
+            System.out.println("CPLM_HEALTH_HISTORY_UNAVAILABLE reason=" + e.getMessage());
+            return new ArrayList<>();
+        }
+    }
+
+    static List<String> readToEnd(String brokers, List<String> topics, java.util.function.Predicate<String> keep) {
+        List<String> out = new ArrayList<>();
         Properties props = new Properties();
         props.put("bootstrap.servers", brokers);
         props.put("group.id", "cplm-reconstruction-profile-" + UUID.randomUUID());
@@ -59,7 +79,7 @@ public final class CplmParameterUpdateReader {
             while (!pending.isEmpty() && idlePolls < 3) {
                 ConsumerRecords<String, String> records = consumer.poll(Duration.ofSeconds(1));
                 if (records.isEmpty()) idlePolls++;
-                for (ConsumerRecord<String, String> r : records) if (r.value() != null) out.add(r.value());
+                for (ConsumerRecord<String, String> r : records) if (r.value() != null && keep.test(r.value())) out.add(r.value());
                 for (TopicPartition tp : new ArrayList<>(pending)) if (consumer.position(tp) >= end.get(tp)) pending.remove(tp);
             }
         }

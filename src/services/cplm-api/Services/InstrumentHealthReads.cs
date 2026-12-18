@@ -36,12 +36,22 @@ public sealed class InstrumentHealthReads
         await using var conn = await _db.OpenConnectionAsync(ct);
         var known = await conn.ExecuteScalarAsync<string?>("SELECT loop_id FROM cpm.loop_registry WHERE lower(loop_id) = lower(@loopId)", new { loopId });
         if (known is null) return null;
-        var bindings = (await conn.QueryAsync<InstrumentBinding>("""
+        // CHG-305 (loop types H2): the device of a role is its PRIMARY / VALVE_POSITIONER instrument link (what the engine now
+        // receives), with the v2.5 binding history kept for the time before the links; a link wins where both cover an instant.
+        await Instruments.InstrumentSchema.EnsureAsync(_db, ct);
+        var links = await conn.QueryAsync<InstrumentBinding>("""
+            SELECT link_id AS BindingId, loop_id AS LoopId, signal_role AS SignalRole, tag_key AS DeviceId,
+                   NULL::text AS InstallationId, 'prm' AS SourceId, valid_from AS ValidFrom, valid_to AS ValidTo,
+                   created_by AS ApprovedBy, created_at AS ApprovedAt, note AS Note
+            FROM cpm.instrument_link WHERE loop_id = @loopId AND link_kind IN ('PRIMARY', 'VALVE_POSITIONER')
+            """, new { loopId = known });
+        var old = await conn.QueryAsync<InstrumentBinding>("""
             SELECT binding_id AS BindingId, loop_id AS LoopId, signal_role AS SignalRole, device_id AS DeviceId,
                    installation_id AS InstallationId, source_id AS SourceId, valid_from AS ValidFrom, valid_to AS ValidTo,
                    approved_by AS ApprovedBy, approved_at AS ApprovedAt, note AS Note
             FROM cpm.signal_device_binding_history WHERE loop_id = @loopId
-            """, new { loopId = known })).ToList();
+            """, new { loopId = known });
+        var bindings = links.Concat(old).ToList();   // links first: on an equal start AsOf (a stable sort) keeps the link
         var roles = new List<RoleHealth>();
         string? sourceState = null; DateTime? sourceSince = null;
         foreach (var role in Roles)

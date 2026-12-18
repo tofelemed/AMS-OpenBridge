@@ -99,6 +99,34 @@ public final class CauseRules {
         a.countedOnLoopId = s;
     }
 
+    /**
+     * H2 (CHG-303): cause rule 1 from the device states, applied at fusion where health lives (the Long job, which decided
+     * the other rules, has no health input). Rule 1 comes first in the SME order, so an INVALID transmitter of either
+     * loop makes the pair's cause INSTRUMENT whatever the Long job found (the slave first when both). A failed slave
+     * positioner turns "slave valve position does not follow" (rule 3 from VP evidence) into INSTRUMENT too: a
+     * transmitter or positioner fault never confirms a valve fault. Returns whether the pair changed; UNKNOWN changes
+     * nothing.
+     */
+    public static boolean applyHealth(PairAssessment a, PairHealthInput health, long start, long end) {
+        if (a == null || health == null || Cause.INSTRUMENT.name().equals(a.cause)) return false;
+        String m = a.masterLoopId, s = a.slaveLoopId;
+        if (m == null || s == null) return false;
+        boolean masterInvalid = health.measurement(m, start, end) == PairHealthInput.Validity.INVALID;
+        boolean slaveInvalid = health.measurement(s, start, end) == PairHealthInput.Validity.INVALID;
+        if (masterInvalid || slaveInvalid) {
+            String bad = slaveInvalid ? s : m;
+            set(a, Cause.INSTRUMENT, bad, bad.equals(s) ? m : s, true,
+                    (slaveInvalid ? "slave" : "master") + " transmitter failed (device state)");
+            return true;
+        }
+        if (Cause.SLAVE_VALVE.name().equals(a.cause) && "VP_NOT_FOLLOWING".equals(a.slaveVpState)
+                && health.positioner(s, start, end) == PairHealthInput.Validity.INVALID) {
+            set(a, Cause.INSTRUMENT, s, m, true, "slave valve positioner failed (device state)");
+            return true;
+        }
+        return false;
+    }
+
     private static void set(PairAssessment a, Cause c, String cause, String affected, boolean problem, String reason) {
         a.cause = c.name();
         a.causeLoopId = cause;

@@ -94,7 +94,8 @@ public final class CplmGateFusionEngine implements Serializable {
             CplmLoopDynamicsProfile profileOrNull,
             OpenConditions openConditions,
             HealthLanes healthLanes) {
-        CplmGateResult r = fuseCore(shortF, longD, hasStepTestEvidence, hasPeerLinks, profileOrNull, openConditions, healthLanes);
+        CplmGateResult r = com.ams.flink.cplm.fusion.HealthVerdict.finish(   // CHG-303: a no-op unless health is enforced
+                fuseCore(shortF, longD, hasStepTestEvidence, hasPeerLinks, profileOrNull, openConditions, healthLanes), healthLanes);
         if (r.normalMode == null && r.cascade == null) return r;            // CHG-265/266: every other loop as today
         CplmLoopDynamicsProfile profile = profileOrNull != null ? profileOrNull
                 : CplmDynamicsParameterSetSupport.resolveDefault(r.loopId, firstNonEmpty(longD.loopType, shortF.loopType), null);
@@ -131,6 +132,7 @@ public final class CplmGateFusionEngine implements Serializable {
         if (hl.anyLimited() && !result.observabilityFlags.contains("HEALTH_LIMITED")) {
             result.observabilityFlags.add("HEALTH_LIMITED");
         }
+        com.ams.flink.cplm.fusion.HealthVerdict.flags(result, hl);          // CHG-303: effect flags (enforced H2 lanes only)
 
         // P1-10: stamp the provenance of the long-tier metrics copied above
         // BEFORE any early return, so every row carries it.
@@ -195,6 +197,7 @@ public final class CplmGateFusionEngine implements Serializable {
 
         FusionEvidence ev = FusionEvidence.evaluate(result, longD, profile, hasPeerLinks);
         RoleVerdict.restrict(ev, result, pair);                             // CHG-266/267: role + masks
+        com.ams.flink.cplm.fusion.HealthVerdict.restrict(ev, result, hl);   // CHG-303: failed positioner = no valve family
         VerdictAssembly.assemble(v2, ev, result, longD, oc, profile);
         result.stictionQualified = ev.stictionQualified;
         result.oscillationQualified = ev.oscillationQualified || ev.oscillationEvidence;

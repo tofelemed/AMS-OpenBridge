@@ -20,7 +20,6 @@ import com.ams.flink.cplm.condition.ConditionEvent;
 import com.ams.flink.cplm.condition.OpenConditions;
 import com.ams.flink.cplm.contract.CplmTopics;
 import com.ams.flink.cplm.fusion.FusionSideInput;
-import com.ams.flink.cplm.fusion.HealthLanes;
 import com.ams.flink.cplm.health.LoopHealthContextRecord;
 
 import java.util.Arrays;
@@ -145,6 +144,11 @@ public class CplmGateFusionStreamJob {
         CplmKafkaSink.attachKeyed(joined.getSideOutput(GateFusionProcess.EVIDENCE), cfg, evidenceTopic, "cplm-fusion-evidence-sink",
                 com.ams.flink.cplm.evidence.EvidenceKafkaRecords.KEY_FIELD);
 
+        // CHG-304: the watch-only review records go to the health context topic (compacted by context_key), where cplm-api's
+        // health mirror already reads; the fusion job's own health source ignores them (LOOP_CONTEXT only)
+        CplmKafkaSink.attachKeyed(joined.getSideOutput(GateFusionProcess.HEALTH_EFFECTS), cfg, healthContextTopic,
+                "cplm-fusion-health-effect-sink", com.ams.flink.cplm.health.LoopHealthContext.KEY_FIELD);
+
         // Keyed by loop_id (audit-jobs.md B-F6): CplmEventFrameService's
         // open/extend/close lifecycle is order-sensitive per (loop, window_kind);
         // unkeyed verdicts across 8 partitions could interleave and reopen a
@@ -159,6 +163,9 @@ public class CplmGateFusionStreamJob {
         /** v2.5 (2C.1c): evidence records (EvidenceKafkaRecords JSON) leave through this side output. */
         static final org.apache.flink.util.OutputTag<String> EVIDENCE = new org.apache.flink.util.OutputTag<String>("cplm-fusion-evidence") {
         };
+        /** CHG-304: HEALTH_EFFECT records (the watch-only review) leave through this side output. */
+        static final org.apache.flink.util.OutputTag<String> HEALTH_EFFECTS = new org.apache.flink.util.OutputTag<String>("cplm-fusion-health-effects") {
+        };
         private static final org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.ObjectMapper EVIDENCE_MAPPER =
                 new org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.ObjectMapper();
         private final Set<String> fuseKinds;
@@ -172,6 +179,8 @@ public class CplmGateFusionStreamJob {
         private transient MapState<String, Long> lastEvidenceMs;
         /** v2.5 R15: the latest Instrumental health context per signal role for this loop. */
         private transient MapState<String, LoopHealthContextRecord> healthByRole;
+        /** CHG-304: per window kind, "{windowEndMs}|{signature}" of the last HEALTH_EFFECT record written (new state). */
+        private transient MapState<String, String> lastHealthEffect;
 
         GateFusionProcess() {
             this(new HashSet<>(Arrays.asList("12h", "24h")));
@@ -201,6 +210,8 @@ public class CplmGateFusionStreamJob {
                     "open-conditions", TypeInformation.of(String.class), TypeInformation.of(ConditionEvent.class)));
             healthByRole = getRuntimeContext().getMapState(new MapStateDescriptor<>(
                     "health-by-role", TypeInformation.of(String.class), TypeInformation.of(LoopHealthContextRecord.class)));
+            lastHealthEffect = getRuntimeContext().getMapState(
+                    new MapStateDescriptor<>("cplm-fusion-health-effect-last", String.class, String.class));
         }
 
         @Override
@@ -208,7 +219,16 @@ public class CplmGateFusionStreamJob {
             if (s == null) return;
             if (s.health != null) {
                 // v2.5 1H.5: newest context per role wins (the compacted topic keeps only that per key anyway).
-                if (s.health.role != null && !s.health.role.isEmpty()) healthByRole.put(s.health.role, s.health);
+                // CHG-302 (H2.3, fault 5): an H2 record is one lane interval, kept under lane|from|revision so the window
+                // can be read across its length and a late correction (its own revision) never replaces the live state.
+                if (s.health.role == null || s.health.role.isEmpty()) return;
+                if (!s.health.isH2()) {
+                    healthByRole.put(s.health.role, s.health);
+                    return;
+                }
+                LoopHealthContextRecord legacy = healthByRole.get(s.health.role);
+                if (legacy != null && !legacy.isH2()) healthByRole.remove(s.health.role);
+                healthByRole.put(com.ams.flink.cplm.health.HealthTimeline.stateKey(s.health), s.health);
                 return;
             }
             ConditionEvent c = s.condition;
@@ -225,13 +245,31 @@ public class CplmGateFusionStreamJob {
             }
             Map<String, ConditionEvent> open = new HashMap<>();
             for (Map.Entry<String, ConditionEvent> e : openConditions.entries()) open.put(e.getKey(), e.getValue());
-            Map<String, LoopHealthContextRecord> health = new HashMap<>();
-            for (Map.Entry<String, LoopHealthContextRecord> e : healthByRole.entries()) health.put(e.getKey(), e.getValue());
+            List<LoopHealthContextRecord> health = new java.util.ArrayList<>();
+            List<String> expired = new java.util.ArrayList<>();
+            for (Map.Entry<String, LoopHealthContextRecord> e : healthByRole.entries()) {
+                if (com.ams.flink.cplm.health.HealthTimeline.expired(e.getValue(), longD.windowEndMs)) expired.add(e.getKey());
+                else health.add(e.getValue());
+            }
+            for (String k : expired) healthByRole.remove(k);
 
             // CHG-232: fuse, persistence and the next family history (the family before the cap, the newest
             // max(3, persistenceWindows) kept) are FusionStep's - the same code the bounded recalculation job runs.
-            FusionStep.Outcome step = FusionStep.apply(longD, familyHistoryByKind.get(longD.windowKind),
-                    OpenConditions.of(open), HealthLanes.of(health), FusionStep.profileFor(longD));
+            // CHG-302/304: HealthFusion picks the health (old records as before; H2 lanes only when ENFORCE) and, for a loop
+            // with a linked device, writes the HEALTH_EFFECT record when health changes (or would change) the verdict.
+            com.ams.flink.cplm.fusion.HealthFusion.Step hs = com.ams.flink.cplm.fusion.HealthFusion.apply(longD,
+                    familyHistoryByKind.get(longD.windowKind), open, com.ams.flink.cplm.health.HealthTimeline.of(health),
+                    FusionStep.profileFor(longD), EVIDENCE_MAPPER, ctx.timerService().currentProcessingTime());
+            FusionStep.Outcome step = hs.outcome;
+            if (hs.effectRecord == null) {
+                if (lastHealthEffect.contains(longD.windowKind)) lastHealthEffect.remove(longD.windowKind);   // ended: next one at once
+            } else {
+                String sig = com.ams.flink.cplm.fusion.HealthEffectRecord.signature(EVIDENCE_MAPPER, hs.effectRecord);
+                if (com.ams.flink.cplm.fusion.HealthEffectRecord.write(lastHealthEffect.get(longD.windowKind), sig, longD.windowEndMs)) {
+                    ctx.output(HEALTH_EFFECTS, hs.effectRecord);
+                    lastHealthEffect.put(longD.windowKind, longD.windowEndMs + "|" + sig);
+                }
+            }
             familyHistoryByKind.put(longD.windowKind, step.nextFamilies());
 
             emitEvidence(ctx, step.result());

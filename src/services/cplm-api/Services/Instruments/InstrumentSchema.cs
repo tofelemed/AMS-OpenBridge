@@ -8,8 +8,8 @@ namespace Traverse.CplmApi.Services.Instruments;
 /// imports, the loop-signal links and each device's PRM state. Self-healing DDL, run once per process before the first
 /// instrument read or write. The same objects as database/scripts/75_cplm_instruments.sql (fresh install),
 /// migration/schema/03-traverse_cplm.sql (fresh plant) and scripts/cpm-27-instruments.sql (live plant). Additive and
-/// idempotent. The v2.5 tables (cpm.signal_device_binding_history, cpm.instrument_health_observation) are not touched: the
-/// links stay out of the engine until H2 (no cplm.loop.binding is published from them).
+/// idempotent. The v2.5 tables (cpm.signal_device_binding_history, cpm.instrument_health_observation) are not touched. Since
+/// H2 (CHG-305) the links are the source of cplm.loop.binding (InstrumentBindingPublisher; H2 schema: InstrumentHealthSchema).
 /// </summary>
 public static class InstrumentSchema
 {

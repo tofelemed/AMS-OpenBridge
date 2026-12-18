@@ -64,6 +64,9 @@ public final class CplmBackfillRecalcJob {
         RecalcPlan plan = RecalcPlan.fromArgs(ParameterTool.fromArgs(args), System.getenv());
         // the registry as the live control broadcast holds it: profile attributes, peer lists, step-test / peer evidence
         List<String> updates = CplmParameterUpdateReader.readParameterUpdates(plan.brokers);
+        // CHG-306 (H2.5): the device intervals, so a recalculated window is judged with health exactly when the live one was
+        List<String> healthRecords = CplmParameterUpdateReader.readDeviceIntervals(plan.brokers);
+        System.out.println("CPLM_BACKFILL_HEALTH run=" + plan.analysisRunId + " device_intervals=" + healthRecords.size());
         System.out.println("CPLM_BACKFILL_RECALC_START run=" + plan.analysisRunId + " loops=" + plan.loops.size()
                 + " read_from=" + plan.readFromMs + " first_mark=" + plan.firstMarkMs + " last_mark=" + plan.lastMarkMs
                 + " bundle=" + (plan.bundle == null ? "none" : plan.bundle.hash) + " registry_records=" + updates.size()
@@ -95,7 +98,7 @@ public final class CplmBackfillRecalcJob {
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         SingleOutputStreamOperator<String> recalculated = build(env, plan, updates,
-                new EvaluationSources.IotDbHistorian(plan.iotdbHost, plan.iotdbPort, plan.iotdbUser, plan.iotdbPassword));
+                new EvaluationSources.IotDbHistorian(plan.iotdbHost, plan.iotdbPort, plan.iotdbUser, plan.iotdbPassword), healthRecords);
         attachSinks(recalculated, plan, (topic, keyField) -> KafkaSinks.keyedByJsonField(plan.brokers, topic, keyField));
         env.execute(jobName(plan));
     }
@@ -125,8 +128,14 @@ public final class CplmBackfillRecalcJob {
     /** The job graph up to the sinks (a test collects it): BATCH, the run's loops spread over the subtasks; the gate rows. */
     public static SingleOutputStreamOperator<String> build(StreamExecutionEnvironment env, RecalcPlan plan, List<String> parameterUpdates,
                                                            EvaluationSources.Historian historian) {
+        return build(env, plan, parameterUpdates, historian, null);
+    }
+
+    /** CHG-306: with the health context topic's device intervals (null = none: health as before H2). */
+    public static SingleOutputStreamOperator<String> build(StreamExecutionEnvironment env, RecalcPlan plan, List<String> parameterUpdates,
+                                                           EvaluationSources.Historian historian, List<String> healthRecords) {
         return loops(env, plan, parameterUpdates)
-                .process(new RecalcLoopFn(plan, parameterUpdates, historian))
+                .process(new RecalcLoopFn(plan, parameterUpdates, historian).withHealthRecords(healthRecords))
                 .returns(Types.STRING)
                 .name("cplm-backfill-recalculate")
                 .uid("cplm-backfill-recalculate")

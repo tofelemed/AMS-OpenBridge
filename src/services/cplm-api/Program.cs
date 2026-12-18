@@ -168,8 +168,13 @@ builder.Services.AddSingleton<Traverse.CplmApi.Services.Config.RegionBulkService
 builder.Services.AddSingleton<Traverse.CplmApi.Services.Config.LoopSettingsService>();
 // CHG-224: the per-loop reads behind the /configuration/effective entries (retention rows, latest validated dead time, sample interval)
 builder.Services.AddSingleton<Traverse.CplmApi.Services.Config.LoopValueReads>();
-// v2.5 (1H.3): effective-dated primary Instrumental device bindings per loop signal.
+// v2.5 (1H.3): effective-dated primary Instrumental device bindings per loop signal; read only since H2 (CHG-305).
 builder.Services.AddSingleton<Traverse.CplmApi.Services.IInstrumentBindingService, Traverse.CplmApi.Services.InstrumentBindingService>();
+// Loop types H2 (CHG-304/305/307): cplm.loop.binding projected from the instrument links, the watch-only switch, the engine reseed.
+builder.Services.AddSingleton<Traverse.CplmApi.Services.Instruments.IInstrumentRecordSink, Traverse.CplmApi.Services.Instruments.InstrumentKafkaSink>();
+builder.Services.AddSingleton<Traverse.CplmApi.Services.Instruments.IInstrumentBindingPublisher, Traverse.CplmApi.Services.Instruments.InstrumentBindingPublisher>();
+builder.Services.AddSingleton<Traverse.CplmApi.Services.Instruments.HealthModeStore>();
+builder.Services.AddSingleton<Traverse.CplmApi.Services.Instruments.EngineReseedService>();
 // Loop types Phase 1: control structures (cascade ...) and a loop's normal mode; changes re-publish the members' envelopes.
 builder.Services.AddSingleton<Traverse.CplmApi.Services.Structures.ControlStructureStore>();
 // Loop types H1 (CHG-280..285): instrument catalogue + CSV import, loop signal -> device links, suggestions, coverage.

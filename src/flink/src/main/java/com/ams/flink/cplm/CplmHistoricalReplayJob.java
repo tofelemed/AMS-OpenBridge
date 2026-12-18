@@ -175,7 +175,8 @@ public final class CplmHistoricalReplayJob {
             java.util.List<String> parameterUpdates = CplmParameterUpdateReader.readParameterUpdates(brokers);
             samples.assignTimestampsAndWatermarks(watermarks)
                     .keyBy(sample -> sample.loopId)
-                    .process(new com.ams.flink.cplm.replay.EvidenceReconstruction(target, analysisRunId, parameterUpdates, bundle))
+                    .process(new com.ams.flink.cplm.replay.EvidenceReconstruction(target, analysisRunId, parameterUpdates, bundle)
+                            .withHealthRecords(CplmParameterUpdateReader.readDeviceIntervals(brokers)))   // CHG-306 (H2.5)
                     .name("cplm-evidence-reconstruction")
                     .uid("cplm-evidence-reconstruction")
                     .sinkTo(com.ams.flink.KafkaSinks.keyedByJsonField(brokers, evidenceTopic, com.ams.flink.cplm.evidence.EvidenceKafkaRecords.KEY_FIELD))
@@ -192,7 +193,8 @@ public final class CplmHistoricalReplayJob {
                 .assignTimestampsAndWatermarks(watermarks)
                 .keyBy(sample -> sample.loopId)
                 .window(TumblingEventTimeWindows.of(Time.hours(24), Time.milliseconds(windowOffsetMs)))
-                .process(new HistoricalWindowFunction(replayId, hasStepTest, hasPeerLinks, parameterUpdates, bundle))
+                .process(new HistoricalWindowFunction(replayId, hasStepTest, hasPeerLinks, parameterUpdates, bundle)
+                        .withHealthRecords(CplmParameterUpdateReader.readDeviceIntervals(brokers)))   // CHG-306 (H2.5)
                 .name("cplm-historical-native-formula")
                 .uid("cplm-historical-native-formula")
                 // CHG-232: the quality flag is the window function's (only over assumed rows), not every historian run's
@@ -367,6 +369,14 @@ public final class CplmHistoricalReplayJob {
         private final List<String> parameterUpdates;
         private final com.ams.flink.cplm.replay.BoundedBundle bundle;
         private transient CplmDynamicsParameterSetSupport.MapLookup lookup;
+        /** CHG-306 (H2.5): the health context topic's device intervals (none = fused as before H2). */
+        private List<String> healthRecords = new ArrayList<>();
+        private transient java.util.Map<String, List<com.ams.flink.cplm.health.HealthInterval>> devices;
+
+        HistoricalWindowFunction withHealthRecords(List<String> records) {
+            this.healthRecords = records == null ? new ArrayList<>() : new ArrayList<>(records);
+            return this;
+        }
 
         HistoricalWindowFunction(String replayId, boolean hasStepTest, boolean hasPeerLinks) {
             this(replayId, hasStepTest, hasPeerLinks, new ArrayList<>(), null);
@@ -383,6 +393,7 @@ public final class CplmHistoricalReplayJob {
         @Override
         public void open(org.apache.flink.configuration.Configuration parameters) {
             lookup = CplmParameterUpdateReader.lookupFrom(parameterUpdates);
+            devices = com.ams.flink.cplm.health.HealthHistory.devices(healthRecords);
         }
 
         @Override
@@ -400,9 +411,9 @@ public final class CplmHistoricalReplayJob {
                 }
             }
             if (!samples.isEmpty()) {
-                CplmGateResult result = computeWindow(
-                        samples, context.window().getStart(), context.window().getEnd(),
-                        hasStepTest, hasPeerLinks, lookup, bundle);
+                CplmGateResult result = WindowEvaluation.evaluate(samples, context.window().getStart(), context.window().getEnd(),
+                        "24h", hasStepTest, hasPeerLinks, lookup, bundle,
+                        com.ams.flink.cplm.health.HealthHistory.timeline(loopId, lookup, devices)).fused;   // CHG-306
                 stampQualityAssumption(result, samples);                 // CHG-232: only over rows without a stored quality
                 out.collect(result);
             }

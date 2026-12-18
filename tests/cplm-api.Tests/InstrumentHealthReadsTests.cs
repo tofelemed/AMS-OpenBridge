@@ -44,6 +44,15 @@ public sealed class InstrumentHealthReadsTests : IAsyncLifetime
         await conn.ExecuteAsync("DELETE FROM cpm.source_availability WHERE source_id = 'TEST-src'");
     }
 
+    private async Task OldBinding(string device, DateTime from, DateTime? to, string note)
+    {
+        await using var conn = await _db.OpenConnectionAsync();
+        await conn.ExecuteAsync("""
+            INSERT INTO cpm.signal_device_binding_history (site, loop_id, signal_role, device_id, source_id, valid_from, valid_to, approved_by, note)
+            VALUES ('lab', @l, 'PV', @device, 'TEST-src', @from, @to, 'eng', @note)
+            """, new { l = _loop, device, from, to, note });
+    }
+
     private static long Ms(DateTime t) => new DateTimeOffset(t).ToUnixTimeMilliseconds();
 
     private static string LoopContext(string loop, string role, string device, string eligibility, DateTime from, DateTime? to, string[] flags, int rev = 1) =>
@@ -69,9 +78,9 @@ public sealed class InstrumentHealthReadsTests : IAsyncLifetime
     [Fact]
     public async Task As_of_resolves_the_device_installed_then_and_reports_observation_age()
     {
-        var bindings = new InstrumentBindingService(_db);
-        await bindings.CreateAsync(_loop, new("PV", "TEST-TT-OLD", null, "TEST-src", T0, "TEST: old"), "eng", CancellationToken.None);
-        await bindings.CreateAsync(_loop, new("PV", "TEST-TT-NEW", null, "TEST-src", Cutover, "TEST: new"), "eng", CancellationToken.None);
+        // CHG-305 (H2): the old table has no write path any more; its rows are history the read still resolves
+        await OldBinding("TEST-TT-OLD", T0, Cutover, "TEST: old");
+        await OldBinding("TEST-TT-NEW", Cutover, null, "TEST: new");
         var writer = new InstrumentHealthMirrorWriter(_db);
         (await writer.ApplyContextAsync(LoopContext(_loop, "PV", "TEST-TT-OLD", "ELIGIBLE", T0, Cutover, Array.Empty<string>()), CancellationToken.None)).Should().BeTrue();
         (await writer.ApplyContextAsync(LoopContext(_loop, "PV", "TEST-TT-NEW", "INELIGIBLE", Cutover, null, new[] { "F" }), CancellationToken.None)).Should().BeTrue();

@@ -56,6 +56,8 @@ public final class OnDemandEvaluationFunction extends KeyedProcessFunction<Strin
     private final Clock clock;
     private transient volatile CplmDynamicsParameterSetSupport.MapLookup lookup;
     private transient volatile long lookupLoadedAtMs;
+    /** CHG-306: device health intervals, refreshed with the parameter set (empty = no health, as before H2). */
+    private transient volatile java.util.Map<String, List<com.ams.flink.cplm.health.HealthInterval>> devices;
     /** Re-reads the parameter set off the request path (reading the compacted topic took ~20 s on the lab at first). */
     private transient java.util.concurrent.ScheduledExecutorService refresher;
 
@@ -101,6 +103,15 @@ public final class OnDemandEvaluationFunction extends KeyedProcessFunction<Strin
         } catch (Exception e) {
             System.out.println("CPLM_EVALUATION_PARAMETERS_STALE reason=\"" + message(e) + "\"");
         }
+        refreshDevices();
+    }
+
+    private void refreshDevices() {
+        try {
+            devices = com.ams.flink.cplm.health.HealthHistory.devices(parameters.deviceIntervals());
+        } catch (Exception e) {
+            System.out.println("CPLM_HEALTH_HISTORY_UNAVAILABLE reason=\"" + message(e) + "\"");
+        }
     }
 
     @Override
@@ -140,7 +151,9 @@ public final class OnDemandEvaluationFunction extends KeyedProcessFunction<Strin
         }
         OnDemandEvaluator.Outcome o;
         try {
-            o = OnDemandEvaluator.evaluate(r, samples, params, settings.maxCycles, device, clock.nowMs());
+            java.util.Map<String, List<com.ams.flink.cplm.health.HealthInterval>> d = devices;
+            o = OnDemandEvaluator.evaluate(r, samples, params, settings.maxCycles, device, clock.nowMs(),
+                    d == null ? null : com.ams.flink.cplm.health.HealthHistory.timeline(r.loopId, params, d));
         } catch (Exception e) {
             fail(out, r, "EVALUATION_FAILED: " + message(e), samples.size(), t0);
             return;

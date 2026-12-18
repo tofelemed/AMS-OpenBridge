@@ -33,6 +33,19 @@ public final class WindowEvaluation {
                                             boolean hasStepTest, boolean hasPeerLinks,
                                             CplmDynamicsParameterSetSupport.Lookup lookup,
                                             com.ams.flink.cplm.replay.BoundedBundle bundle) {
+        return evaluate(samples, windowStart, windowEnd, windowKind, hasStepTest, hasPeerLinks, lookup, bundle, null);
+    }
+
+    /**
+     * CHG-306 (H2.5): with the loop's health timeline ({@link com.ams.flink.cplm.health.HealthHistory}); null = none, the
+     * window is fused exactly as before H2. Health applies only where the live fusion job applies it (switch ENFORCE at
+     * the window end).
+     */
+    public static WindowEvaluation evaluate(List<CplmNormalizedSample> samples, long windowStart, long windowEnd, String windowKind,
+                                            boolean hasStepTest, boolean hasPeerLinks,
+                                            CplmDynamicsParameterSetSupport.Lookup lookup,
+                                            com.ams.flink.cplm.replay.BoundedBundle bundle,
+                                            com.ams.flink.cplm.health.HealthTimeline health) {
         // audit-jobs.md C-F7: the window's own median inter-sample period, clamped, design default as fallback
         long periodMs = CplmHistoricalReplayJob.medianPeriodMs(samples, CplmHistoricalReplayJob.EVALUATION_PERIOD_MS);
         List<CplmNormalizedSample> evaluationSamples = CplmHistoricalReplayJob.materializeEvaluationSamples(
@@ -50,7 +63,9 @@ public final class WindowEvaluation {
                 evaluationSamples, windowStart, windowEnd, windowKind, profile);
         CplmLongDiagnosticsResult longD = CplmGateEngine.computeLongDiagnostics(
                 evaluationSamples, windowStart, windowEnd, windowKind, profile);
-        CplmGateResult result = CplmGateFusionEngine.fuse(shortF, longD, hasStepTest, hasPeerLinks, profile);
+        com.ams.flink.cplm.fusion.HealthLanes lanes = com.ams.flink.cplm.fusion.HealthFusion.choose(health, windowStart, windowEnd).applied;
+        com.ams.flink.cplm.fusion.HealthVerdict.applyToPair(longD.cascade, lanes, longD.loopId, windowStart, windowEnd);
+        CplmGateResult result = CplmGateFusionEngine.fuse(shortF, longD, hasStepTest, hasPeerLinks, profile, null, lanes);
         CplmGateFusionEngine.applyPersistence(result, new ArrayList<>(), profile);
         com.ams.flink.cplm.structure.PairAttribution.apply(result);          // CHG-270: one problem per pair
         return new WindowEvaluation(evaluationSamples, profile, shortF, longD, result);
