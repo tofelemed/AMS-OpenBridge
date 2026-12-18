@@ -323,6 +323,7 @@ public final class CplmHistoricalReplayJob {
         copy.assetUuid = source.assetUuid;
         copy.dynamicClassOverride = source.dynamicClassOverride;
         copy.resolvedProfile = source.resolvedProfile;
+        copy.loopStructure = source.loopStructure;      // CHG-261: carried with the sample
         return copy;
     }
 

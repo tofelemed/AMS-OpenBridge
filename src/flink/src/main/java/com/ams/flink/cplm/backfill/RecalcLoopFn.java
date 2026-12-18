@@ -4,6 +4,7 @@ import com.ams.flink.cplm.CplmDynamicsParameterSetSupport;
 import com.ams.flink.cplm.CplmGateResult;
 import com.ams.flink.cplm.CplmLongDiagnosticsResult;
 import com.ams.flink.cplm.CplmLoopDynamicsProfile;
+import com.ams.flink.cplm.CplmLoopStructureParser;
 import com.ams.flink.cplm.CplmNormalizedSample;
 import com.ams.flink.cplm.CplmParameterSetBroadcastSupport;
 import com.ams.flink.cplm.CplmParameterUpdateReader;
@@ -187,7 +188,8 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
         }
         String evidence = lookup.get(loopId + ":" + CplmParameterSetBroadcastSupport.ATTR_LOOP_EVIDENCE);
         return new RecalcWalk.Inputs(loopId, own, peerSamples, peers, revision, loop.site, loop.assetUuid, loop.gridSeconds,
-                () -> profileFor(loop, lookup, plan.bundle), evidence);
+                () -> profileFor(loop, lookup, plan.bundle), evidence)
+                .withLoopStructures(id -> CplmLoopStructureParser.of(id, lookup));    // CHG-261: as the live profile join
     }
 
     /** A loop's (or peer's) historian samples in [read-from, last mark); more than {@link RecalcPlan#rowLimit()} rows fails the run. */

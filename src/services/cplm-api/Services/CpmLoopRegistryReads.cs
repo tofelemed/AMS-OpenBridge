@@ -102,7 +102,7 @@ public static class CpmLoopRegistryReads
     public static CpmLoopDto Hydrate(dynamic row, IReadOnlyList<(string SignalRole, string UnsPath)> tagMap, IReadOnlyList<CpmLoopLinkDto> links)
     {
         string loopId = row.loop_id;
-        var tags = tagMap.ToDictionary(t => t.SignalRole.ToUpperInvariant(), t => t.UnsPath);
+        var tags = TagsByRole(tagMap);
         var monitoring = ParseJson((string?)row.monitoring);
         var enabled = monitoring.TryGetProperty("enabled", out var en) && en.ValueKind == JsonValueKind.True;
         var stepTest = monitoring.TryGetProperty("evidence", out var ev)
@@ -114,6 +114,19 @@ public static class CpmLoopRegistryReads
             BuildObservabilityFlags(tags.Keys, links, ParseJson((string?)row.engineering), ReadModel(row).CommandPath), links, stepTest, row.threshold_profile_id,
             ReadRange((string?)row.engineering), (string?)row.timezone, ReadModel(row),
             DateOf(row, "created_at"), DateOf(row, "updated_at"));
+    }
+
+    /// <summary>
+    /// Loop types B1: one path per role. The tag map's key is (loop, role, path), so a script or seed can store two paths for
+    /// one role; that used to throw here and fail the whole loop list for every loop. The first path in ordinal order is
+    /// shown, the same pick as the signal-asset projection (ProjectSignalAssetsBatchAsync).
+    /// </summary>
+    internal static Dictionary<string, string> TagsByRole(IEnumerable<(string SignalRole, string UnsPath)> tagMap)
+    {
+        var tags = new Dictionary<string, string>();
+        foreach (var t in tagMap.OrderBy(t => t.UnsPath, StringComparer.Ordinal))
+            tags.TryAdd(t.SignalRole.ToUpperInvariant(), t.UnsPath);
+        return tags;
     }
 
     /// <summary>CHG-201: a registry timestamp column as UTC, or null when the row does not carry it (a narrower select).</summary>

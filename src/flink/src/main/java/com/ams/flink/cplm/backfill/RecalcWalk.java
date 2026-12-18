@@ -3,6 +3,7 @@ package com.ams.flink.cplm.backfill;
 import com.ams.flink.cplm.CplmGateResult;
 import com.ams.flink.cplm.CplmLongDiagnosticsResult;
 import com.ams.flink.cplm.CplmLoopDynamicsProfile;
+import com.ams.flink.cplm.CplmLoopStructure;
 import com.ams.flink.cplm.CplmNormalizedSample;
 import com.ams.flink.cplm.CplmParameterSetBroadcastSupport;
 import com.ams.flink.cplm.FusionStep;
@@ -21,6 +22,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -81,6 +83,8 @@ public final class RecalcWalk {
         final int gridSeconds;
         final Supplier<CplmLoopDynamicsProfile> profile;
         final String loopEvidenceJson;
+        /** CHG-261: loop -> its structure, as the live profile join stamps it on every sample (none by default). */
+        Function<String, CplmLoopStructure> loopStructures = id -> null;
 
         /**
          * @param peers           configured peer -> its samples (absent or empty = the peer has no data: no copies, as live)
@@ -103,6 +107,12 @@ public final class RecalcWalk {
             this.profile = profile;
             this.loopEvidenceJson = loopEvidenceJson;
         }
+
+        /** CHG-261: the structures to stamp (carried only, as live; nothing in the walk reads them). */
+        public Inputs withLoopStructures(Function<String, CplmLoopStructure> structures) {
+            this.loopStructures = structures == null ? id -> null : structures;
+            return this;
+        }
     }
 
     /**
@@ -112,17 +122,24 @@ public final class RecalcWalk {
     public static List<CplmNormalizedSample> run(RecalcPlan plan, Inputs in, Listener listener) throws Exception {
         List<CplmNormalizedSample> own = memory(in.own, in.gridSeconds);
         long firstSampleMs = own.isEmpty() ? Long.MIN_VALUE : own.get(0).eventTsMs;
+        CplmLoopStructure ownStructure = in.loopStructures.apply(in.loopId);
         for (CplmNormalizedSample s : own) {
             if (s.site == null || s.site.trim().isEmpty()) s.site = in.site;
             if (s.assetUuid == null || s.assetUuid.trim().isEmpty()) s.assetUuid = in.assetUuid;   // the tuple's asset_uuid
             s.peerOfLoopId = null;
             s.configuredPeers = in.configuredPeers;                     // the peer fan-out stamps the registry's list
             s.relationshipRevision = in.relationshipRevision;
+            s.loopStructure = ownStructure;                            // CHG-261: the live profile join stamps it
         }
         List<List<CplmNormalizedSample>> peers = new ArrayList<>();
         for (String peer : in.configuredPeers) {
             List<CplmNormalizedSample> copies = new ArrayList<>();
-            for (CplmNormalizedSample s : memory(in.peers.get(peer), 0)) copies.add(s.peerCopy(in.loopId));
+            CplmLoopStructure peerStructure = in.loopStructures.apply(peer);
+            for (CplmNormalizedSample s : memory(in.peers.get(peer), 0)) {
+                CplmNormalizedSample c = s.peerCopy(in.loopId);
+                c.loopStructure = peerStructure;                        // live: a peer copy carries the peer's structure
+                copies.add(c);
+            }
             if (!copies.isEmpty()) peers.add(copies);
         }
         // each live job resolves its own profile: the Long job's samples, the Condition job's, the fusion job's at the window end

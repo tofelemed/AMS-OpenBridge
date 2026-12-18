@@ -1,0 +1,228 @@
+package com.ams.flink.cplm;
+
+import com.ams.flink.cplm.config.ConfigRejections;
+import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.JsonNode;
+import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * CHG-261 (loop types Phase 1, design section 3): reads a loop's {@link CplmLoopStructure} from the registry attributes
+ * of the metadata envelope - {@code <loop>:cplm.loop.structure} and the {@code links} of {@code <loop>:cplm.loop.evidence}.
+ *
+ * Never fatal to the stream: a value that does not parse, an unknown version, kind, role, mode or direction is left out
+ * (the rest of the value still applies), counted once (cplm_config_rejected, reason LOOP_STRUCTURE_REJECTED) and logged
+ * once per loop and problem. An absent key, a blank value, JSON null, {@code {}} or a value with no mode, membership or
+ * link all mean "no structure" - the cplm-api sends such an explicit empty value for every loop without one, so a loop
+ * that leaves its structure is cleared on the next envelope. {@code peers} is not read here: the peer fan-out keeps
+ * reading it exactly as before.
+ */
+public final class CplmLoopStructureParser {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    static final Set<String> KINDS = Set.of("CASCADE", "RATIO", "SPLIT_RANGE", "OVERRIDE", "FEEDFORWARD");
+    static final Set<String> ROLES = Set.of("MASTER", "SLAVE", "RATIO_SLAVE", "WILD_FLOW", "VALVE_A", "VALVE_B", "CANDIDATE", "FF_INPUT");
+    static final Set<String> OUTPUT_DRIVES = Set.of("VALVE", "VFD", "SLAVE_SP");
+    static final Set<String> NORMAL_MODES = Set.of("AUT", "CAS", "RCAS", "MAN");
+    static final Set<String> DIRECTIONS = Set.of("OUT", "IN");
+
+    /** Log-once memory (per TaskManager JVM), bounded so a flood of distinct bad values cannot grow it without end. */
+    private static final int MAX_LOGGED = 10_000;
+    private static final Set<String> LOGGED = ConcurrentHashMap.newKeySet();
+
+    private CplmLoopStructureParser() {
+    }
+
+    /** The loop's structure from a lookup (the operator's broadcast state or a bounded job's map); null when it has none. */
+    public static CplmLoopStructure of(String loopId, CplmDynamicsParameterSetSupport.Lookup lookup) {
+        if (loopId == null || loopId.isEmpty() || lookup == null) return null;
+        try {
+            String structure = lookup.get(loopId + ":" + CplmLoopStructure.ATTR);
+            if (structure == null) structure = lookup.get(CplmLoopStructure.ATTR + ":" + loopId);
+            String evidence = lookup.get(loopId + ":" + CplmParameterSetBroadcastSupport.ATTR_LOOP_EVIDENCE);
+            return parse(loopId, structure, evidence);
+        } catch (RuntimeException e) {
+            reject(loopId, "LOOKUP_FAILED", String.valueOf(e.getMessage()));
+            return null;
+        }
+    }
+
+    /** Both attribute values of one loop as one structure; null when neither carries anything. Never throws. */
+    public static CplmLoopStructure parse(String loopId, String structureJson, String evidenceJson) {
+        CplmLoopStructure s = new CplmLoopStructure();
+        s.version = CplmLoopStructure.VERSION;
+        try {
+            readStructure(loopId, structureJson, s);
+        } catch (RuntimeException e) {
+            s.normalMode = null;
+            s.memberships = new CplmLoopStructure.Membership[0];
+            reject(loopId, "STRUCTURE_UNREADABLE", String.valueOf(e.getMessage()));
+        }
+        try {
+            s.links = readLinks(loopId, evidenceJson);
+        } catch (RuntimeException e) {
+            s.links = new CplmLoopStructure.Link[0];
+            reject(loopId, "LINKS_UNREADABLE", String.valueOf(e.getMessage()));
+        }
+        return s.isEmpty() ? null : s;
+    }
+
+    static void readStructure(String loopId, String json, CplmLoopStructure into) {
+        JsonNode n = tree(loopId, json, "STRUCTURE_NOT_JSON");
+        if (n == null || n.isNull() || n.isMissingNode()) return;            // absent or the explicit empty value
+        if (!n.isObject()) {
+            reject(loopId, "STRUCTURE_NOT_AN_OBJECT", json);
+            return;
+        }
+        if (n.size() == 0) return;                                           // {} = empty
+        JsonNode v = n.get("version");
+        int version = v == null || v.isNull() ? CplmLoopStructure.VERSION : v.asInt(-1);
+        if (version != CplmLoopStructure.VERSION) {
+            reject(loopId, "STRUCTURE_VERSION_UNKNOWN", String.valueOf(v));
+            return;
+        }
+        String mode = upper(n.get("normalMode"));
+        if (mode != null) {
+            if (NORMAL_MODES.contains(mode)) into.normalMode = mode;
+            else reject(loopId, "NORMAL_MODE_UNKNOWN", mode);
+        }
+        JsonNode ms = n.get("memberships");
+        if (ms == null || ms.isNull()) return;
+        if (!ms.isArray()) {
+            reject(loopId, "MEMBERSHIPS_NOT_AN_ARRAY", ms.toString());
+            return;
+        }
+        List<CplmLoopStructure.Membership> out = new ArrayList<>();
+        for (JsonNode m : ms) {
+            CplmLoopStructure.Membership x = membership(loopId, m);
+            if (x != null) out.add(x);
+        }
+        into.memberships = out.toArray(new CplmLoopStructure.Membership[0]);
+    }
+
+    static CplmLoopStructure.Membership membership(String loopId, JsonNode m) {
+        if (m == null || !m.isObject()) {
+            reject(loopId, "MEMBERSHIP_NOT_AN_OBJECT", String.valueOf(m));
+            return null;
+        }
+        String kind = upper(m.get("kind"));
+        String role = upper(m.get("role"));
+        if (kind == null || !KINDS.contains(kind) || role == null || !ROLES.contains(role)) {
+            reject(loopId, "MEMBERSHIP_KIND_OR_ROLE_UNKNOWN", kind + "/" + role);
+            return null;
+        }
+        CplmLoopStructure.Membership x = new CplmLoopStructure.Membership();
+        x.structureId = text(m.get("structureId"));
+        x.kind = kind;
+        x.role = role;
+        String drives = upper(m.get("outputDrives"));
+        if (drives != null) {
+            if (OUTPUT_DRIVES.contains(drives)) x.outputDrives = drives;
+            else reject(loopId, "OUTPUT_DRIVES_UNKNOWN", drives);
+        }
+        x.validFromMs = epochMs(loopId, m.get("validFrom"));
+        JsonNode ps = m.get("partners");
+        List<CplmLoopStructure.Partner> partners = new ArrayList<>();
+        if (ps != null && ps.isArray()) {
+            for (JsonNode p : ps) {
+                String partner = p != null && p.isObject() ? text(p.get("loopId")) : null;
+                String partnerRole = p != null && p.isObject() ? upper(p.get("role")) : null;
+                if (partner == null || partnerRole == null || !ROLES.contains(partnerRole)) {
+                    reject(loopId, "PARTNER_UNREADABLE", String.valueOf(p));
+                    continue;
+                }
+                CplmLoopStructure.Partner y = new CplmLoopStructure.Partner();
+                y.loopId = partner;
+                y.role = partnerRole;
+                partners.add(y);
+            }
+        } else if (ps != null && !ps.isNull()) {
+            reject(loopId, "PARTNERS_NOT_AN_ARRAY", ps.toString());
+        }
+        x.partners = partners.toArray(new CplmLoopStructure.Partner[0]);
+        return x;
+    }
+
+    /** The typed links of {@code cplm.loop.evidence}; empty when the value or its {@code links} is absent (an older cplm-api). */
+    static CplmLoopStructure.Link[] readLinks(String loopId, String evidenceJson) {
+        JsonNode n = tree(loopId, evidenceJson, "EVIDENCE_NOT_JSON");
+        if (n == null || !n.isObject()) return new CplmLoopStructure.Link[0];
+        JsonNode ls = n.get("links");
+        if (ls == null || ls.isNull()) return new CplmLoopStructure.Link[0];
+        if (!ls.isArray()) {
+            reject(loopId, "LINKS_NOT_AN_ARRAY", ls.toString());
+            return new CplmLoopStructure.Link[0];
+        }
+        List<CplmLoopStructure.Link> out = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (JsonNode l : ls) {
+            String other = l != null && l.isObject() ? text(l.get("loopId")) : null;
+            String rel = l != null && l.isObject() ? upper(l.get("relType")) : null;
+            String dir = l != null && l.isObject() ? upper(l.get("direction")) : null;
+            if (other == null || rel == null || dir == null || !DIRECTIONS.contains(dir) || other.equalsIgnoreCase(loopId)) {
+                reject(loopId, "LINK_UNREADABLE", String.valueOf(l));
+                continue;
+            }
+            if (!seen.add(other + "|" + rel + "|" + dir)) continue;
+            CplmLoopStructure.Link x = new CplmLoopStructure.Link();
+            x.loopId = other;
+            x.relType = rel;
+            x.direction = dir;
+            out.add(x);
+        }
+        return out.toArray(new CplmLoopStructure.Link[0]);
+    }
+
+    /** The JSON tree of an attribute value (a JSON string holding JSON is unwrapped once); null when blank or unreadable. */
+    private static JsonNode tree(String loopId, String json, String reason) {
+        if (json == null || json.isBlank()) return null;
+        try {
+            JsonNode n = MAPPER.readTree(json);
+            if (n != null && n.isTextual()) n = n.asText().isBlank() ? null : MAPPER.readTree(n.asText());
+            return n;
+        } catch (Exception e) {
+            reject(loopId, reason, json);
+            return null;
+        }
+    }
+
+    private static long epochMs(String loopId, JsonNode v) {
+        if (v == null || v.isNull()) return 0;
+        if (v.isNumber()) return v.asLong();
+        String t = v.asText("").trim();
+        if (t.isEmpty()) return 0;
+        try {
+            return OffsetDateTime.parse(t).toInstant().toEpochMilli();
+        } catch (Exception e) {
+            reject(loopId, "VALID_FROM_UNREADABLE", t);
+            return 0;
+        }
+    }
+
+    private static String text(JsonNode n) {
+        if (n == null || n.isNull() || n.isMissingNode() || n.isContainerNode()) return null;
+        String t = n.asText("").replace("﻿", "").trim();
+        return t.isEmpty() ? null : t;
+    }
+
+    private static String upper(JsonNode n) {
+        String t = text(n);
+        return t == null ? null : t.toUpperCase(Locale.ROOT);
+    }
+
+    /** Counted and logged once per loop, problem and value; never thrown. */
+    static void reject(String loopId, String reason, String detail) {
+        String d = detail == null ? "" : detail;
+        String key = loopId + "|" + reason + "|" + d.hashCode();
+        if (LOGGED.size() >= MAX_LOGGED || !LOGGED.add(key)) return;
+        ConfigRejections.count("LOOP_STRUCTURE_REJECTED");
+        System.out.println("CPLM_LOOP_STRUCTURE_REJECTED loop=" + loopId + " reason=" + reason
+                + " value=" + (d.length() > 200 ? d.substring(0, 200) + "..." : d));
+    }
+}

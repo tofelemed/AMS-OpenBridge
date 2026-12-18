@@ -81,37 +81,8 @@ final class RecalcSeriesCache {
         return out;
     }
 
-    /** Every field, the way the historian read set it (CplmNormalizedSample.peerCopy leaves some out). */
+    /** Every field, the way the historian read set it (CplmNormalizedSample.peerCopy leaves some out); CHG-261: the sample's own copy(). */
     static CplmNormalizedSample copyOf(CplmNormalizedSample s) {
-        if (s == null) return null;
-        CplmNormalizedSample c = new CplmNormalizedSample();
-        c.loopId = s.loopId;
-        c.eventTsMs = s.eventTsMs;
-        c.ingestTsMs = s.ingestTsMs;
-        c.pv = s.pv;
-        c.sp = s.sp;
-        c.op = s.op;
-        c.vp = s.vp;
-        c.p = s.p;
-        c.i = s.i;
-        c.d = s.d;
-        c.mode = s.mode;
-        c.quality = s.quality;
-        c.isValid = s.isValid;
-        c.historical = s.historical;
-        c.invalidReason = s.invalidReason;
-        c.loopType = s.loopType;
-        c.assetUuid = s.assetUuid;
-        c.site = s.site;
-        c.dynamicClassOverride = s.dynamicClassOverride;
-        c.resolvedProfile = s.resolvedProfile;
-        c.peerOfLoopId = s.peerOfLoopId;
-        c.configuredPeers = s.configuredPeers == null ? null : new ArrayList<>(s.configuredPeers);
-        c.relationshipRevision = s.relationshipRevision;
-        c.schemaVersion = s.schemaVersion;
-        c.bindingRevision = s.bindingRevision;
-        c.gridSeconds = s.gridSeconds;
-        c.roles = s.roles == null ? null : new LinkedHashMap<>(s.roles);
-        return c;
+        return s == null ? null : s.copy();
     }
 }

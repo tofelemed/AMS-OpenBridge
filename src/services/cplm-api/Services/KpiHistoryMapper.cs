@@ -155,7 +155,9 @@ public static class KpiHistoryMapper
             return string.IsNullOrEmpty(jar) ? null : jar[..Math.Min(12, jar.Length)];
         }
         if (f.Length <= 4 && f[0] == 'g' && char.IsDigit(f[1]))
-            return GetString(root, $"gate{f[1..]}_status");
+            // loop types B9: the engine publishes G10 as gate10_valve_output (CplmGateResult, CplmLongDiagnosticsResult), so
+            // the gate10_status read alone left g10 empty in the 12 h / 24 h and long KPI history.
+            return GetString(root, $"gate{f[1..]}_status") ?? (f == "g10" ? GetString(root, "gate10_valve_output") : null);
         if (root.TryGetProperty(f, out var el))
         {
             return el.ValueKind switch

@@ -43,23 +43,33 @@ public static class OptionalInputs
     private static InputApplicability? Declared(JsonElement engineering, string key)
     {
         if (engineering.ValueKind != JsonValueKind.Object || !engineering.TryGetProperty(key, out var v) || v.ValueKind != JsonValueKind.String) return null;
-        return (v.GetString() ?? "").Trim().ToUpperInvariant() switch
+        return Parse(v.GetString());
+    }
+
+    private static InputApplicability? Parse(string? value) =>
+        (value ?? "").Trim().ToUpperInvariant() switch
         {
             "EXPECTED" => InputApplicability.Expected,
             "NOT_INSTALLED" => InputApplicability.NotInstalled,
             "NOT_APPLICABLE" => InputApplicability.NotApplicable,
             _ => null,
         };
-    }
 
-    /// <summary>VP: the declared value, else from the command path — a valve expects it; a drive or a direct
-    /// action on the PV has no valve to report; an unknown path keeps it expected.</summary>
+    /// <summary>VP: the declared value, else from the command path — a valve expects it; a drive, a direct action on
+    /// the PV, or (loop types B3) an output that drives another loop's set point (a cascade master) has no valve to
+    /// report; an unknown path keeps it expected.</summary>
     public static InputApplicability VpApplicability(JsonElement engineering, string? commandPath) =>
-        Declared(engineering, "vpApplicability") ?? ((commandPath ?? "").Trim().ToUpperInvariant() switch
-        {
-            "OP_TO_VFD" or "OP_TO_PV" => InputApplicability.NotApplicable,
-            _ => InputApplicability.Expected,
-        });
+        Declared(engineering, "vpApplicability") ?? VpFromCommandPath(commandPath);
+
+    /// <summary>The same rule from the declared word as stored (any case; anything else = not declared) and the command path.</summary>
+    public static InputApplicability VpApplicability(string? declared, string? commandPath) =>
+        Parse(declared) ?? VpFromCommandPath(commandPath);
+
+    /// <summary>The command paths with no valve of their own (loop types B3 adds OP_TO_SLAVE_SP). SQL copy: VpApplicabilitySql.</summary>
+    public static readonly string[] NoValveCommandPaths = { "OP_TO_VFD", "OP_TO_PV", "OP_TO_SLAVE_SP" };
+
+    private static InputApplicability VpFromCommandPath(string? commandPath) =>
+        NoValveCommandPaths.Contains((commandPath ?? "").Trim().ToUpperInvariant()) ? InputApplicability.NotApplicable : InputApplicability.Expected;
 
     /// <summary>Peer links: the declared value, else expected.</summary>
     public static InputApplicability PeerApplicability(JsonElement engineering) =>
@@ -68,7 +78,7 @@ public static class OptionalInputs
     /// <summary>The same rule as <see cref="VpApplicability"/> as a SQL expression over cpm.loop_registry (fleet counts).</summary>
     public const string VpApplicabilitySql = """
         COALESCE(NULLIF(upper(trim(engineering->>'vpApplicability')), ''),
-                 CASE WHEN upper(command_path) IN ('OP_TO_VFD', 'OP_TO_PV') THEN 'NOT_APPLICABLE' ELSE 'EXPECTED' END)
+                 CASE WHEN upper(command_path) IN ('OP_TO_VFD', 'OP_TO_PV', 'OP_TO_SLAVE_SP') THEN 'NOT_APPLICABLE' ELSE 'EXPECTED' END)
         """;
 
     /// <summary>The same rule as <see cref="PeerApplicability"/> as a SQL expression over cpm.loop_registry.</summary>

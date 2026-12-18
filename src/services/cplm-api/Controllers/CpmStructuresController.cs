@@ -1,0 +1,140 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Traverse.CplmApi.Services;
+using Traverse.CplmApi.Services.Structures;
+
+namespace Traverse.CplmApi.Controllers;
+
+/// <summary>
+/// Loop types Phase 1 (docs/next-release/loop-types-phase1-design.md): control structures (cascade, ratio, split range,
+/// override, feedforward) and a loop's normal mode. Reading needs analytics.view; every change needs cpm.manage (Engineer
+/// and higher). An Engineer proposes, a different person confirms or rejects; an Admin / SuperAdmin decides alone. Only a
+/// cascade can be confirmed in this version. Errors carry a plain sentence the screen shows as it is.
+/// </summary>
+[ApiController]
+[Route("api/v1/cpm")]
+[Authorize]
+public sealed class CpmStructuresController : ControllerBase
+{
+    private readonly ControlStructureStore _store;
+    private readonly ICplmAuditEmitter _audit;
+
+    public CpmStructuresController(ControlStructureStore store, ICplmAuditEmitter audit)
+    {
+        _store = store; _audit = audit;
+    }
+
+    // identity comes from the principal the edge-trust handler built (TraverseAuth maps the gateway's X-Auth-* headers to claims)
+    private string Actor() => User.FindFirst("preferred_username")?.Value ?? User.Identity?.Name ?? "unknown";
+    private IReadOnlyList<string> Roles() => User.Claims.Where(c => c.Type == "role" || c.Type == System.Security.Claims.ClaimTypes.Role)
+        .SelectMany(c => c.Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Distinct(StringComparer.Ordinal).ToList();
+
+    /// <summary>Structures, newest first (at most 500), filtered by member loop, status and type.</summary>
+    [HttpGet("structures")]
+    [Authorize(Policy = "analytics.view")]
+    public Task<IActionResult> List([FromQuery] string? loopId, [FromQuery] string? status, [FromQuery] string? kind, CancellationToken ct) =>
+        Run(async () =>
+        {
+            var rows = await _store.ListAsync(loopId, status, kind, ct);
+            return Ok(new { count = rows.Count, structures = rows });
+        });
+
+    [HttpGet("structures/{id:guid}")]
+    [Authorize(Policy = "analytics.view")]
+    public Task<IActionResult> Get(Guid id, CancellationToken ct) =>
+        Run(async () => await _store.GetAsync(id, ct) is { } s ? Ok(s) : NotFound(Error("NOT_FOUND", $"No structure {id}.")));
+
+    [HttpGet("structures/{id:guid}/history")]
+    [Authorize(Policy = "analytics.view")]
+    public Task<IActionResult> History(Guid id, CancellationToken ct) =>
+        Run(async () => await _store.HistoryAsync(id, ct) is { } h
+            ? Ok(new { structureId = id, count = h.Count, history = h })
+            : NotFound(Error("NOT_FOUND", $"No structure {id}.")));
+
+    /// <summary>Propose a structure (an Admin / SuperAdmin saving a cascade confirms it at once).</summary>
+    [HttpPost("structures")]
+    [Authorize(Policy = "cpm.manage")]
+    public Task<IActionResult> Create([FromBody] StructureRequest? req, CancellationToken ct) =>
+        Run(async () =>
+        {
+            var r = await _store.CreateAsync(req, Actor(), Roles(), ct);
+            Audit("CPM_STRUCTURE_PROPOSED", r.Structure);
+            if (r.Structure.Status == StructureStatuses.Confirmed) Audit("CPM_STRUCTURE_CONFIRMED", r.Structure);
+            return StatusCode(StatusCodes.Status201Created, r);
+        });
+
+    /// <summary>Change a proposal (only while PROPOSED); the whole proposal is replaced.</summary>
+    [HttpPut("structures/{id:guid}")]
+    [Authorize(Policy = "cpm.manage")]
+    public Task<IActionResult> Edit(Guid id, [FromBody] StructureRequest? req, CancellationToken ct) =>
+        Run(async () =>
+        {
+            var r = await _store.EditAsync(id, req, Actor(), ct);
+            Audit("CPM_STRUCTURE_EDITED", r.Structure);
+            return Ok(r);
+        });
+
+    [HttpPost("structures/{id:guid}/confirm")]
+    [Authorize(Policy = "cpm.manage")]
+    public Task<IActionResult> Confirm(Guid id, [FromBody] StructureDecisionRequest? req, CancellationToken ct) =>
+        Run(async () =>
+        {
+            var r = await _store.ConfirmAsync(id, req?.Note, Actor(), Roles(), ct);
+            Audit("CPM_STRUCTURE_CONFIRMED", r.Structure);
+            return Ok(r);
+        });
+
+    [HttpPost("structures/{id:guid}/reject")]
+    [Authorize(Policy = "cpm.manage")]
+    public Task<IActionResult> Reject(Guid id, [FromBody] StructureDecisionRequest? req, CancellationToken ct) =>
+        Run(async () =>
+        {
+            var r = await _store.RejectAsync(id, req?.Note, Actor(), Roles(), ct);
+            Audit("CPM_STRUCTURE_REJECTED", r.Structure);
+            return Ok(r);
+        });
+
+    /// <summary>End a structure (valid_to = now or a given past time); a proposal is withdrawn. Rows are never deleted.</summary>
+    [HttpPost("structures/{id:guid}/retire")]
+    [Authorize(Policy = "cpm.manage")]
+    public Task<IActionResult> Retire(Guid id, [FromBody] StructureRetireRequest? req, CancellationToken ct) =>
+        Run(async () =>
+        {
+            var r = await _store.RetireAsync(id, req, Actor(), ct);
+            Audit("CPM_STRUCTURE_RETIRED", r.Structure);
+            return Ok(r);
+        });
+
+    /// <summary>The mode the loop normally runs in (AUT, CAS, RCAS, MAN); null = the usual rule.</summary>
+    [HttpGet("loops/{loopId}/normal-mode")]
+    [Authorize(Policy = "analytics.view")]
+    public Task<IActionResult> GetNormalMode(string loopId, CancellationToken ct) =>
+        Run(async () => await _store.GetNormalModeAsync(loopId, ct) is { } v ? Ok(v) : NotFound(Error("NOT_FOUND", $"Loop '{loopId}' is not registered.")));
+
+    [HttpPut("loops/{loopId}/normal-mode")]
+    [Authorize(Policy = "cpm.manage")]
+    public Task<IActionResult> SetNormalMode(string loopId, [FromBody] NormalModeRequest? req, CancellationToken ct) =>
+        Run(async () =>
+        {
+            var v = await _store.SetNormalModeAsync(loopId, req?.NormalMode, ct);
+            if (v is null) return NotFound(Error("NOT_FOUND", $"Loop '{loopId}' is not registered."));
+            _audit.Emit("CPM_LOOP_NORMAL_MODE_SET", Actor(), "CpmLoop", v.LoopId, new { v.NormalMode });
+            return Ok(v);
+        });
+
+    private void Audit(string eventType, StructureView s) =>
+        _audit.Emit(eventType, Actor(), "CpmControlStructure", s.StructureId.ToString(),
+            new { s.Kind, s.Name, s.Status, members = s.Members.Select(m => new { m.LoopId, m.Role, m.OutputDrives }) });
+
+    private static object Error(string code, string message) => new { error = code, message };
+
+    /// <summary>The store's plain-language refusals as HTTP answers.</summary>
+    private async Task<IActionResult> Run(Func<Task<IActionResult>> action)
+    {
+        try { return await action(); }
+        catch (StructureValidationException ex) { return UnprocessableEntity(Error("STRUCTURE_INVALID", ex.Message)); }
+        catch (StructureConflictException ex) { return Conflict(Error("STRUCTURE_CONFLICT", ex.Message)); }
+        catch (StructureForbiddenException ex) { return StatusCode(StatusCodes.Status403Forbidden, Error("STRUCTURE_FORBIDDEN", ex.Message)); }
+        catch (StructureNotFoundException ex) { return NotFound(Error("NOT_FOUND", ex.Message)); }
+    }
+}

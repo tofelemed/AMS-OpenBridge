@@ -143,40 +143,16 @@ export function fmtWindowLateness(w: CpmWindowSpec): string | null {
 }
 
 /**
- * Controller-mode classification — a faithful mirror of the engine's
- * CplmNormalizedSample.isAutoMode() (P1-7), including its ordering: explicit
- * manual tokens are checked BEFORE the compound-string fallback so IMAN/ROUT
- * are never mistaken for auto.
+ * Controller-mode classification for the mode track — the engine's vocabulary (P1-7: AUT, CAS/CASCADE are auto,
+ * IMAN/ROUT never are), checked before the compound-string fallback.
  *
  * This exists because the UI re-introduced the exact bug that P1-7 fixed in the
  * engine: the mode track tested `mode === 'AUTO'`, and the strings real systems
  * emit are "AUT", "CAS"/"CASCADE", "MAN" — so the good branch was unreachable
  * and a loop in perfect automatic rendered amber across its whole history.
- * If you change the engine's sets, change these too.
+ * CHG-260: the words now come from utils/modeVocabulary (the frontend's one copy of contracts/mode-vocabulary/v1.json).
  */
-const AUTO_MODE_TOKENS = new Set([
-  'AUTO', 'AUT', 'A', 'AUTOMATIC', 'NORMAL', 'NORM',
-  'CAS', 'CASC', 'CASCADE', 'RSP', 'DDC', 'SUP', 'SUPERVISORY',
-]);
-const MANUAL_MODE_TOKENS = new Set([
-  'MAN', 'MANUAL', 'M', 'IMAN', 'ROUT', 'LO', 'LOCAL', 'OFF', 'TRACK',
-]);
-
-export type ModeClass = 'auto' | 'manual' | 'unknown';
-
-export function classifyMode(mode: string | null | undefined): ModeClass {
-  if (mode == null) return 'unknown';
-  const m = mode.trim().toUpperCase();
-  if (m === '' || m === 'UNKNOWN') return 'unknown';
-  if (MANUAL_MODE_TOKENS.has(m)) return 'manual';
-  if (AUTO_MODE_TOKENS.has(m)) return 'auto';
-  if (m.includes('AUTO') || m.includes('CASCADE')) return 'auto';
-  // A manual-family compound ("IMAN-TRACK") should not fall through to unknown
-  // looking neutral; the engine treats everything non-auto as not-auto, and the
-  // track's job is to show when the loop was NOT under closed-loop control.
-  if (m.includes('MAN')) return 'manual';
-  return 'unknown';
-}
+export { modeTrackClass as classifyMode, type ModeTrackClass as ModeClass } from '../../utils/modeVocabulary';
 
 /** Diagnosis / band / state → tone, in one place so every screen agrees. */
 export function toneFor(value: string | null | undefined): CpmTone {

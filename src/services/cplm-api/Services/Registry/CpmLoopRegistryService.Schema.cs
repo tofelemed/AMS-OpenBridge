@@ -102,6 +102,8 @@ public sealed partial class CpmLoopRegistryService
                     projected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     PRIMARY KEY (loop_id, signal_role));
                 """);
+            // Loop types Phase 1: loop_registry.normal_mode and the control structure tables (74_cplm_control_structures.sql)
+            await conn.ExecuteAsync(Structures.ControlStructureSchema.Ddl);
             _logger.LogInformation("CPM loop registry schema ensured");
         }
         catch

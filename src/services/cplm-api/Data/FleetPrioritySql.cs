@@ -43,7 +43,7 @@ public static class FleetPrioritySql
         ) v ON TRUE
         {RefillSql.NewestProbe}
         LEFT JOIN LATERAL (
-            SELECT f.opened_at, f.window_count, f.ack_state, f.shelve_until
+            SELECT f.opened_at, f.window_count, f.ack_state, f.shelf_state, f.shelve_until
             FROM analytics.cplm_event_frames f
             WHERE lower(f.loop_id) = lower(r.loop_id) AND f.window_kind = @windowKind AND f.closed_at IS NULL
             ORDER BY f.opened_at DESC
@@ -57,8 +57,14 @@ public static class FleetPrioritySql
           AND v.diagnosis ~ '^(CONFIRMED|SUSPECTED|DETECTED|CLASSIFIED)_'
         """;
 
+    /// <summary>
+    /// Loop types B8: the shelf lives in shelf_state since CHG-032 (ack_state SHELVED is only a row the conversion has not
+    /// reached), so the old ack_state test never matched: shelved loops stayed in the queue and the shelved count was 0.
+    /// Same rule as the events page (EventPageSql.ShelfActive) and EventShelvingRules.IsActiveShelf: SHELVED with an
+    /// expiry still ahead.
+    /// </summary>
     private const string ActivelyShelved =
-        "(e.ack_state = 'SHELVED' AND (e.shelve_until IS NULL OR e.shelve_until > now()))";
+        "((e.shelf_state = 'SHELVED' OR (e.shelf_state = 'NONE' AND e.ack_state = 'SHELVED')) AND e.shelve_until > now())";
 
     /// <summary>1 High, 2 Medium, 3 Low — the matrix above.</summary>
     private const string Priority = """

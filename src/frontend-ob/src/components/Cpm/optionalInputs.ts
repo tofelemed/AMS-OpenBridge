@@ -21,11 +21,15 @@ const norm = (v: unknown): Applicability | null => {
   return s === 'EXPECTED' || s === 'NOT_INSTALLED' || s === 'NOT_APPLICABLE' ? s : null;
 };
 
+/** Command paths with no valve of their own: a drive, a direct action on PV, and (loop types B3) an output that drives
+ * another loop's set point (a cascade master). Same list as cplm-api OptionalInputs.NoValveCommandPaths. */
+const NO_VALVE_PATHS = new Set(['OP_TO_VFD', 'OP_TO_PV', 'OP_TO_SLAVE_SP']);
+
 export function vpApplicabilityOf(loop: Pick<CpmLoop, 'engineering' | 'model'> | undefined | null): Applicability {
   const declared = norm(loop?.engineering?.vpApplicability);
   if (declared) return declared;
-  const path = (loop?.model?.commandPath ?? '').toUpperCase();
-  return path === 'OP_TO_VFD' || path === 'OP_TO_PV' ? 'NOT_APPLICABLE' : 'EXPECTED';
+  const path = (loop?.model?.commandPath ?? '').trim().toUpperCase();
+  return NO_VALVE_PATHS.has(path) ? 'NOT_APPLICABLE' : 'EXPECTED';
 }
 
 export function peerApplicabilityOf(loop: Pick<CpmLoop, 'engineering'> | undefined | null): Applicability {

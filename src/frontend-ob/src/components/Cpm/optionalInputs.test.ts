@@ -11,6 +11,9 @@ describe('optional inputs', () => {
     expect(vpApplicabilityOf(loop(null, 'OP_TO_VFD'))).toBe('NOT_APPLICABLE');
     expect(vpApplicabilityOf(loop(null, 'op_to_pv'))).toBe('NOT_APPLICABLE');
     expect(vpApplicabilityOf(loop(null, 'OP_TO_VALVE'))).toBe('EXPECTED');
+    // loop types B3: a cascade master drives the slave's set point, not a valve
+    expect(vpApplicabilityOf(loop(null, 'OP_TO_SLAVE_SP'))).toBe('NOT_APPLICABLE');
+    expect(vpApplicabilityOf(loop({ vpApplicability: 'EXPECTED' }, 'OP_TO_SLAVE_SP'))).toBe('EXPECTED');
     expect(vpApplicabilityOf(loop(null, null))).toBe('EXPECTED');
     expect(vpApplicabilityOf(loop({ vpApplicability: 'not_installed' }, 'OP_TO_VFD'))).toBe('NOT_INSTALLED');
     expect(vpApplicabilityOf(loop({ vpApplicability: 'nonsense' }, 'OP_TO_VFD'))).toBe('NOT_APPLICABLE');

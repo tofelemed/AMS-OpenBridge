@@ -1,0 +1,55 @@
+{
+  "contract": "mode-vocabulary",
+  "version": 1,
+  "description": "Every controller-mode word the CPA chain understands and its class. One source for the five copies: Flink CplmNormalizedSample (via ModeVocabulary.java) and ResponseJobConfig, ingestion-service Pipeline/ModeVocabulary.cs, frontend utils/modeVocabulary.ts (Cpm/shared.tsx re-exports it). Each copy has a test that reads this file.",
+  "normalisation": "trim, then upper-case. A blank value or UNKNOWN is no mode (not automatic, not recognised).",
+  "classes": {
+    "AUTOMATIC":             { "automatic": true },
+    "CASCADE":               { "automatic": true },
+    "REMOTE_CASCADE":        { "automatic": true },
+    "SUPERVISORY":           { "automatic": true },
+    "MANUAL":                { "automatic": false },
+    "INITIALIZATION_MANUAL": { "automatic": false },
+    "TRACKING":              { "automatic": false },
+    "PRIMARY_DIRECT":        { "automatic": false },
+    "OUT_OF_SERVICE":        { "automatic": false }
+  },
+  "words": {
+    "AUTO": "AUTOMATIC",
+    "AUT": "AUTOMATIC",
+    "A": "AUTOMATIC",
+    "AUTOMATIC": "AUTOMATIC",
+    "NORMAL": "AUTOMATIC",
+    "NORM": "AUTOMATIC",
+    "CAS": "CASCADE",
+    "CASC": "CASCADE",
+    "CASCADE": "CASCADE",
+    "RSP": "CASCADE",
+    "RCAS": "REMOTE_CASCADE",
+    "DDC": "SUPERVISORY",
+    "SUP": "SUPERVISORY",
+    "SUPERVISORY": "SUPERVISORY",
+    "MAN": "MANUAL",
+    "MANUAL": "MANUAL",
+    "M": "MANUAL",
+    "LO": "MANUAL",
+    "LOCAL": "MANUAL",
+    "OFF": "MANUAL",
+    "ROUT": "MANUAL",
+    "IMAN": "INITIALIZATION_MANUAL",
+    "TRK": "TRACKING",
+    "TRACK": "TRACKING",
+    "PRD": "PRIMARY_DIRECT",
+    "O/S": "OUT_OF_SERVICE",
+    "OOS": "OUT_OF_SERVICE"
+  },
+  "fallback": {
+    "description": "Only for a value that is not one of the words above (exact words always win, so IMAN or ROUT never reach it). Checked in this order; the first match gives the class. Anything else is unrecognised and counts as not automatic.",
+    "contains": [
+      { "text": "AUTO", "class": "AUTOMATIC" },
+      { "text": "CASCADE", "class": "CASCADE" }
+    ]
+  },
+  "added_in_v1": ["RCAS", "TRK", "PRD", "O/S", "OOS"],
+  "note": "Every word recognised before v1 keeps its automatic / not-automatic answer. RCAS was unrecognised (not automatic) before v1 and is automatic from v1. The plant maps its numbers to AUT, MAN, CAS and IMAN only."
+}

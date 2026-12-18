@@ -34,6 +34,16 @@ public static class RegistryEditMerge
         return (apply, refused);
     }
 
+    /// <summary>Loop types B1: one path per role. Two entries of one role used to fail deep in the write (single and bulk
+    /// path) with a .NET message; now the row is refused with a plain one.</summary>
+    public static void EnsureOnePathPerRole(IEnumerable<CpmTagMapEntry>? tags)
+    {
+        var twice = (tags ?? Array.Empty<CpmTagMapEntry>())
+            .GroupBy(t => (t.SignalRole ?? "").ToUpperInvariant()).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
+        if (twice.Count > 0)
+            throw new ArgumentException($"Each signal role takes one path; given more than once: {string.Join(", ", twice)}");
+    }
+
     /// <summary>A request entry without a source keeps the stored source of the same role and path.</summary>
     public static IReadOnlyList<CpmTagMapEntry> MergeTagSources(IEnumerable<CpmTagMapEntry> existing, IReadOnlyList<CpmTagMapEntry> incoming)
     {

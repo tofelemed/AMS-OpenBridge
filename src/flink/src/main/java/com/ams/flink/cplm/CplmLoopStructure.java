@@ -1,0 +1,87 @@
+package com.ams.flink.cplm;
+
+import java.io.Serializable;
+
+/**
+ * CHG-261 (loop types Phase 1, design section 3): a loop's place in the confirmed control structures and its typed
+ * registry links, as the registry publishes them on the per-loop metadata envelope - {@code cplm.loop.structure}
+ * ({@code {"version":1,"normalMode":..,"memberships":[..]}}) and the {@code links} array of {@code cplm.loop.evidence}.
+ * Parsed by {@link CplmLoopStructureParser}; carried on {@link CplmNormalizedSample#loopStructure}.
+ *
+ * Phase 1 carries it only: no gate, verdict, KPI or System Response reads it. It is not part of the loop profile, so no
+ * profile hash (bundle_hash, method run ids) sees it.
+ *
+ * State: it rides samples held in keyed state (the Long job's rolling buffer, the Short job's buffer). Every class here
+ * is a Flink POJO and the lists are arrays of POJOs, so Flink never falls back to Kryo for it and a later field can
+ * be added the same way this one was (POJO schema evolution). The profile join shares one instance per loop between its
+ * samples (Flink copies records between operators): never mutate one.
+ */
+public class CplmLoopStructure implements Serializable {
+    private static final long serialVersionUID = 1L;
+
+    /** The envelope parameter name (keyed {@code <loopId>:cplm.loop.structure} in the broadcast state). */
+    public static final String ATTR = "cplm.loop.structure";
+
+    /** The payload version this build reads. */
+    public static final int VERSION = 1;
+
+    public int version;
+    /** The loop's declared normal mode: AUT / CAS / RCAS / MAN; null = today's rule. */
+    public String normalMode;
+    /** Confirmed structures whose period covers the publish time; never null (may be empty). */
+    public Membership[] memberships = new Membership[0];
+    /** The registry's typed links (repair B2); never null (may be empty). The untyped {@code peers} list stays on configuredPeers. */
+    public Link[] links = new Link[0];
+
+    public CplmLoopStructure() {
+    }
+
+    /** No normal mode, no membership and no link: the same as no structure. */
+    public boolean isEmpty() {
+        return normalMode == null && (memberships == null || memberships.length == 0) && (links == null || links.length == 0);
+    }
+
+    /** One structure this loop belongs to. */
+    public static class Membership implements Serializable {
+        private static final long serialVersionUID = 1L;
+
+        public String structureId;
+        /** CASCADE / RATIO / SPLIT_RANGE / OVERRIDE / FEEDFORWARD. */
+        public String kind;
+        /** MASTER / SLAVE / RATIO_SLAVE / WILD_FLOW / VALVE_A / VALVE_B / CANDIDATE / FF_INPUT. */
+        public String role;
+        /** VALVE / VFD / SLAVE_SP; null = not declared. */
+        public String outputDrives;
+        /** The structure's valid-from (epoch ms); 0 = not given or unreadable. */
+        public long validFromMs;
+        /** The other members; never null (may be empty). */
+        public Partner[] partners = new Partner[0];
+
+        public Membership() {
+        }
+    }
+
+    /** Another member of the same structure. */
+    public static class Partner implements Serializable {
+        private static final long serialVersionUID = 1L;
+
+        public String loopId;
+        public String role;
+
+        public Partner() {
+        }
+    }
+
+    /** One registry link of this loop, typed (PEER / UPSTREAM_OF / ...), OUT = this loop is its from-end. */
+    public static class Link implements Serializable {
+        private static final long serialVersionUID = 1L;
+
+        public String loopId;
+        public String relType;
+        /** OUT or IN. */
+        public String direction;
+
+        public Link() {
+        }
+    }
+}

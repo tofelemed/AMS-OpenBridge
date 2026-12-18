@@ -197,6 +197,8 @@ public final class CplmParameterSetBroadcastSupport {
         private final String site;
         private transient Map<String, Cached> resolvedCache;
         private transient Map<String, GateConfigBundle> parsedBundles;
+        /** CHG-261: loop -> its parsed structure (null = none), cleared on every control record like the profile cache. */
+        private transient Map<String, CplmLoopStructure> structureCache;
         private transient ConfigAck.WorkerIdentity identity;
         private transient String hmacKey;
         private transient long restoredCheckpointId = -1;
@@ -273,6 +275,7 @@ public final class CplmParameterSetBroadcastSupport {
             }
             cache().clear();
             bundles().clear();
+            structures().clear();
         }
 
         private static void put(BroadcastState<String, String> state, String k, String v) {
@@ -330,6 +333,24 @@ public final class CplmParameterSetBroadcastSupport {
             if (parsedBundles == null) parsedBundles = new HashMap<>();
             return parsedBundles;
         }
+
+        /**
+         * CHG-261: the loop's structure from this operator's broadcast state ({@link CplmLoopStructureParser}); one shared
+         * instance per loop until the next control record. Never throws: a bad value means no structure.
+         */
+        CplmLoopStructure loopStructure(String loopId, ReadOnlyContext ctx) throws Exception {
+            if (loopId == null) return null;
+            Map<String, CplmLoopStructure> c = structures();
+            if (c.containsKey(loopId)) return c.get(loopId);
+            CplmLoopStructure s = CplmLoopStructureParser.of(loopId, CplmDynamicsParameterSetSupport.of(ctx.getBroadcastState(PROFILE_STATE)));
+            c.put(loopId, s);
+            return s;
+        }
+
+        private Map<String, CplmLoopStructure> structures() {
+            if (structureCache == null) structureCache = new HashMap<>();
+            return structureCache;
+        }
     }
 
     static final class SampleProfileBroadcastFn extends ProfileBroadcastFn<CplmNormalizedSample> {
@@ -342,6 +363,7 @@ public final class CplmParameterSetBroadcastSupport {
                                    Collector<CplmNormalizedSample> out) throws Exception {
             emitRestoredNacks(nack -> ctx.output(ACKS, nack));
             sample.resolvedProfile = resolve(sample.loopId, sample.loopType, sample.assetUuid, sample.site, sample.eventTsMs, ctx);
+            sample.loopStructure = loopStructure(sample.loopId, ctx);     // CHG-261: carried only (Phase 1), never in the profile
             out.collect(sample);
         }
     }

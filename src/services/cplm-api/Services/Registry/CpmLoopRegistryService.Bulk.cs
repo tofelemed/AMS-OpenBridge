@@ -298,7 +298,8 @@ public sealed partial class CpmLoopRegistryService
                  service_family, dynamic_class, objective_type, topology, command_path, acquisition, classification_source)
             VALUES {string.Join(", ", values)}
             ON CONFLICT (loop_id) DO UPDATE SET
-                asset_id = EXCLUDED.asset_id, display_name = EXCLUDED.display_name,
+                -- loop types B1: an import row without an asset keeps the stored asset link (a re-import used to clear it)
+                asset_id = COALESCE(EXCLUDED.asset_id, cpm.loop_registry.asset_id), display_name = EXCLUDED.display_name,
                 site = EXCLUDED.site, area = EXCLUDED.area, unit = EXCLUDED.unit,
                 loop_type = EXCLUDED.loop_type, criticality = EXCLUDED.criticality,
                 is_active = TRUE, tags = EXCLUDED.tags,

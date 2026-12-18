@@ -245,10 +245,9 @@ public static partial class EffectiveEntries
     /// <summary>G14 Confirmation: a measured valve non-following period (the two G10 values); no valve position declared = not applicable.</summary>
     private static Answer Proof(PropertySources.Entry src, Facts f)
     {
-        var declared = (f.Ctx.Loop.Engineering?.VpApplicability ?? "").Trim().ToUpperInvariant();
-        var path = (f.Model.CommandPath ?? "").Trim().ToUpperInvariant();
-        var applicability = declared is "EXPECTED" or "NOT_INSTALLED" or "NOT_APPLICABLE" ? declared : path is "OP_TO_VFD" or "OP_TO_PV" ? "NOT_APPLICABLE" : "EXPECTED";
-        if (applicability != "EXPECTED") return new Answer(null, Text(src, "noValve"), NoSlots);
+        // loop types B3: one rule (OptionalInputs), so a cascade master (OP_TO_SLAVE_SP) has no valve here either
+        var applicability = Registry.OptionalInputs.VpApplicability(f.Ctx.Loop.Engineering?.VpApplicability, f.Model.CommandPath);
+        if (applicability != Registry.InputApplicability.Expected) return new Answer(null, Text(src, "noValve"), NoSlots);
         return new Answer(null, Text(src), Slots(("error", Plain(f.Num("G10.nonfollowing_error_pp") ?? 5.0)), ("dwell", Fmt(f.Num("G10.nonfollowing_dwell_s") ?? 60.0))));
     }
 }

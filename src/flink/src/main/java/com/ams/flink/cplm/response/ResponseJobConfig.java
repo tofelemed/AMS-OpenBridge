@@ -84,7 +84,11 @@ public final class ResponseJobConfig implements Serializable {
      */
     public java.util.Set<String> captureModes = new java.util.HashSet<>(java.util.Set.of("AUT"));
 
-    private static final java.util.Set<String> MANUAL_MODES = java.util.Set.of("MAN", "MANUAL", "M", "IMAN", "ROUT", "LO", "LOCAL", "OFF", "TRACK");
+    /**
+     * CHG-260: every word of the mode vocabulary (contracts/mode-vocabulary/v1.json) that is not automatic - the nine words
+     * of before plus TRK, PRD, O/S and OOS, which no default capture mode named anyway. A manual word never captures.
+     */
+    static final java.util.Set<String> MANUAL_MODES = com.ams.flink.cplm.ModeVocabulary.notAutomaticWords();
 
     /** A DCS mode string as one canonical name: the Auto and Cascade spellings collapse to AUT and CAS; null when blank. */
     public static String canonicalMode(String mode) {

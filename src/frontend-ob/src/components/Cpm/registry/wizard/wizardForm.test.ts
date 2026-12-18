@@ -85,3 +85,24 @@ describe('activateRequestOf engineering (B12)', () => {
     expect(activateRequestOf({ ...initialForm(), loopId: 'X' }, undefined, false).engineering).toEqual({ vpApplicability: 'EXPECTED' });
   });
 });
+
+describe('activateRequestOf signal roles (loop types B1)', () => {
+  const withExtras = { ...loop, tags: { ...loop.tags, STATUS: 'marun/hdpe/u45/45fic-109.status', upstream: 'marun/hdpe/u45/45tic-110.pv' } } as unknown as CpmLoop;
+  it('an edit keeps the roles the form has no field for', () => {
+    const roles = activateRequestOf(initialForm(withExtras), withExtras, false).tags!.map(t => `${t.signalRole}=${t.unsPath}`);
+    expect(roles).toEqual(expect.arrayContaining([
+      'PV=marun/hdpe/u45/45fic-109.pv', 'STATUS=marun/hdpe/u45/45fic-109.status', 'UPSTREAM=marun/hdpe/u45/45tic-110.pv',
+    ]));
+    expect(roles).toHaveLength(6);
+  });
+  it('clearing VP on the form still removes VP (the form owns it)', () => {
+    const withVp = { ...withExtras, tags: { ...withExtras.tags, VP: 'marun/hdpe/u45/45fic-109.vp' } } as unknown as CpmLoop;
+    const tags = activateRequestOf({ ...initialForm(withVp), vp: '' }, withVp, false).tags!;
+    expect(tags.some(t => t.signalRole === 'VP')).toBe(false);
+    expect(tags.some(t => t.signalRole === 'STATUS')).toBe(true);
+  });
+  it('a new loop sends only the form roles', () => {
+    const f = { ...initialForm(), loopId: 'X', pv: 'a/b/x.pv' };
+    expect(activateRequestOf(f, undefined, false).tags).toEqual([{ signalRole: 'PV', unsPath: 'a/b/x.pv' }]);
+  });
+});

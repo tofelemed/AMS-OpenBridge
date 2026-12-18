@@ -122,6 +122,47 @@ public sealed class FleetPrioritySqlTests : IAsyncLifetime
     }
 }
 
+/// <summary>Loop types B8: the shelf the screen sets (shelf_state, CHG-032) takes the loop out of the queue and is counted.</summary>
+[Trait("Category", "Integration")]
+public sealed class FleetPriorityShelfStateTests : IAsyncLifetime
+{
+    private NpgsqlDataSource _db = null!;
+    public Task InitializeAsync() { _db = NpgsqlDataSource.Create(TestDb.ConnectionString()); return Task.CompletedTask; }
+    public async Task DisposeAsync() => await _db.DisposeAsync();
+
+    private static object Args() => new
+    {
+        site = (string?)null, area = (string?)null, unit = (string?)null,
+        windowKind = "24h", limit = 5000, staleSeconds = FleetLatestSql.StaleAfterSeconds("24h"),
+    };
+
+    [Fact]
+    public async Task A_shelf_set_through_shelf_state_leaves_the_queue_and_counts()
+    {
+        await using var conn = await _db.OpenConnectionAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        var before = (await conn.QueryAsync<(string loop_id, DateTime? episode_opened_at)>(
+            "SELECT loop_id, episode_opened_at FROM (" + FleetPrioritySql.Queue() + ") q", Args(), tx)).ToList();
+        var target = before.FirstOrDefault(r => r.episode_opened_at != null).loop_id;
+        if (target is null) return; // no open episode on this database: nothing to shelve
+        var shelvedBefore = await conn.ExecuteScalarAsync<int>(FleetPrioritySql.ShelvedCount(), Args(), tx);
+
+        await conn.ExecuteAsync("""
+            UPDATE analytics.cplm_event_frames SET shelf_state = 'SHELVED', shelve_until = now() + interval '1 hour', ack_state = 'UNACKNOWLEDGED'
+            WHERE lower(loop_id) = lower(@loop) AND window_kind = '24h' AND closed_at IS NULL
+            """, new { loop = target }, tx);
+        (await conn.QueryAsync<string>("SELECT loop_id FROM (" + FleetPrioritySql.Queue() + ") q", Args(), tx)).Should().NotContain(target);
+        (await conn.ExecuteScalarAsync<int>(FleetPrioritySql.ShelvedCount(), Args(), tx)).Should().Be(shelvedBefore + 1);
+
+        await conn.ExecuteAsync("""
+            UPDATE analytics.cplm_event_frames SET shelf_state = 'EXPIRED'
+            WHERE lower(loop_id) = lower(@loop) AND window_kind = '24h' AND closed_at IS NULL
+            """, new { loop = target }, tx);
+        (await conn.QueryAsync<string>("SELECT loop_id FROM (" + FleetPrioritySql.Queue() + ") q", Args(), tx)).Should().Contain(target);
+        await tx.RollbackAsync();
+    }
+}
+
 public sealed class FleetPriorityLabelTests
 {
     [Theory]

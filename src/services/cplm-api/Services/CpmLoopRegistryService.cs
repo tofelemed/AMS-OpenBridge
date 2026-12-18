@@ -300,6 +300,7 @@ public sealed partial class CpmLoopRegistryService : ICpmLoopRegistryService
         if (!ValidLoopTypes.Contains(request.LoopType?.ToUpperInvariant()))
             throw new ArgumentException($"loopType must be one of: {string.Join(", ", ValidLoopTypes)}");
 
+        Registry.RegistryEditMerge.EnsureOnePathPerRole(request.Tags);   // loop types B1
         var roles = (request.Tags ?? Array.Empty<CpmTagMapEntry>())
             .Select(t => t.SignalRole.ToUpperInvariant()).ToHashSet();
         var missing = RequiredRoles.Where(r => !roles.Contains(r)).ToList();
@@ -326,9 +327,9 @@ public sealed partial class CpmLoopRegistryService : ICpmLoopRegistryService
     internal static readonly System.Text.RegularExpressions.Regex PvUnitPattern =
         new(@"^[\p{L}\p{N} °%/.\-·²³µ()^*]{1," + MaxPvUnitLength + "}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
-    public async Task<bool> DeleteAsync(string loopId, CancellationToken ct)
+    public async Task<bool> DeleteAsync(string loopId, CancellationToken ct, string? actor = null)
     {
-        var result = await BulkDeleteAsync(new[] { loopId }, ct);
+        var result = await BulkDeleteAsync(new[] { loopId }, ct, actor);
         return result.Deleted > 0;
     }
 
@@ -337,7 +338,7 @@ public sealed partial class CpmLoopRegistryService : ICpmLoopRegistryService
     /// are released set-at-a-time, the registry rows go in one DELETE, and the
     /// tombstones are pipelined behind a single flush.
     /// </summary>
-    public async Task<CpmBulkDeleteResult> BulkDeleteAsync(IReadOnlyList<string> loopIds, CancellationToken ct)
+    public async Task<CpmBulkDeleteResult> BulkDeleteAsync(IReadOnlyList<string> loopIds, CancellationToken ct, string? actor = null)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         await EnsureSchemaAsync(ct);
@@ -366,8 +367,8 @@ public sealed partial class CpmLoopRegistryService : ICpmLoopRegistryService
         // loop_tag_map, loop_link and loop_signal_asset cascade. Analytics rows are
         // deliberately kept: gate results are evidence, and retiring a loop must
         // not erase the history of what it did.
-        var affected = await conn.ExecuteAsync(
-            "DELETE FROM cpm.loop_registry WHERE loop_id = ANY(@ids)", new { ids = target });
+        // Loop types Q4: their open control structures end first, in the DELETE's transaction (Registry/...Retire.cs).
+        var (affected, structureRepublish) = await DeleteRegistryRowsAsync(conn, target, actor ?? "unknown", ct);
 
         foreach (var loopId in target)
         {
@@ -390,6 +391,7 @@ public sealed partial class CpmLoopRegistryService : ICpmLoopRegistryService
         }
         try { _producer.Flush(TimeSpan.FromSeconds(30)); }
         catch (Exception ex) { _logger.LogWarning(ex, "Tombstone flush did not complete"); }
+        await RepublishAfterStructureEndAsync(structureRepublish, ct);   // the partners lose the membership
 
         sw.Stop();
         _logger.LogInformation(

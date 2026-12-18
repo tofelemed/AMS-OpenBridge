@@ -55,6 +55,15 @@ public final class CplmNormalizedSample implements Serializable {
     /** v2.5 (2F.1): the registry's configured peers of this loop as of the broadcast (own samples only). */
     public java.util.List<String> configuredPeers;
     public long relationshipRevision;
+    /**
+     * CHG-261 (loop types Phase 1, design section 3): the loop's control structure and typed links as the registry
+     * publishes them ({@code cplm.loop.structure} + the {@code links} of {@code cplm.loop.evidence}), stamped by the
+     * profile join; null when the loop has none. Phase 1: carried only, nothing reads it for judgement. Deliberately NOT
+     * on the profile, so no profile hash (bundle_hash, run ids) changes. The profile join shares one instance per loop (Flink
+     * copies it with the record between operators): never mutate it.
+     * A plain Flink POJO (arrays of POJOs, no Kryo), so a savepoint written without this field restores (field added).
+     */
+    public CplmLoopStructure loopStructure;
 
     // ── v2.5 schema 1.1 (spec v6 R03/C02): per-role provenance ─────────────────────
     /** "1.0" (top-level fields only, roles synthesised) or "1.1" (producer wrote roles{}). */
@@ -120,7 +129,42 @@ public final class CplmNormalizedSample implements Serializable {
         c.bindingRevision = bindingRevision;
         c.gridSeconds = gridSeconds;
         c.roles = roles;
+        c.loopStructure = loopStructure;                 // CHG-261: the sample's own loop's structure (a peer's, for the window)
         c.peerOfLoopId = peerOf;
+        return c;
+    }
+
+    /** Every field (the lists and the role map copied, the profile and the loop structure shared: neither is mutated). */
+    public CplmNormalizedSample copy() {
+        CplmNormalizedSample c = new CplmNormalizedSample();
+        c.loopId = loopId;
+        c.eventTsMs = eventTsMs;
+        c.ingestTsMs = ingestTsMs;
+        c.pv = pv;
+        c.sp = sp;
+        c.op = op;
+        c.vp = vp;
+        c.p = p;
+        c.i = i;
+        c.d = d;
+        c.mode = mode;
+        c.quality = quality;
+        c.isValid = isValid;
+        c.historical = historical;
+        c.invalidReason = invalidReason;
+        c.loopType = loopType;
+        c.assetUuid = assetUuid;
+        c.site = site;
+        c.dynamicClassOverride = dynamicClassOverride;
+        c.resolvedProfile = resolvedProfile;
+        c.peerOfLoopId = peerOfLoopId;
+        c.configuredPeers = configuredPeers == null ? null : new java.util.ArrayList<>(configuredPeers);
+        c.relationshipRevision = relationshipRevision;
+        c.loopStructure = loopStructure;
+        c.schemaVersion = schemaVersion;
+        c.bindingRevision = bindingRevision;
+        c.gridSeconds = gridSeconds;
+        c.roles = roles == null ? null : new java.util.LinkedHashMap<>(roles);
         return c;
     }
 
@@ -253,24 +297,12 @@ public final class CplmNormalizedSample implements Serializable {
      * A cascade / remote-setpoint slave qualifies: its setpoint comes from a
      * master, but the algorithm is controlling. Manual, initialization-manual
      * and remote-output do not.
+     *
+     * CHG-260: the words and their classes live in {@link ModeVocabulary} (the copy of
+     * contracts/mode-vocabulary/v1.json); the answer for every word recognised before is unchanged.
      */
-    private static final java.util.Set<String> AUTO_MODE_TOKENS = java.util.Set.of(
-            "AUTO", "AUT", "A", "AUTOMATIC", "NORMAL", "NORM",
-            "CAS", "CASC", "CASCADE", "RSP", "DDC", "SUP", "SUPERVISORY");
-
-    private static final java.util.Set<String> MANUAL_MODE_TOKENS = java.util.Set.of(
-            "MAN", "MANUAL", "M", "IMAN", "ROUT", "LO", "LOCAL", "OFF", "TRACK");
-
     public boolean isAutoMode() {
-        if (mode == null) return false;
-        String m = mode.trim().toUpperCase();
-        if (m.isEmpty() || "UNKNOWN".equals(m)) return false;
-        // Explicit manual tokens first: IMAN/ROUT must never be mistaken for
-        // auto by the looser substring fallback below.
-        if (MANUAL_MODE_TOKENS.contains(m)) return false;
-        if (AUTO_MODE_TOKENS.contains(m)) return true;
-        // Compound vendor strings, e.g. "AUTO-CAS".
-        return m.contains("AUTO") || m.contains("CASCADE");
+        return ModeVocabulary.isAutomatic(mode);
     }
 
     /**

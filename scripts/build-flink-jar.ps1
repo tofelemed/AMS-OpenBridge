@@ -36,8 +36,11 @@ if (Test-Path $jarOut -PathType Container) {
 # `clean` has already deleted the previous jar (changes_tracker CHG-008 §2).
 $mvnGoals = if ($RunTests) { @("mvn", "-q", "package") } else { @("mvn", "-q", "package", "-Dmaven.test.skip=true") }
 Write-Host "[Flink] Building JAR via maven:3.9-eclipse-temurin-11 ($(if ($RunTests) { 'with tests' } else { 'tests skipped' }))..." -ForegroundColor Cyan
+# CHG-260: ModeVocabularyContractTest reads contracts/mode-vocabulary/v1.json; /contracts is ../../contracts from /build.
+$contractsDir = Join-Path $root "contracts"
 docker run --rm `
     -v "${flinkDir}:/build" `
+    -v "${contractsDir}:/contracts:ro" `
     -w /build `
     maven:3.9-eclipse-temurin-11 `
     @mvnGoals

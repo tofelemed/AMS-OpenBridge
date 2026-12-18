@@ -184,14 +184,22 @@ function derivedKept(form: WizardState, editLoop: CpmLoop | undefined): WizardSt
   return form.vpApplicability === shown ? { ...form, vpApplicability: '' } : form;
 }
 
+/** The stored roles this form has no field for and carries through an edit unchanged (cplm-api's other optional roles). */
+const CARRIED_ROLES = new Set(['STATUS', 'QUALITY', 'UPSTREAM', 'UTILITY']);
+
 /**
  * The activate request. Activate is an upsert, so an edit must send back what the form does not show:
- * the asset link and the step-test approval of the stored loop.
+ * the asset link, the step-test approval and the signal roles the form has no field for.
  */
 export function activateRequestOf(form: WizardState, editLoop: CpmLoop | undefined, allowUnmodelledLocation: boolean): CpmActivateRequest {
   const tags: CpmTagMapEntry[] = [];
   for (const [role, path] of [['PV', form.pv], ['SP', form.sp], ['OP', form.op], ['MODE', form.mode], ['VP', form.vp]] as const)
     if (path.trim()) tags.push({ signalRole: role, unsPath: path.trim() });
+  // Loop types B1: the server replaces the whole role mapping, so an edit sends back the roles this form does not show
+  // (STATUS, QUALITY, UPSTREAM, UTILITY ... from an import); before, a screen edit deleted them.
+  for (const [role, path] of Object.entries(editLoop?.tags ?? {}))
+    if (CARRIED_ROLES.has(role.toUpperCase()) && typeof path === 'string' && path.trim())
+      tags.push({ signalRole: role.toUpperCase(), unsPath: path.trim() });
   return {
     loopId: form.loopId.trim(),
     displayName: form.displayName.trim(),

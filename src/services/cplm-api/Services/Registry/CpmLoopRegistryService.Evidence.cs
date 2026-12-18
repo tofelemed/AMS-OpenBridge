@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 using NpgsqlTypes;
 using Traverse.CplmApi.Services.Registry;
+using Traverse.CplmApi.Services.Structures;
 
 namespace Traverse.CplmApi.Services;
 
@@ -52,6 +53,7 @@ public sealed partial class CpmLoopRegistryService
     public async Task PublishEvidenceBatchAsync(IReadOnlyList<string> loopIds, CancellationToken ct)
     {
         if (loopIds.Count == 0) return;
+        await EnsureSchemaAsync(ct);   // loop types Phase 1: normal_mode and the structure tables (cheap after the first call)
         var ids = loopIds.ToArray();
         await using var conn = await _dataSource.OpenConnectionAsync(ct);
 
@@ -61,9 +63,13 @@ public sealed partial class CpmLoopRegistryService
             if (!peers.TryGetValue(loop, out var list)) peers[loop] = list = new List<string>();
             list.Add(peer);
         }
+        // Loop types Phase 1 (design section 3): the typed links (repair B2) and the active confirmed structures, one
+        // set-based query each for the whole batch.
+        var typedLinks = await StructureEnvelope.ReadLinksAsync(conn, ids);
+        var memberships = await StructureEnvelope.ReadMembershipsAsync(conn, ids);
 
-        var rows = (await conn.QueryAsync<(string LoopId, string? Monitoring, string? Engineering, string? CommandPath)>("""
-            SELECT loop_id, monitoring::text, engineering::text, command_path
+        var rows = (await conn.QueryAsync<(string LoopId, string? Monitoring, string? Engineering, string? CommandPath, string? NormalMode)>("""
+            SELECT loop_id, monitoring::text, engineering::text, command_path, normal_mode
             FROM cpm.loop_registry WHERE loop_id = ANY(@ids)
             """, new { ids })).ToList();
         // v2.5 (2G.1): the loop model dimensions ride the same envelope as cplm.loop.model
@@ -86,35 +92,17 @@ public sealed partial class CpmLoopRegistryService
             await conn.ExecuteAsync(mirrorSql, new { ids = withoutPeers, configured = "false" });
 
         var published = 0;
-        foreach (var (loopId, monitoringJson, engineeringJson, commandPath) in rows)
+        foreach (var (loopId, monitoringJson, engineeringJson, commandPath, normalMode) in rows)
         {
-            var links = peers.TryGetValue(loopId, out var l) ? l : new List<string>();
             var monitoring = ParseJson(monitoringJson);
             var stepTest = monitoring.TryGetProperty("evidence", out var ev)
                 && ev.TryGetProperty("stepTestApproved", out var st) && st.ValueKind == JsonValueKind.True;
-
-            var parameters = new List<Dictionary<string, string>>
-            {
-                new()
-                {
-                    ["name"] = "cplm.loop.evidence",
-                    ["value"] = JsonSerializer.Serialize(new Dictionary<string, object>
-                    {
-                        ["hasPeerLinks"] = links.Count > 0,
-                        ["hasStepTest"] = stepTest,
-                        ["peers"] = links
-                    })
-                }
-            };
-
-            if (EngineeringParameter(engineeringJson, commandPath) is { } engParam) parameters.Add(engParam);
-            if (models.TryGetValue(loopId, out var modelDto)) parameters.Add(ModelParameter(modelDto));
-
-            var envelope = JsonSerializer.Serialize(new Dictionary<string, object>
-            {
-                ["calcInstanceId"] = loopId,
-                ["parameters"] = parameters
-            });
+            var envelope = EvidenceEnvelope(loopId,
+                peers.TryGetValue(loopId, out var l) ? l : new List<string>(),
+                typedLinks.TryGetValue(loopId, out var tl) ? tl : new List<StructureEnvelope.LinkEntry>(),
+                stepTest, EngineeringParameter(engineeringJson, commandPath),
+                models.TryGetValue(loopId, out var modelDto) ? ModelParameter(modelDto) : null,
+                StructureEnvelope.StructureParameter(normalMode, memberships.GetValueOrDefault(loopId)));
 
             try
             {
@@ -143,74 +131,35 @@ public sealed partial class CpmLoopRegistryService
         _logger.LogInformation("Published loop evidence for {Count} loop(s)", published);
     }
 
-    public async Task PublishEvidenceAsync(string loopId, CancellationToken ct)
+    /// <summary>
+    /// The per-loop metadata envelope, one definition for the single and the batch publish. Shape consumed by
+    /// CplmParameterSetBroadcastSupport.applyUpdateToState: parameters[].name lands in broadcast state under
+    /// "&lt;calcInstanceId&gt;:&lt;name&gt;". Order: evidence, engineering, model (when known), structure (always, loop types Phase 1).
+    /// </summary>
+    internal static string EvidenceEnvelope(string loopId, IReadOnlyList<string> peers, IReadOnlyList<StructureEnvelope.LinkEntry> links,
+        bool stepTest, Dictionary<string, string> engineering, Dictionary<string, string>? model, Dictionary<string, string> structure)
     {
-        await using var conn = await _dataSource.OpenConnectionAsync(ct);
-        var links = (await conn.QueryAsync<string>("""
-            SELECT to_loop_id FROM cpm.loop_link WHERE from_loop_id = @loopId
-            UNION
-            SELECT from_loop_id FROM cpm.loop_link WHERE to_loop_id = @loopId AND rel_type = 'PEER'
-            """, new { loopId })).ToList();
-
-        var row = await conn.QueryFirstOrDefaultAsync<(string? Monitoring, string? Engineering, string? CommandPath)>(
-            "SELECT monitoring::text, engineering::text, command_path FROM cpm.loop_registry WHERE loop_id = @loopId", new { loopId });
-        var modelRow = await conn.QueryFirstOrDefaultAsync(CpmLoopRegistryReads.RegistrySelect + " WHERE loop_id = @loopId", new { loopId });
-        var monitoringJson = row.Monitoring;
-        var monitoring = ParseJson(monitoringJson);
-        var stepTest = monitoring.TryGetProperty("evidence", out var ev)
-            && ev.TryGetProperty("stepTestApproved", out var st) && st.ValueKind == JsonValueKind.True;
-
-        // Keep the registry's own mirror of peer status truthful for readiness reads.
-        await conn.ExecuteAsync("""
-            UPDATE cpm.loop_registry
-            SET monitoring = jsonb_set(monitoring, '{evidence,peerLinksConfigured}', @configured::jsonb, true),
-                updated_at = NOW()
-            WHERE loop_id = @loopId
-            """, new { loopId, configured = links.Count > 0 ? "true" : "false" });
-
-        var evidence = JsonSerializer.Serialize(new Dictionary<string, object>
-        {
-            ["hasPeerLinks"] = links.Count > 0,
-            ["hasStepTest"] = stepTest,
-            ["peers"] = links
-        });
-
-        // Envelope shape consumed by CplmParameterSetBroadcastSupport.applyUpdateToState:
-        // parameters[].name lands in broadcast state under "<calcInstanceId>:<name>",
-        // which is exactly the key applyLoopEvidence reads.
         var parameters = new List<Dictionary<string, string>>
         {
-            new() { ["name"] = "cplm.loop.evidence", ["value"] = evidence }
+            new() { ["name"] = "cplm.loop.evidence", ["value"] = StructureEnvelope.EvidenceJson(peers, links, stepTest) },
+            // P3-8 - the OP and PV engineering ranges (merge-only, applied after profile resolution); CHG-088: also vpApplicability.
+            engineering,
         };
-
-        // P3-8 - broadcast the OP and PV engineering ranges so the engine can normalize a
-        // non-0-100 OP (e.g. a 0-1 valve fraction) and scale the good-error band to the
-        // PV span before gate evaluation. Merge-only key applied AFTER profile
-        // resolution; it can never clobber the class pack. CHG-088: it also carries vpApplicability.
-        if (EngineeringParameter(row.Engineering, row.CommandPath) is { } engParam) parameters.Add(engParam);
-        if (modelRow is not null) parameters.Add(ModelParameter(CpmLoopRegistryReads.ReadModel(modelRow)));
-
-        var envelope = JsonSerializer.Serialize(new Dictionary<string, object>
+        if (model is not null) parameters.Add(model);
+        parameters.Add(structure);
+        return JsonSerializer.Serialize(new Dictionary<string, object>
         {
             ["calcInstanceId"] = loopId,
             ["parameters"] = parameters
         });
-
-        try
-        {
-            await _producer.ProduceAsync(_options.MetadataTopic,
-                new Message<string, string> { Key = loopId, Value = envelope }, ct);
-            _logger.LogInformation(
-                "Published loop evidence for {LoopId}: peers={PeerCount} stepTest={StepTest}",
-                loopId, links.Count, stepTest);
-        }
-        catch (Exception ex)
-        {
-            // Never fail onboarding on a broadcast hiccup: the topic is compacted
-            // and a later publish (or PublishAllEvidenceAsync at startup) recovers.
-            _logger.LogWarning(ex, "Could not publish loop evidence for {LoopId}", loopId);
-        }
     }
+
+    /// <summary>
+    /// One loop. Loop types Phase 1: the batch path with one id, so both publish the same envelope (the topic is
+    /// compacted by loop: a single republish without the structure attribute would erase it). The loop must be
+    /// registered (both callers check); an unregistered id publishes nothing.
+    /// </summary>
+    public Task PublishEvidenceAsync(string loopId, CancellationToken ct) => PublishEvidenceBatchAsync(new[] { loopId }, ct);
 
     /// <summary>v2.5 (2G.1): the cplm.loop.model attribute - the five dimensions, the acquisition contract and the classification source.</summary>
     private static Dictionary<string, string> ModelParameter(CpmLoopModelDto m) => new()

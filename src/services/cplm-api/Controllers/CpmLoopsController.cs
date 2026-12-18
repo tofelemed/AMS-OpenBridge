@@ -185,7 +185,7 @@ public sealed class CpmLoopsController : ControllerBase
                 message = $"{ids.Count} loops exceeds the {MaxBulkLoops}-per-request limit; split the batch.",
             });
 
-        var result = await _registry.BulkDeleteAsync(ids, ct);
+        var result = await _registry.BulkDeleteAsync(ids, ct, Actor());
         _logger.LogInformation("Bulk retire: {Deleted}/{Requested} in {Ms} ms",
             result.Deleted, result.Requested, result.ElapsedMs);
         _audit.Emit("CPM_LOOPS_BULK_RETIRED", Actor(), "CpmLoop", $"bulk:{result.Deleted}",
@@ -252,7 +252,7 @@ public sealed class CpmLoopsController : ControllerBase
     [Authorize(Policy = "cpm.manage")]
     public async Task<IActionResult> Delete(string loopId, CancellationToken ct)
     {
-        var deleted = await _registry.DeleteAsync(loopId, ct);
+        var deleted = await _registry.DeleteAsync(loopId, ct, Actor());
         if (deleted)
             _audit.Emit("CPM_LOOP_DELETED", Actor(), "CpmLoop", loopId,
                 new { note = "Analytics history retained" });
@@ -297,7 +297,7 @@ public sealed class CpmLoopsController : ControllerBase
 
     private async Task<IActionResult> SetRetired(string loopId, bool retire, string? reason, CancellationToken ct)
     {
-        var result = await _registry.SetRetiredAsync(loopId, retire, ct);
+        var result = await _registry.SetRetiredAsync(loopId, retire, ct, Actor());
         var outcome = result.Outcome;
         loopId = result.LoopId ?? loopId;
         if (outcome == LoopRetireOutcome.NotFound)

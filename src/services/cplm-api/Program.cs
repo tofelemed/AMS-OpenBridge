@@ -170,6 +170,8 @@ builder.Services.AddSingleton<Traverse.CplmApi.Services.Config.LoopSettingsServi
 builder.Services.AddSingleton<Traverse.CplmApi.Services.Config.LoopValueReads>();
 // v2.5 (1H.3): effective-dated primary Instrumental device bindings per loop signal.
 builder.Services.AddSingleton<Traverse.CplmApi.Services.IInstrumentBindingService, Traverse.CplmApi.Services.InstrumentBindingService>();
+// Loop types Phase 1: control structures (cascade ...) and a loop's normal mode; changes re-publish the members' envelopes.
+builder.Services.AddSingleton<Traverse.CplmApi.Services.Structures.ControlStructureStore>();
 builder.Services.AddSingleton<Traverse.CplmApi.Services.InstrumentHealthReads>();
 builder.Services.AddSingleton<Traverse.CplmApi.Services.InstrumentHealthMirrorWriter>();
 builder.Services.AddSingleton<Traverse.CplmApi.Services.ResponseResultStore>();
