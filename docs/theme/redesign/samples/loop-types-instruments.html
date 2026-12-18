@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="day">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loop types: Instruments tab (sample)</title>
+<style>
+  /* Traverse tokens: an exact copy of src/frontend-ob/src/styles/traverse-tokens.css and styles/signal-colours.css (day / night).
+     No other colour value is used below. A SAMPLE FOR APPROVAL ONLY: nothing here is built. */
+  :root { --traverse-diag-f-fill:#D92D45; --traverse-diag-f-text:#FFFFFF; --traverse-diag-c-fill:#F79B4A; --traverse-diag-c-text:#152238; --traverse-diag-s-fill:#F7D75C; --traverse-diag-s-text:#152238; --traverse-diag-m-fill:#79B6FF; --traverse-diag-m-text:#152238; }
+  [data-theme="day"] { color-scheme: light; --traverse-surface-page:#F3F6FA; --traverse-surface-panel:#FFFFFF; --traverse-surface-raised:#E8EEF5; --traverse-surface-hover:#E5ECF4; --traverse-surface-selected:#DDF3F6; --traverse-border-subtle:#D3DCE8; --traverse-border-strong:#75879C; --traverse-text-primary:#152238; --traverse-text-secondary:#4B5D73; --traverse-text-muted:#596B81; --traverse-action-primary:#006B83; --traverse-action-hover:#00576B; --traverse-action-active:#00485A; --traverse-action-on:#FFFFFF; --traverse-focus:#006B83; --traverse-status-danger-fg:#B42332; --traverse-status-danger-bg:#FDECEE; --traverse-status-warning-fg:#8A5700; --traverse-status-warning-bg:#FFF3D6; --traverse-status-success-fg:#16724A; --traverse-status-info-fg:#1764C0; --traverse-status-info-bg:#E9F1FC; --traverse-status-unknown-fg:#4B5D73; --traverse-status-unknown-bg:#E8EEF5; --traverse-overlay:rgb(243 246 250 / 0.6);
+    --signal-pv:#40c057; --signal-sp:#535353; --signal-op:#fab005; --signal-vp:#e64980; }
+  [data-theme="night"] { color-scheme: dark; --traverse-surface-page:#0B1220; --traverse-surface-panel:#111C2E; --traverse-surface-raised:#18263B; --traverse-surface-hover:#213149; --traverse-surface-selected:#143540; --traverse-border-subtle:#2A3A52; --traverse-border-strong:#6F849F; --traverse-text-primary:#EAF1FA; --traverse-text-secondary:#A8B7CC; --traverse-text-muted:#8D9FB7; --traverse-action-primary:#54D6E8; --traverse-action-hover:#81E4F0; --traverse-action-active:#33BACC; --traverse-action-on:#0B1220; --traverse-focus:#7CE8F4; --traverse-status-danger-fg:#FF7A85; --traverse-status-danger-bg:#351E2B; --traverse-status-warning-fg:#F5C451; --traverse-status-warning-bg:#332A16; --traverse-status-success-fg:#56D6A1; --traverse-status-info-fg:#7EB1FF; --traverse-status-info-bg:#1B2D46; --traverse-status-unknown-fg:#A8B7CC; --traverse-status-unknown-bg:#18263B; --traverse-overlay:rgb(11 18 32 / 0.6);
+    --signal-pv:#51cf66; --signal-sp:#9a9a9a; --signal-op:#ffd43b; --signal-vp:#f783ac; }
+  html { --page:var(--traverse-surface-page); --panel:var(--traverse-surface-panel); --raised:var(--traverse-surface-raised); --hover:var(--traverse-surface-hover); --selected:var(--traverse-surface-selected); --border:var(--traverse-border-subtle); --strong:var(--traverse-border-strong); --text:var(--traverse-text-primary); --text2:var(--traverse-text-secondary); --muted:var(--traverse-text-muted); --action:var(--traverse-action-primary); --action-h:var(--traverse-action-hover); --action-a:var(--traverse-action-active); --on:var(--traverse-action-on); --warn:var(--traverse-status-warning-fg); --warn-bg:var(--traverse-status-warning-bg); --bad:var(--traverse-status-danger-fg); --ok:var(--traverse-status-success-fg); --info:var(--traverse-status-info-fg); --info-bg:var(--traverse-status-info-bg); --unk:var(--traverse-status-unknown-fg); --unk-bg:var(--traverse-status-unknown-bg); }
+  [data-theme="night"] .in, [data-theme="night"] select.in { background: var(--raised); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.5 "Noto Sans", Inter, ui-sans-serif, system-ui, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: 2px solid var(--traverse-focus); outline-offset: 3px; }
+  /* the sample bar: not part of the page */
+  .sbar { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 8px 16px; background: var(--raised); border-bottom: 2px dashed var(--strong); font-size: 13px; color: var(--text2); }
+  .sbar [data-g] { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; } .sbar b { color: var(--text); font-weight: 600; }
+  .sbar button { height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
+  .sbar button[aria-pressed="true"] { background: var(--selected); border-color: var(--action); color: var(--action); font-weight: 600; }
+  .frame { container-type: inline-size; position: relative; margin: 0 auto; width: 100%; background: var(--page); }
+  .frame.fixed { outline: 1px dashed var(--strong); }
+  /* shell: header 64, sidebar 220 (rail below 1280, drawer below 1024), content 24 */
+  .shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: 64px auto; min-height: 1000px; }
+  .top { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--border); min-width: 0; }
+  .brand { width: 204px; font-size: 18px; font-weight: 700; white-space: nowrap; } .brand span { color: var(--action); font-size: 15px; font-weight: 600; margin-inline-start: 6px; }
+  .topf { height: 40px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--strong); border-radius: 6px; color: var(--text); white-space: nowrap; min-width: 0; overflow: hidden; }
+  .topf.s { width: 320px; color: var(--muted); } .topf.b { border: 0; } .top .menu { display: none; } .grow { flex: 1; }
+  .side { border-inline-end: 1px solid var(--border); padding: 12px 8px; font-size: 13px; }
+  .side h6 { margin: 14px 12px 4px; font-size: 12px; font-weight: 700; color: var(--text); }
+  .side div { height: 32px; display: flex; align-items: center; padding: 0 12px 0 34px; border-radius: 6px; color: var(--text); white-space: nowrap; }
+  .side div.on { background: var(--selected); color: var(--action); font-weight: 600; box-shadow: inset 3px 0 0 var(--action); }
+  main { padding: 24px 24px 40px; min-width: 0; }
+  .head { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .eyebrow { display: block; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--text2); }
+  h1 { margin: 2px 0 0; font-size: 24px; font-weight: 600; line-height: 1.25; }
+  .acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-start; }
+  /* the registry's tab strip (new): the app's ui-tabs */
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 16px; overflow-x: auto; }
+  .tab { height: 40px; padding: 0 16px; display: inline-flex; align-items: center; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text2); font: inherit; cursor: pointer; white-space: nowrap; }
+  .tab:hover { background: var(--hover); } .tab[aria-selected="true"] { color: var(--action); border-bottom-color: var(--action); font-weight: 600; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
+  /* buttons: the app's standard (Look 1): Primary solid cyan, Secondary = neutral tint, regular weight */
+  .btn { height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 16px; border-radius: 6px; border: 1px solid var(--border); background: var(--raised); color: var(--text); font: inherit; white-space: nowrap; cursor: pointer; }
+  .btn:hover { border-color: var(--action); color: var(--action); } .btn:active { background: var(--selected); border-color: var(--action-a); color: var(--action-a); }
+  .btn--p { background: var(--action); border-color: var(--action); color: var(--on); font-weight: 600; } .btn--p:hover { background: var(--action-h); border-color: var(--action-h); color: var(--on); }
+  .btn--d { background: var(--bad); border-color: var(--bad); color: var(--on); font-weight: 600; } .btn--d:hover { color: var(--on); border-color: var(--bad); }
+  .btn--sm { height: 32px; padding: 0 12px; } .btn--x { background: none; border: 0; color: inherit; width: 40px; padding: 0; font-size: 18px; }
+  .btn[disabled], .btn[disabled]:hover { background: var(--raised); border-color: var(--border); color: var(--muted); cursor: not-allowed; font-weight: 400; }
+  .rb { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; } .rb small { font-size: 12px; color: var(--text2); max-width: 220px; text-align: end; }
+  .lnk { color: var(--action); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; background: none; border: 0; padding: 0; font: inherit; }
+  /* fields */
+  .in { height: 40px; padding: 0 12px; border: 1px solid var(--strong); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; min-width: 0; }
+  .in::placeholder { color: var(--muted); } .in[disabled] { background: var(--raised); color: var(--text2); }
+  .fl { display: flex; flex-direction: column; gap: 4px; min-width: 0; } .fl > span:first-child { font-size: 12px; color: var(--text2); display: flex; align-items: center; gap: 4px; }
+  .fl small { font-size: 12px; color: var(--text2); } .fgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: 12px; }
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; padding: 16px 16px 12px; } .filters .srch { flex: 1 1 260px; }
+  /* tables: the app's DataTable; cards below 820 px */
+  table.dt { width: 100%; border-collapse: collapse; }
+  .dt th { height: 40px; padding: 0 16px; text-align: start; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text2); border-block: 1px solid var(--border); white-space: nowrap; }
+  .dt td { height: 56px; padding: 6px 16px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .dt tr.c { cursor: pointer; } .dt tr.c:hover td { background: var(--hover); } .dt tr.sel td { background: var(--selected); } .dt tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--action); }
+  .dt strong { font-weight: 600; } .sub { display: block; font-size: 12px; color: var(--text2); } .chev { color: var(--muted); font-size: 18px; width: 24px; }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  .pager { display: flex; justify-content: center; gap: 6px; padding: 14px; flex-wrap: wrap; }
+  .pg { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--strong); border-radius: 6px; font-size: 13px; } .pg.on { background: var(--selected); border-color: var(--action); color: var(--action); font-weight: 600; } .pg.g { border: 0; }
+  /* pills (TonePill / WordPill) and the NE107 badge */
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 1px 10px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel); color: var(--text); white-space: nowrap; vertical-align: 1px; }
+  .pill b { font-size: 12px; } .w b { color: var(--warn); } .m b { color: var(--muted); } .o b { color: var(--ok); } .i b { color: var(--info); }
+  button.pill { cursor: pointer; font: inherit; font-size: 13px; } button.pill:hover { border-color: var(--action); }
+  .ne { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .chip { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 4px; font-size: 12px; font-weight: 700; flex: none; }
+  .chip.f { background: var(--traverse-diag-f-fill); color: var(--traverse-diag-f-text); } .chip.c { background: var(--traverse-diag-c-fill); color: var(--traverse-diag-c-text); }
+  .chip.s { background: var(--traverse-diag-s-fill); color: var(--traverse-diag-s-text); } .chip.m { background: var(--traverse-diag-m-fill); color: var(--traverse-diag-m-text); }
+  .chip.ok { border: 1px solid var(--strong); color: var(--text2); }
+  .nc { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 0 8px; border-radius: 10px; background: var(--unk-bg); color: var(--unk); border: 1px dashed var(--strong); white-space: nowrap; }
+  .sw { display: inline-block; width: 18px; height: 3px; border-radius: 2px; margin-inline-end: 8px; vertical-align: middle; }
+  /* ? help in a circle, text on hover or focus */
+  .q { position: relative; display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--strong); border-radius: 50%; font-size: 10px; color: var(--muted); font-weight: 400; letter-spacing: 0; text-transform: none; cursor: help; flex: none; vertical-align: 1px; }
+  .q:hover::after, .q:focus::after { content: attr(data-tip); position: absolute; top: 22px; left: -12px; width: 280px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--strong); border-radius: 8px; color: var(--text); font-size: 13px; line-height: 1.45; white-space: pre-line; text-align: start; z-index: 30; }
+  /* dialogs and drawers: cyan band head (Look 1), foot on the page colour */
+  .scrim { position: absolute; inset: 0; z-index: 40; background: var(--traverse-overlay); display: none; justify-content: center; align-items: flex-start; padding: 88px 16px 16px; }
+  .scrim.on { display: flex; } .scrim.side-on { justify-content: flex-end; padding: 64px 0 0; }
+  .dlg { width: 820px; max-width: 100%; overflow: hidden; } .dlg--n { width: 560px; }
+  .dh { display: flex; align-items: center; gap: 8px; padding: 12px 12px 12px 20px; background: var(--action); color: var(--on); }
+  .dh .t { font-size: 18px; font-weight: 600; line-height: 1.25; } .dh .st { display: block; font-size: 13px; }
+  .db { padding: 16px 20px; max-height: 70vh; overflow: auto; }
+  .df { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; gap: 8px; padding: 12px 20px; background: var(--page); border-top: 1px solid var(--border); }
+  .drawer { position: sticky; top: 120px; width: 400px; max-width: 100%; height: calc(100vh - 200px); min-height: 420px; border-radius: 12px 0 0 12px; display: flex; flex-direction: column; overflow: hidden; } .drawer .db { max-height: none; flex: 1; }
+  .part { margin-top: 16px; } .part:first-child { margin-top: 0; } .part h3 { margin: 0 0 8px; font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .kv { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); } .kv > span:first-child { color: var(--text2); }
+  .note { margin: 8px 0 0; color: var(--text2); font-size: 13px; } .warnl { color: var(--warn); font-size: 13px; margin: 8px 0 0; }
+  .hide { display: none !important; }
+  /* responsive: rail below 1280, drawer navigation below 1024, cards below 820, one column below 600 */
+  @container (max-width: 1279.98px) {
+    .shell { grid-template-columns: 64px minmax(0, 1fr); } .side h6, .side div { font-size: 0; padding: 0; justify-content: center; } .side h6 { height: 8px; margin: 0; }
+    .side div::before { content: ""; width: 18px; height: 18px; border: 1.5px solid currentColor; border-radius: 4px; opacity: .55; } .side div.on::before { opacity: 1; }
+    .brand { width: auto; margin-inline-end: 8px; } .topf.s { width: 220px; }
+  }
+  @container (max-width: 1023.98px) {
+    .shell { grid-template-columns: minmax(0, 1fr); } .side { display: none; } .top .menu { display: inline-flex; } .topf.s { width: 40px; padding: 0; justify-content: center; } .topf.s span { display: none; }
+  }
+  @container (max-width: 820px) {
+    table.dt thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    table.dt, .dt tbody { display: block; } .dt tr { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 8px 16px; padding: 12px; border-bottom: 1px solid var(--border); }
+    .dt td { display: block; height: auto; padding: 0; border: 0; background: transparent !important; box-shadow: none !important; } .dt td:first-child { grid-column: 1 / -1; padding-inline-end: 28px; }
+    .dt td[data-label]::before { content: attr(data-label); display: block; color: var(--text2); font-size: 12px; } .dt tr.c:hover { background: var(--hover); } .dt tr.sel { background: var(--selected); }
+    .dt td.chev { position: absolute; top: 12px; right: 12px; width: auto; }
+  }
+  @container (max-width: 600px) {
+    main { padding: 16px 16px 32px; } .head > .acts { width: 100%; } .frame .filters > *, .frame .filters select.in { flex: 1 1 100%; } .kv { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .scrim { padding: 72px 8px 8px; } .tabs { flex-wrap: wrap; overflow: visible; } .topf.p { max-width: 150px; }
+  }
+  @container (max-width: 479.98px) { .brand b { display: none; } .top { gap: 4px; padding: 0 8px; } .who { display: none; } }
+  .mark .nw { outline: 2px dashed var(--action); outline-offset: 2px; } /* sample only: what the page gains */
+  /* this page: the Instruments tab inside Loop Registry */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tile { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; text-align: start; font: inherit; color: var(--text); cursor: pointer; }
+  .tile:hover { border-color: var(--action); } .tile[aria-pressed="true"] { border-color: var(--action); background: var(--selected); }
+  .tile .cap { font-size: 12px; color: var(--text2); text-transform: uppercase; letter-spacing: .05em; } .tile .val { font-size: 24px; font-weight: 600; } .tile .val b { color: var(--warn); font-size: 14px; margin-inline-end: 6px; }
+  .tile .sub2 { font-size: 13px; color: var(--text2); }
+  .filters select.in { flex: 0 1 210px; } .vhead { display: flex; align-items: center; gap: 8px; padding: 16px 16px 12px; } .vhead h2 { margin: 0; font-size: 18px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
+  .from { font-size: 12px; color: var(--text2); } .stc { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .counts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+  .drop { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px; border: 1px dashed var(--strong); border-radius: 8px; }
+  .hist { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; } .hist > span:first-child { color: var(--text2); }
+  table.mini { width: 100%; border-collapse: collapse; font-size: 13px; } .mini th { text-align: start; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text2); padding: 6px 8px 6px 0; border-bottom: 1px solid var(--border); }
+  .mini td { padding: 8px 8px 8px 0; border-bottom: 1px solid var(--border); vertical-align: top; } tr.ended td { color: var(--text2); }
+  .st-l { display: block; }
+  .dtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="sbar">
+  <b>Sample only, not part of the page</b>
+  <span data-g="theme">Theme <button data-v="day">Day</button><button data-v="night">Night</button></span>
+  <span data-g="width">Width <button data-v="fit">Window</button><button data-v="1440">1440</button><button data-v="1000">1000</button><button data-v="768">768</button><button data-v="390">390</button></span>
+  <span data-g="role">Signed in as <button data-v="eng">Engineer</button><button data-v="admin">Administrator</button></span>
+  <span data-g="mark">New items <button data-v="on">Outline</button><button data-v="off">Hide outline</button></span>
+  <span data-g="state">Show <button data-v="list">Devices</button><button data-v="detail">PT60278 detail</button><button data-v="unknown">Tags not in the list</button><button data-v="nodev">Loops without a device</button><button data-v="import">Import: review</button><button data-v="applied">Import: done</button></span>
+</div>
+<div class="frame" id="frame"><div class="shell">
+  <header class="top"><button class="btn btn--x menu" aria-label="Menu">☰</button><div class="brand"><b>Traverse</b><span>CPA</span></div>
+    <span class="topf p">⌂ HDPE Plant · 175 loops ▾</span><span class="topf s" title="Search">⌕<span>&nbsp; Search loops, tags and records</span></span><span class="grow"></span>
+    <span class="topf b" title="Day or night">☀</span><span class="topf b">◯ <span class="who" id="who">Administrator</span> ▾</span></header>
+  <nav class="side" aria-label="CPA pages">
+    <h6>Find problems</h6><div>Overview</div><div>Performance</div><div>Loop Events</div>
+    <h6>Check a loop</h6><div>Loop Explorer</div><div>Historical</div>
+    <h6>Understand the cause</h6><div>Investigation</div><div>Evidence Workbench</div><div>Evidence Replay</div><div>Window Inspector</div><div>Calculations</div><div>System Response</div>
+    <h6>Engineering</h6><div>Trend</div>
+    <h6>Set up</h6><div class="on">Loop Registry</div><div>Gate Configuration</div>
+    <h6>System</h6><div>Pipeline Health</div><div>Administration</div><div>Governance</div>
+  </nav>
+  <main>
+    <div class="head"><div><span class="eyebrow">Set up</span><h1>Loop Registry</h1></div><span class="grow"></span>
+      <div class="acts nw" id="acts"></div></div>
+    <div class="tabs" role="tablist" aria-label="Loop Registry">
+      <button class="tab" role="tab" aria-selected="false" onclick="location.href='loop-types-registry-list.html'">Loops</button>
+      <button class="tab" role="tab" aria-selected="false" onclick="location.href='loop-types-structures.html'">Structures</button>
+      <button class="tab nw" role="tab" aria-selected="true">Instruments</button>
+    </div>
+    <div class="tiles nw" id="tiles"></div>
+    <section class="card nw" aria-label="Instruments" id="body"></section>
+  </main>
+</div>
+<div class="scrim" id="scrim">
+  <div class="card drawer" data-dlg="dev" role="dialog" aria-label="Device">
+    <div class="dh"><div><span class="t" id="dvTag"></span><span class="st" id="dvSub"></span></div><span class="grow"></span><button class="btn btn--x" onclick="closeDlg()" aria-label="Close">✕</button></div>
+    <div class="db" id="dvBody"></div>
+  </div>
+  <div class="card dlg" data-dlg="imp" role="dialog" aria-label="Import device list">
+    <div class="dh"><div><span class="t">Import device list</span></div><span class="grow"></span><button class="btn btn--x" onclick="closeDlg()" aria-label="Close">✕</button></div>
+    <div class="db"><div class="dtabs" id="iTabs"></div><div id="iPane"></div></div>
+    <div class="df" id="iFoot"></div>
+  </div>
+</div>
+</div>
+<script>
+  // ---- shared sample plumbing: theme, width, role, dialogs (not part of the page) ----
+  const $ = id => document.getElementById(id), $$ = s => [...document.querySelectorAll(s)];
+  const P = new URLSearchParams(location.search);
+  let ROLE = P.get('role') === 'eng' ? 'eng' : 'admin';
+  const pressed = (g, v) => $$(`[data-g="${g}"] button`).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+  const pill = (tone, glyph, word, tip) => `<span class="pill ${tone}"${tip ? ` title="${tip}"` : ''}>${glyph ? `<b>${glyph}</b>` : ''}${word}</span>`;
+  const q = tip => `<span class="q" tabindex="0" role="note" aria-label="${tip.replace(/"/g, '&quot;')}" data-tip="${tip.replace(/"/g, '&quot;')}">?</span>`;
+  const NE = { F: 'Failure', C: 'Function check', S: 'Out of specification', M: 'Maintenance request' };
+  const ne = c => c === 'OK' ? '<span class="ne"><span class="chip ok" aria-hidden="true">✓</span>OK</span>'
+    : c === 'NC' ? pill('m', '○', 'Not checked') : `<span class="ne"><span class="chip ${c.toLowerCase()}" aria-hidden="true">${c}</span>${NE[c]}</span>`;
+  const noComm = since => `<span class="nc" title="No message from the device since ${since}. Its last real state is kept.">⌁ No comm</span>`;
+  function setTheme(t) { document.documentElement.dataset.theme = t; pressed('theme', t); }
+  function setWidth(w) { $('frame').style.width = w === 'fit' ? '' : `${w}px`; $('frame').classList.toggle('fixed', w !== 'fit'); pressed('width', w); }
+  function setRole(r) { ROLE = r; pressed('role', r); $('who').textContent = r === 'eng' ? 'Engineer' : 'Administrator'; if (window.render) render(); }
+  function setMark(v) { document.body.classList.toggle('mark', v === 'on'); pressed('mark', v); }
+  function boot(first) { setTheme(P.get('theme') === 'night' ? 'night' : 'day'); setWidth(P.get('w') || 'fit'); setMark('on'); setRole(ROLE); const s = P.get('state') || first; pressed('state', s); setState(s); }
+  function openDlg(id, side) { $('scrim').classList.add('on'); $('scrim').classList.toggle('side-on', !!side); $$('#scrim > [data-dlg]').forEach(d => d.classList.toggle('hide', d.dataset.dlg !== id)); }
+  function closeDlg() { $('scrim').classList.remove('on', 'side-on'); }
+  document.addEventListener('click', e => {
+    const b = e.target.closest('.sbar [data-g] button');
+    if (b) ({ theme: setTheme, width: setWidth, role: setRole, mark: setMark, state: v => { pressed('state', v); setState(v); } })[b.parentElement.dataset.g](b.dataset.v);
+    if (e.target.id === 'scrim') closeDlg();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDlg(); });
+  const U1 = '1001 · Polymerization Reactor 1';
+  // [tag, maker/model, type, protocol, unit, links [[loop, signal, as]], state, noComm, since, fromFile, decommissioned]
+  const DEV = [
+    ['FT-10302', 'Rosemount 3051SF', 'Flow', 'HART', U1, [['FIC10302', 'PV']], 'OK', '', '1 Dec 06:00', 1],
+    ['FT10405', 'Yokogawa EJA110E', 'Flow', 'FF-H1', U1, [['FIC10405', 'PV']], 'OK', '', '2 Dec 14:10'],
+    ['FT10406', 'Yokogawa EJA110E', 'Flow', 'FF-H1', '1002 · Polymerization Reactor 2', [['FIC10406', 'PV']], 'F', '', '17 Dec 21:05'],
+    ['FV10405FF', 'Yokogawa YVP110', 'Valve positioner', 'FF-H1', U1, [['FIC10405', 'OP']], 'M', '', '9 Dec 08:20'],
+    ['LT_40101', 'Endress+Hauser FMR51', 'Level', 'HART', '4001 · Hexane Tank Farm', [], 'NC', '', ''],
+    ['PT10405', 'Rosemount 3051', 'Pressure', 'HART', U1, [['FIC10405', 'PV', 'compensation']], 'OK', '', '2 Dec 14:10'],
+    ['PT60278', 'Rosemount 2088', 'Pressure', 'HART', '6002 · Pellet Homogenization II Silo 4 & 5', [['PIC60278', 'PV']], 'S', '17 Dec 09:00', '16 Dec 06:40'],
+    ['TT10101', 'Yokogawa YTA710', 'Temperature', 'HART', U1, [['TIC10101', 'PV']], 'OK', '', '2 Dec 14:10'],
+    ['TT10102', 'Yokogawa YTA710', 'Temperature', 'HART', U1, [], 'C', '', '18 Dec 05:55'],
+    ['TT10199', 'Yokogawa YTA110', 'Temperature', 'HART', U1, [], 'NC', '', '', 0, 1],
+    ['TV10102-A', 'Fisher DVC6200', 'Valve positioner', 'HART', U1, [], 'OK', '', '1 Dec 06:00', 1],
+    ['TV10102-B', 'Fisher DVC6200', 'Valve positioner', 'HART', U1, [], 'NC', '', ''],
+    ['TT20601', 'Rosemount 3144P', 'Temperature', 'HART', 'Unassigned', [], 'NC', '', ''],
+  ];
+  const UNKNOWN = [['FT10411', 'Flow', 'OK', 3, '2 Dec', '16 Dec'], ['TT 30402', 'Temperature', 'S', 2, '5 Dec', '11 Dec'], ['PDT20110', 'Pressure', 'M', 1, '9 Dec', '9 Dec'],
+    ['LT40105B', 'Level', 'OK', 4, '1 Dec', '17 Dec'], ['FT10405_OLD', 'Flow', 'F', 1, '1 Dec', '1 Dec'], ['TT60204', 'Temperature', 'OK', 2, '3 Dec', '14 Dec'], ['XT60001', 'Unknown', 'C', 1, '18 Dec', '18 Dec']];
+  const NODEV = [['FIC10406', 'Valve positioner', 'FV10406FF'], ['LIC20601', 'PV device · Valve positioner', 'LT20601 · LV20601'], ['PIC10201', 'PV device', 'PT10201'],
+    ['TIC10102', 'PV device · Valve positioner', 'TT10102 · TV10102-A, TV10102-B'], ['TIC20601', 'PV device', 'TT20601'], ['TIC30401', 'PV device', '—']];
+  let view = 'list', stateF = '', imp = { tab: 'file', done: false, show: '' };
+  const linkCell = ls => ls.length ? ls.map(([l, s, as]) => `<span class="st-l"><a class="lnk" onclick="event.stopPropagation()">${l}</a> · ${s}${as ? ` · ${as}` : ''}</span>`).join('') : '<span style="color:var(--text2)">Not linked</span>';
+  const stateCell = d => `<span class="stc">${ne(d[6])}${d[7] ? noComm(d[7]) : ''}${d[9] ? `<span class="from" title="Taken from the device list file. No live message yet.">from file</span>` : ''}</span>`;
+  function tiles() {
+    const t = (id, cap, val, sub, tip) => `<button class="card tile" aria-pressed="${view === id || (id === 'nc' && stateF === 'NC')}" onclick="go('${id}')" title="${tip}"><span class="cap">${cap}</span><span class="val">${val}</span><span class="sub2">${sub}</span></button>`;
+    $('tiles').innerHTML = t('nodev', 'Loops without a device', '<b>!</b>118', 'PV device or valve positioner missing', 'Active loops with no device linked to their PV, or no positioner when they have a valve')
+      + t('nc', 'Never reported', '408', '52 of them linked to a loop', 'Devices that have not sent any state yet')
+      + t('unknown', 'Tags not in the list', '<b>!</b>7', 'Reported, but not in the device list', 'Devices that report a state but are missing from the imported device list');
+  }
+  function listView() {
+    const opt = (a) => a.map(([v, t]) => `<option value="${v}"${v === stateF ? ' selected' : ''}>${t}</option>`).join('');
+    const rows = DEV.filter(d => !stateF || (stateF === 'NOCOMM' ? d[7] : d[6] === stateF));
+    return `<div class="filters" role="group" aria-label="Device filters"><input class="in srch" type="search" placeholder="Search tag, model or loop" aria-label="Find device">
+      <select class="in" aria-label="State" onchange="stateF=this.value;render()">${opt([['', 'All states'], ['OK', 'OK (96)'], ['F', 'Failure (6)'], ['C', 'Function check (4)'], ['S', 'Out of specification (9)'], ['M', 'Maintenance request (15)'], ['NOCOMM', 'No comm (3)'], ['NC', 'Not checked (408)']])}</select>
+      <select class="in" aria-label="Type"><option>All types</option><option>Valve positioner (147)</option><option>Pressure (135)</option><option>Temperature (135)</option><option>Flow (71)</option><option>Level (49)</option><option>Safety transmitter (1)</option></select>
+      <select class="in" aria-label="Linked"><option>Linked or not</option><option>Linked to a loop (230)</option><option>Not linked (308)</option></select>
+      <button class="btn">Export CSV</button></div>
+      <table class="dt"><thead><tr><th>Device</th><th>Type</th><th>Protocol</th><th>Plant unit</th><th>Linked to</th><th>State</th><th>Since</th><th><span class="hide">Open</span></th></tr></thead><tbody>${
+      rows.map(d => `<tr class="c" tabindex="0" onclick="openDev('${d[0]}')"><td><strong>${d[0]}</strong>${d[10] ? ' ' + pill('m', '⊘', 'Decommissioned') : ''}<span class="sub">${d[1]}</span></td><td data-label="Type">${d[2]}</td><td data-label="Protocol">${d[3]}</td>
+        <td data-label="Plant unit">${d[4]}</td><td data-label="Linked to">${linkCell(d[5])}</td><td data-label="State">${stateCell(d)}</td><td data-label="Since" style="white-space:nowrap">${d[8] || '—'}</td><td class="chev" aria-hidden="true">›</td></tr>`).join('')}</tbody></table>
+      <div class="pager"><span class="pg">‹</span><span class="pg on">1</span><span class="pg">2</span><span class="pg">3</span><span class="pg g">…</span><span class="pg">22</span><span class="pg">›</span></div>`;
+  }
+  const back = (title, tip) => `<div class="vhead"><button class="btn btn--sm" onclick="go('list')">‹ All devices</button><h2>${title} ${q(tip)}</h2></div>`;
+  function unknownView() {
+    return back('Tags not in the list', 'Add these devices to the device list in Instrumental, then import the file again. Their states are kept meanwhile.')
+      + `<table class="dt"><thead><tr><th>Tag as reported</th><th>Type</th><th>Last state</th><th>Messages</th><th>First seen</th><th>Last seen</th></tr></thead><tbody>${UNKNOWN.map(u =>
+      `<tr><td><strong>${u[0]}</strong></td><td data-label="Type">${u[1]}</td><td data-label="Last state">${ne(u[2])}</td><td data-label="Messages">${u[3]}</td><td data-label="First seen">${u[4]}</td><td data-label="Last seen">${u[5]}</td></tr>`).join('')}</tbody></table>`;
+  }
+  function nodevView() {
+    return back('Loops without a device', 'Link a device in the loop’s Signals. A suggestion is found from the loop tag; nothing is linked until someone confirms it.')
+      + `<table class="dt"><thead><tr><th>Loop</th><th>Missing</th><th>Suggested</th><th><span class="hide">Open</span></th></tr></thead><tbody>${NODEV.map(n =>
+      `<tr class="c"><td><strong>${n[0]}</strong></td><td data-label="Missing">${n[1]}</td><td data-label="Suggested">${n[2]}</td><td data-label=""><a class="lnk" href="loop-types-loop-form.html?state=TIC10102">Link devices</a></td></tr>`).join('')}</tbody></table>
+      <div class="pager"><span class="pg">‹</span><span class="pg on">1</span><span class="pg">2</span><span class="pg g">…</span><span class="pg">5</span><span class="pg">›</span></div>`;
+  }
+  function render() {
+    const admin = ROLE === 'admin';
+    $('acts').innerHTML = `<span class="rb"><button class="btn btn--p"${admin ? '' : ' disabled'} onclick="openImp()">Import device list</button>${admin ? '' : '<small>Needs an administrator</small>'}</span>`;
+    tiles(); $('body').innerHTML = view === 'unknown' ? unknownView() : view === 'nodev' ? nodevView() : listView();
+    if ($('scrim').classList.contains('on') && !$('dvBody').closest('.hide')) fillDev(cur);
+  }
+  function go(v) { if (v === 'nc') { view = 'list'; stateF = stateF === 'NC' ? '' : 'NC'; } else { view = v; stateF = ''; } render(); }
+  let cur = 'PT60278';
+  function fillDev(tag) {
+    const d = DEV.find(x => x[0] === tag), pt = tag === 'PT60278', admin = ROLE === 'admin';
+    $('dvTag').textContent = tag; $('dvSub').textContent = `${d[2] === 'Valve positioner' ? 'Valve positioner' : d[2] + ' transmitter'} · ${d[1]} · ${d[3]}`;
+    const kv = (k, v) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`;
+    const links = pt ? [['PIC60278', 'PV', 'Main device', '1 Dec 2026', ''], ['FIC60280', 'PV', 'Compensation', '2 Feb 2025', '30 Nov 2026']] : d[5].map(([l, s, as]) => [l, s, as ? 'Compensation' : 'Main device', '3 Mar 2025', '']);
+    const hist = pt ? [['17 Dec 09:00', noComm('17 Dec 09:00') + ' last state kept'], ['16 Dec 06:40', ne('S') + '<span class="sub">Sensor value out of range</span>'], ['2 Dec 14:10', ne('OK')], ['1 Dec 06:00', ne('M') + ' <span class="from">from file</span>']]
+      : d[8] ? [[d[8], ne(d[6])]] : [];
+    $('dvBody').innerHTML = `<div class="part"><h3>State</h3>${kv('Now', `<span class="stc">${ne(d[6])}${d[7] ? noComm(d[7]) : ''}</span>`)}${kv('Since', d[8] ? d[8].replace(/^(\d+ \w+)/, '$1 2026') : 'Never reported')}
+      ${pt ? kv('Last fault', 'Sensor value out of range') + kv('Cause', 'Process pressure above the sensor’s upper limit') + kv('What to do', 'Check the process conditions and the sensor range') : ''}</div>
+      <div class="part"><h3>Linked to ${q('Set in the loop’s Signals. Ending a link keeps its history.')}</h3>${links.length ? `<table class="mini"><thead><tr><th>Loop</th><th>Signal</th><th>As</th><th>From</th><th>To</th><th></th></tr></thead><tbody>${links.map(l =>
+        `<tr class="${l[4] ? 'ended' : ''}"><td><a class="lnk">${l[0]}</a></td><td>${l[1]}</td><td>${l[2]}</td><td>${l[3]}</td><td>${l[4] || '—'}</td><td>${!l[4] && admin ? '<button class="btn btn--sm">End link</button>' : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="note">Not linked to a loop.</p>'}</div>
+      <div class="part"><h3>State history</h3>${hist.map(h => `<div class="hist"><span>${h[0]}</span><span>${h[1]}</span></div>`).join('') || '<p class="note">No state received yet.</p>'}</div>
+      <div class="part"><h3>Device</h3>${kv('Plant unit', d[4])}${kv('Lifecycle', d[10] ? 'Decommissioned' : 'Operational')}${kv('Instrumental id', '<span class="mono">DEV-0412</span>')}
+      ${pt ? kv('Last change', '18 Dec 2026: model 3051 → 2088, from the device list file') : ''}</div>`;
+  }
+  function openDev(tag) { cur = tag; fillDev(tag); openDlg('dev', true); }
+  // ---- Import device list: File · Review · Apply ----
+  const OUT = { new: ['i', '+', 'New', 4], changed: ['w', '↻', 'Changed', 9], same: ['m', '=', 'Unchanged', 519], decom: ['m', '⊘', 'Decommissioned', 2], refused: ['w', '✕', 'Refused', 2] };
+  const IROWS = [['TT20604', 'new', 'Added: Temperature · Rosemount 3144P · 2002'], ['PT20610', 'new', 'Added: Pressure · Rosemount 3051 · 2002'], ['PT60278', 'changed', 'Model 3051 → 2088'],
+    ['FT10406', 'changed', 'Unit Unassigned → 1002'], ['TT10199', 'decom', 'Decommissioned: kept, cannot be linked'], ['FT 10#33', 'refused', 'Row 212: the tag has characters that are not allowed'],
+    ['LT_40101', 'refused', 'Row 318: same tag as row 77']];
+  function showImp() {
+    const steps = [['file', 'File'], ['review', 'Review'], ['apply', 'Apply']], i = steps.findIndex(s => s[0] === imp.tab);
+    $('iTabs').innerHTML = steps.map(([k, n], j) => `<button class="tab" role="tab" aria-selected="${k === imp.tab}"${j > i || imp.done ? ' aria-disabled="true"' : ` onclick="imp.tab='${k}';showImp()"`}>${n}</button>`).join('');
+    const cnt = Object.entries(OUT).map(([k, o]) => `<button class="pill ${o[0]}" aria-pressed="${imp.show === k}" onclick="imp.show=imp.show==='${k}'?'':'${k}';showImp()"><b>${o[1]}</b>${o[2]} ${o[3]}</button>`).join('');
+    $('iPane').innerHTML = imp.tab === 'file' ? `<div class="drop"><button class="btn btn--p btn--sm">Choose CSV file</button><span style="color:var(--text2)">or drop the device list exported from Instrumental</span><span class="grow"></span><span>instrumental_devices_18-12-2026.csv · 536 rows</span></div>
+        <p class="note">The file is read as Instrumental exports it. ${q('Only the columns CPA uses are read: tag, device id, type, manufacturer, model, protocol, area, unit, lifecycle, health and its time. The other columns are ignored. Nothing is changed until you apply.')}</p>`
+      : imp.tab === 'review' ? `<div class="counts">${cnt}</div><table class="mini"><thead><tr><th>Tag</th><th>Result</th><th>What changes</th></tr></thead><tbody>${IROWS.filter(r => !imp.show || r[1] === imp.show).map(r =>
+        `<tr><td><strong>${r[0]}</strong></td><td>${pill(OUT[r[1]][0], OUT[r[1]][1], OUT[r[1]][2])}</td><td>${r[2]}</td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--text2)">519 devices are the same as in the list.</td></tr>'}</tbody></table>
+        <p class="note">4 devices in the list are not in this file. They stay in the list.</p>`
+      : imp.done ? `<p><span class="pill">Applied</span> 4 new, 9 changed, 2 decommissioned. 2 rows refused.</p><p class="note">Refused rows are not imported. Fix them in Instrumental and import again.</p>`
+      : `<p><b>15 changes to apply:</b> 4 new, 9 changed, 2 decommissioned. 2 refused rows are skipped.</p>`;
+    $('iFoot').innerHTML = imp.done ? '<button class="btn btn--p" onclick="closeDlg()">Close</button>' : `<button class="btn" onclick="closeDlg()">Cancel</button>${i > 0 ? `<button class="btn" onclick="imp.tab='${steps[i - 1][0]}';showImp()">Back</button>` : ''}`
+      + (i < 2 ? `<button class="btn btn--p" onclick="imp.tab='${steps[i + 1][0]}';showImp()">Next: ${steps[i + 1][1]} →</button>` : '<button class="btn btn--p" onclick="imp.done=true;showImp()">Apply 15 changes</button>');
+  }
+  function openImp(tab, done) { imp = { tab: tab || 'file', done: !!done, show: '' }; showImp(); openDlg('imp'); }
+  function setState(s) {
+    closeDlg(); view = ['unknown', 'nodev'].includes(s) ? s : 'list'; stateF = ''; render();
+    if (s === 'detail') openDev('PT60278'); if (s === 'import') openImp('review'); if (s === 'applied') openImp('apply', true);
+  }
+  boot('list');
+</script>
+</body>
+</html>
