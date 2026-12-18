@@ -169,3 +169,39 @@ before H2 (no `cplm.loop.binding` is published from the new links). No new Kafka
 | Links | Link, link from a suggestion, replacement (old link ends with a note), overlap 409, decommissioned device 409, future start 422, valve on PV 422, end twice 409; history and options pass. LT_ tags get only valve suggestions (the `LT_` prefix reads as a level tag; plant tags are not affected) |
 | Instrument Context job | 46 records in 20 min, all DEVICE_INTERVAL, none with a loop: no verdict change |
 | Clean-up | Data source deleted; instrument, history, import, state, link rows and 28 PRM ledger rows removed |
+
+## Phase 6A screens (CHG-310..329)
+
+Owner-approved samples `docs/theme/redesign/samples/loop-types-*.html` (18 Dec 2026), owner decisions 1-10. **Change of
+decision 10 (owner, 18 Dec): there are no side drawers.** A structure and a device each open on their own sub-page under Loop
+Registry. Short actions open centred dialogs.
+
+**Images: ams-frontend only.** No API was added. cplm-api, the SQL and the Flink jar are unchanged by this phase.
+
+| CHG | Screen | What changed |
+|---|---|---|
+| CHG-310..313 | (shared) | API clients and hooks for structures, normal mode and instruments. The site-zone day helpers |
+| CHG-314..316 | (shared) | Words for structures and devices. NE107 code + word: OK is a plain check, not green; "Not checked"; the "No comm" mark; "from file" |
+| CHG-317 | Loop Registry · Loops | New tabs Loops · Structures · Instruments (`?tab=`). A new **Structure** column after Type: "Single loop", or the kind · role with the partner loop as a link, and "! To confirm" while a structure waits. A new **Loop structure** dropdown next to "Loops shown", with counts (`?structure=`). All structures come from one read (`GET /structures`), never one read per row. Nothing else moved |
+| CHG-318 | Loop Registry · Structures | The list, filters and counts. The "N structures wait" notice with "Show them". Export CSV. Add structure and Import CSV in the page head. Filters are kept in the address (`sq`, `skind`, `sstatus`, `spage`) |
+| CHG-319 | Structure page `/cpm/registry/structures/:id` | "‹ Structures" returns to the same filtered list. Shows the loops with their role, normal mode and what the output sets, then the period, note and history. Waiting: Reject (centred dialog, reason required) and Confirm. The person who proposed it cannot decide, but an Administrator decides alone. Confirmed: Change (dialog) and End structure (dialog with date and reason). Owner Q6: an Engineer may end a confirmed structure alone; cplm-api already allowed this, so the server was not changed |
+| CHG-320 | Import structures (dialog) | Reads a CSV in the browser (`structure,first_loop,second_loop,slave_output,valid_from,note`) and shows each row as new, unchanged or refused, with the reason. Each new row is saved with one call to the existing `POST /structures` |
+| CHG-321 / 323 | Loop form · Structure tab | A new tab between Classification and Signals. It holds the normal mode and this loop's structures (Change / End), with "+ Add structure". The Classification tab's **Control structure** field is removed (owner decision 1). Its stored value (`loop_registry.topology`, read by the engine profile) is **kept and re-sent unchanged** on every save. It shows read-only as "Earlier setting: …" |
+| CHG-322 | Loop form · Signals | Each signal shows its device: the Instrument under PV, and the Valve positioner under VP, or under OP when VP is not mapped. Suggested devices come first, then devices that fit. Change, End link (dialog) and "+ Add another device". Linking is for Admin / SuperAdmin only; an Engineer sees the controls disabled with the reason |
+| CHG-324 | Loop form · Review / after saving | The normal mode, a new structure and devices linked in this session appear in Changes. The normal mode and the structure are saved right after the loop. An Engineer's structure shows "Sent for confirmation"; an Administrator's cascade shows "Saved … is confirmed". A refusal is stated plainly, and the loop itself stays saved |
+| CHG-325 / 326 | Loop Registry · Instruments | Three to-do tiles (loops without a device, never reported, tags not in the list). One filter row; the NE107 counts appear only in the State dropdown (Q8). Area and unit come from the plant selector (Q7). Filters are kept in the address (`dq`, `dstate`, `dtype`, `dlinked`, `dpage`). "Link devices" opens the loop's Edit loop on Signals (`?edit=signals`, dropped from the address once used) |
+| CHG-327 | Device page `/cpm/registry/instruments/:tag` | "‹ Instruments" returns to the same filtered list. Shows the state (now, since, and the last fault with its cause and what to do), the loops it is linked to (ended links kept; End link dialog), the state history, and the device facts |
+| CHG-328 | Import device list (dialog) | File · Review · Apply on the existing dry-run and apply endpoints. Admin / SuperAdmin only (Q5) |
+| CHG-329 | (shared) | Sub-pages and their routes, filters kept in the address, the End link dialog, labels on narrow tables |
+
+### Tests (Phase 6A)
+
+- vitest, targeted at the changed areas (registry structures, instruments, wizard, RegistryList, LoopDetailPage,
+  LoopRegistry): 11 files, 128 / 128 pass.
+- eslint `--max-warnings 0` on the 47 changed or new files: clean. `npm run build` (tsc + vite): pass.
+- Browser round on the lab, 18 Dec 2026: Vite dev server and admin, at 1440 / 390 px in Day and Night. Covered the
+  registry list and its structure filter, Structures, a confirmed and a waiting structure page with their dialogs, and
+  Instruments with an import of `tests/fixtures/instrumental-devices-sample.csv` (6 new, 1 decommissioned, 3 refused). Also a
+  device page with the End link dialog, the loop form's Structure, Signals (a device linked) and Review tabs, and `?edit=signals`.
+  No console errors. Clean-up: the imported devices, their history, state, the import row and the test link were deleted;
+  structures and normal modes were not changed (5 structures, 6 history rows, as before).

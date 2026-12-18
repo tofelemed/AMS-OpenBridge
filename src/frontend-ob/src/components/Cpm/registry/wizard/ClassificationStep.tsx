@@ -11,6 +11,9 @@
  * CHG-201: the fields and their choices say the Loop detail page's words (registry/loopWords): Service, Process behaviour, Control
  * goal, Control structure, Final element, Data arrives; each first option "From the loop type (…)"; the badge "Set from the loop
  * type" / "Set by a person", never green (owner Q3). The values sent are the registry's codes, as before.
+ * CHG-323 (loop types, owner decision 1, 18 Dec 2026): the "Control structure" field (the loop model's topology) is replaced by
+ * the form's Structure tab. Its stored value is kept as it is and sent back unchanged with every save (the engine's loop
+ * profile carries it, so it must not change silently); the Structure tab shows it read-only as the earlier setting.
  */
 import React from 'react';
 import { TonePill } from '../../shared';
@@ -30,7 +33,6 @@ const DIMENSIONS: Array<{ key: keyof ModelForm & ModelDim; label: string; list: 
   { key: 'serviceFamily', label: MODEL_FIELDS.serviceFamily, list: 'serviceFamilies' },
   { key: 'dynamicClass', label: MODEL_FIELDS.dynamicClass, list: 'dynamicClasses' },
   { key: 'objectiveType', label: MODEL_FIELDS.objectiveType, list: 'objectiveTypes' },
-  { key: 'topology', label: MODEL_FIELDS.topology, list: 'topologies' },
   { key: 'commandPath', label: MODEL_FIELDS.commandPath, list: 'commandPaths' },
 ];
 

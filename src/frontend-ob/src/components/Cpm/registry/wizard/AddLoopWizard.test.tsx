@@ -17,6 +17,19 @@ vi.mock('@oicl/openbridge-webcomponents-react/components/icon-button/icon-button
     React.createElement('button', { disabled: p.disabled, onClick: p.onClick }, p.children),
 }));
 vi.mock('@oicl/openbridge-webcomponents-react/icons/icon-content-copy-google', () => ({ ObiContentCopyGoogle: () => null }));
+// CHG-317..328: the loop-types reads (structures, normal mode, devices) answer empty here.
+vi.mock('../../../../hooks/useLoopTypes', () => {
+  const q = (data: unknown) => ({ data, isLoading: false, isError: false, isSuccess: true, error: null, refetch: () => undefined });
+  const m = () => ({ mutate: () => undefined, mutateAsync: () => Promise.resolve({}), isPending: false });
+  return {
+    LT_KEYS: { normalMode: (id: string) => ['nm', id] },
+    useStructures: () => q([]), useStructureHistory: () => q([]), useNormalMode: () => q({ normalMode: null }),
+    useInstruments: () => q([]), useCoverage: () => q(undefined), useLoopLinks: () => q([]), useLoopSuggestions: () => q([]), useDeviceOptions: () => q([]),
+    useInstrument: () => ({ one: q(undefined), health: q([]), history: q([]) }),
+    useCreateStructure: m, useEditStructure: m, useDecideStructure: m, useRetireStructure: m, useSetNormalMode: m,
+    useCreateLink: m, useEndLink: m, useImportDevices: m,
+  };
+});
 const mutate = vi.fn();
 let readiness: Partial<CpmReadiness> | undefined;
 let activateError: Error | null = null;
@@ -25,6 +38,7 @@ vi.mock('../../../../hooks/useCpm', () => ({
   useActivateLoop: () => ({ mutate, isPending: false, isError: !!activateError, error: activateError }),
   useCpmReadiness: (id?: string) => ({ data: id ? readiness : undefined }),
   useCpmResolutions: () => ({ data: undefined }),
+  useCpmLoops: () => ({ data: { loops: [] } }),
 }));
 vi.mock('../../plantLocation', async (orig) => ({
   ...(await orig<typeof import('../../plantLocation')>()),
@@ -58,10 +72,10 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 beforeEach(() => { mutate.mockReset(); readiness = undefined; activateError = null; });
 
 describe('AddLoopWizard tabs', () => {
-  it('is a dialog titled Edit loop, after the button that opens it (CHG-201), with four tabs, no step count and no eyebrow', () => {
+  it('is a dialog titled Edit loop, after the button that opens it (CHG-201), with five tabs, no step count and no eyebrow', () => {
     edit();
     expect(screen.getByRole('dialog', { name: 'Edit loop' })).toBeTruthy();
-    expect(screen.getAllByRole('tab').map(t => t.textContent)).toEqual(['Identity', 'Classification', 'Signals', 'Review']);
+    expect(screen.getAllByRole('tab').map(t => t.textContent)).toEqual(['Identity', 'Classification', 'Structure', 'Signals', 'Review']);
     for (const gone of ['Step 1 of 4', 'Governed registry workflow', 'Edit loop 45FIC-109', 'Windows & profile']) expect(screen.queryByText(gone)).toBeNull();
     expect(next().textContent).toBe('Next: Classification →');
     // CHG-192 (owner review item 16): the loop under the title on the band
@@ -73,7 +87,7 @@ describe('AddLoopWizard tabs', () => {
     expect(tab('Signals').getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(tab('Signals'));
     expect(tab('Identity').getAttribute('aria-selected')).toBe('true');
-    toTab(2);
+    toTab(3);
     expect(tab('Signals').getAttribute('aria-selected')).toBe('true');
     expect(next().textContent).toBe('Next: Review →');
     fireEvent.click(tab('Identity'));
@@ -107,7 +121,7 @@ describe('AddLoopWizard tabs', () => {
     expect(screen.queryByText('Classification source')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Loop model' }));
     expect(screen.getByText(/The tag type only suggests a model/)).toBeTruthy();
-    toTab(1);
+    toTab(2);
     expect(screen.queryByText(/neither is cosmetic/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ranges' }));
     expect(screen.getByText(/OP range normalises the output to 0–100/)).toBeTruthy();
@@ -117,7 +131,7 @@ describe('AddLoopWizard tabs', () => {
 describe('AddLoopWizard checks (edit)', () => {
   it('blocks Next on a half-declared range on the Signals tab, beside the field and the button', () => {
     edit();
-    toTab(2);
+    toTab(3);
     fireEvent.change(screen.getByLabelText('OP minimum'), { target: { value: '5' } });
     expect(next().disabled).toBe(true);
     expect(screen.getAllByText(/OP range is half-declared/).length).toBe(2);
@@ -128,7 +142,7 @@ describe('AddLoopWizard checks (edit)', () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     edit();
-    toTab(2);
+    toTab(3);
     expect(pathInput('pv').title).toBe('marun/hdpe/u45/45fic-109.pv');
     fireEvent.change(pathInput('pv'), { target: { value: 'root.marun.u45.fic.pv' } });
     expect(next().disabled).toBe(true);
@@ -152,7 +166,7 @@ describe('AddLoopWizard checks (edit)', () => {
 
   it('says nothing has changed when nothing has', () => {
     edit();
-    toTab(3);
+    toTab(4);
     expect(screen.getByText('Nothing has changed. Saving re-submits the loop as it is.')).toBeTruthy();
   });
 
@@ -161,7 +175,7 @@ describe('AddLoopWizard checks (edit)', () => {
     const exec = vi.fn(() => true);
     Object.defineProperty(document, 'execCommand', { value: exec, configurable: true });
     edit();
-    toTab(2);
+    toTab(3);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy SP · Setpoint * path' })); });
     expect(exec).toHaveBeenCalledWith('copy');
     expect(screen.getByText('Copied')).toBeTruthy();
@@ -172,14 +186,14 @@ describe('AddLoopWizard checks (edit)', () => {
     Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
     Object.defineProperty(document, 'execCommand', { value: () => false, configurable: true });
     edit();
-    toTab(2);
+    toTab(3);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy SP · Setpoint * path' })); });
     expect(screen.getByText('Copy failed: select the text')).toBeTruthy();
   });
 
   it('shows the empty VP field as a hint, not as a value, and adds the derived VP on request', () => {
     edit();
-    toTab(2);
+    toTab(3);
     expect(pathInput('vp').placeholder).toBe('Not mapped');
     fireEvent.click(screen.getByRole('button', { name: '+ add VP as …/45fic-109.vp' }));
     expect(pathInput('vp').value).toBe('marun/hdpe/u45/45fic-109.vp');
@@ -207,7 +221,7 @@ describe('AddLoopWizard saving (edit)', () => {
 
   it('offers three valve-position choices and saves Not fitted (owner answer 3b; CHG-201: the word the list uses)', () => {
     const req = saveEdit(loop, () => {
-      toTab(2);
+      toTab(3);
       const vp = screen.getByLabelText('Valve position') as HTMLSelectElement;
       expect(Array.from(vp.options).map(o => o.textContent)).toEqual(['Expected', 'Not fitted', 'Not applicable']);
       fireEvent.change(vp, { target: { value: 'NOT_INSTALLED' } });
@@ -218,12 +232,12 @@ describe('AddLoopWizard saving (edit)', () => {
 
   it('drops Not installed from Interacting loops, unless the loop already has it', () => {
     edit();
-    toTab(2);
+    toTab(3);
     const peers = () => Array.from((screen.getByLabelText('Interacting loops (G13)') as HTMLSelectElement).options).map(o => o.textContent);
     expect(peers()).toEqual(['Derive (expected)', 'Expected', 'Not applicable']);
     cleanup();
     edit({ ...loop, engineering: { ...loop.engineering, peerApplicability: 'NOT_INSTALLED' } } as unknown as CpmLoop);
-    toTab(2);
+    toTab(3);
     expect(peers()).toEqual(['Derive (expected)', 'Expected', 'Not fitted', 'Not applicable']);
   });
 
@@ -231,7 +245,7 @@ describe('AddLoopWizard saving (edit)', () => {
     const req = saveEdit(loop, () => {
       toTab(1);
       fireEvent.click(screen.getByRole('checkbox', { name: 'Monitored' }));
-      toTab(2);
+      toTab(3);
       expect(screen.getByTestId('cpm-review-changes').textContent).toMatch(/on.*off.*No new results are produced after saving/);
       fireEvent.click(screen.getByRole('tab', { name: 'Identity' }));
     });
@@ -247,15 +261,16 @@ describe('AddLoopWizard saving (edit)', () => {
     expect(req2.enableMonitoring).toBe(true);
   });
 
-  it('shows the readiness after saving, the message of a missing check behind its ?', () => {
+  it('shows the readiness after saving, the message of a missing check behind its ?', async () => {
     readiness = { ready: true, degraded: true, checks: [
       { id: 'tag_pv', label: 'Signal PV', ok: true, message: null },
       { id: 'tag_vp', label: 'Signal VP (valve position, G14)', ok: false, message: 'Map the VP tag.', state: 'EXPECTED_UNMAPPED' },
     ] };
     mutate.mockImplementation((_req, o: { onSuccess: (l: CpmLoop) => void }) => o.onSuccess(loop));
     saveEdit(loop);
+    // CHG-324: the normal mode and a new structure are saved after the loop, so the readiness follows a moment later
+    expect(await screen.findByText('Ready · degraded')).toBeTruthy();
     expect(screen.queryAllByRole('tab').length).toBe(0);
-    expect(screen.getByText('Ready · degraded')).toBeTruthy();
     expect(screen.getByText('Signal PV').nextElementSibling!.textContent).toContain('OK');
     expect(screen.getByText('Signal VP (valve position, G14)').nextElementSibling!.textContent).toContain('Missing');
     expect(screen.queryByText('Map the VP tag.')).toBeNull();

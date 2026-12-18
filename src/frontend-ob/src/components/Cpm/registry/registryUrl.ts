@@ -17,3 +17,11 @@ export const loopPageHref = (loopId: string, current: URLSearchParams | string):
 
 /** The list, at the address a loop's page was opened from. */
 export const listPageHref = (current: URLSearchParams | string): string => `${registryHref()}${query(current)}`;
+
+/** CHG-329: a structure's own page, keeping the list's address (its tab and filters). */
+export const structurePageHref = (id: string, current: URLSearchParams | string): string =>
+  `${registryHref()}/structures/${encodeURIComponent(id)}${query(current)}`;
+
+/** CHG-329: a device's own page, keeping the list's address (its tab and filters). */
+export const devicePageHref = (tag: string, current: URLSearchParams | string): string =>
+  `${registryHref()}/instruments/${encodeURIComponent(tag)}${query(current)}`;

@@ -29,7 +29,9 @@ describe('ClassificationStep', () => {
       'From the loop type (Keeps rising or falling until corrected)', 'Fast, settles on its own', 'Slow, settles on its own',
       'Keeps rising or falling until corrected', 'Not known',
     ]);
-    for (const label of ['Service', 'Final element', 'Control structure', 'Control goal']) expect(screen.getByLabelText(label)).toBeTruthy();
+    for (const label of ['Service', 'Final element', 'Control goal']) expect(screen.getByLabelText(label)).toBeTruthy();
+    // CHG-323 (owner decision 1 of 18 Dec): the Structure tab replaces the Control structure field
+    expect(screen.queryByLabelText('Control structure')).toBeNull();
     expect((screen.getByLabelText('Final element') as HTMLSelectElement).options[1].textContent).toBe('Control valve');
     const mode = screen.getByLabelText('Data arrives') as HTMLSelectElement;
     expect(Array.from(mode.options).map(o => o.textContent)).toEqual(['From the loop type (At regular intervals)', 'At regular intervals', 'When the value changes', 'Sampled, held between samples']);

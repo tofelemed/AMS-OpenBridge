@@ -1,7 +1,8 @@
 // CHG-201 (owner-approved mockup, 15 Nov 2026): the Loop Registry list is one full-width table. Loop (the tag, the description
 // under it without the tag, a Not monitored / Retired pill), Type, Plant unit (the asset model's name), Valve position (with a ?),
 // Ready for analysis, and a ›. The whole row opens the loop's page, by click or Enter. CHG-200: a loop with no type reads
-// "Unknown type".
+// "Unknown type". CHG-317 (loop types Phase 6A): a Structure column after Type ("Single loop", or the kind and role, a
+// structure that waits for confirmation marked, the partner a link).
 import React from 'react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,6 +11,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import type { CpmLoop } from '../../../api/cpmApi';
 import { RegistryList } from './RegistryList';
+import type { Membership } from './structures/structureWords';
 
 afterEach(cleanup);
 
@@ -29,8 +31,8 @@ const ready = loop('FIC10302', {
   displayName: 'Reactor feed flow', tags: { ...tags, VP: `${P}/l.vp` }, links: [{ toLoopId: 'X', relType: 'PEER', origin: 'x' }],
 });
 
-const show = (rows: CpmLoop[], onOpen = vi.fn(), locs: typeof locations | null = locations) => {
-  render(<MemoryRouter><RegistryList rows={rows} locations={locs ?? undefined} hrefFor={id => `/cpm/registry/${id}`} onOpen={onOpen} /></MemoryRouter>);
+const show = (rows: CpmLoop[], onOpen = vi.fn(), locs: typeof locations | null = locations, structures?: Map<string, Membership[]>) => {
+  render(<MemoryRouter><RegistryList rows={rows} locations={locs ?? undefined} hrefFor={id => `/cpm/registry/${id}`} onOpen={onOpen} structures={structures} /></MemoryRouter>);
   return onOpen;
 };
 const rowOf = (id: string) => screen.getByRole('link', { name: id }).closest('tr')!;
@@ -43,10 +45,10 @@ const valueOf = (td: Element) => {
 const cells = (id: string) => [...rowOf(id).querySelectorAll('td')].map(valueOf);
 
 describe('RegistryList', () => {
-  it('has the six columns of the approved mockup, the Valve position head with its ?', () => {
+  it('has the columns of the approved mockups, the Structure and Valve position heads with their ?', () => {
     show([loop('FIC10401')]);
-    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Loop', 'Type', 'Plant unit', 'Valve position?', 'Ready for analysis', 'Open the loop']);
-    fireEvent.click(within(screen.getAllByRole('columnheader')[3]).getByRole('button', { name: 'Valve position' }));
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Loop', 'Type', 'Structure?', 'Plant unit', 'Valve position?', 'Ready for analysis', 'Open the loop']);
+    fireEvent.click(within(screen.getAllByRole('columnheader')[4]).getByRole('button', { name: 'Valve position' }));
     expect(screen.getByText(/Not fitted: the valve has no position signal\./)).toBeTruthy();
   });
 
@@ -54,13 +56,13 @@ describe('RegistryList', () => {
   // own "Valve position" label; opening it does not open the loop
   it('puts the Valve position ? beside the label inside each card', () => {
     const onOpen = show([loop('FIC10401'), ready]);
-    const vpCell = rowOf('FIC10401').querySelectorAll('td')[3];
+    const vpCell = rowOf('FIC10401').querySelectorAll('td')[4];
     const label = vpCell.querySelector('.cpm-reg-cardlabel')!;
     expect(label.textContent).toBe('Valve position?');
     fireEvent.click(within(label as HTMLElement).getByRole('button', { name: 'Valve position' }));
     expect(screen.getByText(/Not connected: the valve has a position signal, but it is not connected here\./)).toBeTruthy();
     expect(onOpen).not.toHaveBeenCalled();
-    expect(rowOf('FIC10302').querySelectorAll('td')[3].querySelector('.cpm-reg-cardlabel')).toBeTruthy();
+    expect(rowOf('FIC10302').querySelectorAll('td')[4].querySelector('.cpm-reg-cardlabel')).toBeTruthy();
   });
 
   it('shows the card label only where the rows are cards, in place of the generated one', () => {
@@ -76,9 +78,9 @@ describe('RegistryList', () => {
   it('reads each loop in words: description without the tag, type, unit name, valve position and readiness', () => {
     show([loop('FIC10401'), ready]);
     expect(cells('FIC10401')).toEqual([
-      'FIC10401Flow controller · FCS0101', 'Flow', '6002 · Pellet Homogenization II Silo 4 & 5', '!Not connected', '!2 items to set', '›',
+      'FIC10401Flow controller · FCS0101', 'Flow', '—', '6002 · Pellet Homogenization II Silo 4 & 5', '!Not connected', '!2 items to set', '›',
     ]);
-    expect(cells('FIC10302')).toEqual(['FIC10302Reactor feed flow', 'Flow', '6002 · Pellet Homogenization II Silo 4 & 5', 'Connected', '✓Ready', '›']);
+    expect(cells('FIC10302')).toEqual(['FIC10302Reactor feed flow', 'Flow', '—', '6002 · Pellet Homogenization II Silo 4 & 5', 'Connected', '✓Ready', '›']);
   });
 
   it('shows Ready in the neutral tone and the items to set in amber, never green', () => {
@@ -92,8 +94,20 @@ describe('RegistryList', () => {
     show([loop('OFF', { monitoringEnabled: false }), loop('OLD', { isActive: false, monitoringEnabled: false })]);
     expect(within(rowOf('OFF')).getByText('Not monitored')).toBeTruthy();
     expect(within(rowOf('OLD')).getByText('Retired')).toBeTruthy();
-    expect(cells('OFF')[4]).toBe('!3 items to set');
-    expect(cells('OLD')[4]).toBe('—');
+    expect(cells('OFF')[5]).toBe('!3 items to set');
+    expect(cells('OLD')[5]).toBe('—');
+  });
+
+  it('shows each loop’s structure: Single loop, or the kind and role with the partner, a waiting one marked', () => {
+    const structures = new Map<string, Membership[]>([
+      ['TIC10101', [{ structureId: 'c1', kind: 'CASCADE', role: 'MASTER', waiting: false, partners: ['FIC10102'] }]],
+      ['FIC10403', [{ structureId: 'r1', kind: 'RATIO', role: 'RATIO_SLAVE', waiting: true, partners: ['FIC10401'] }]],
+    ]);
+    show([loop('TIC10101'), loop('FIC10403'), loop('LIC1')], vi.fn(), locations, structures);
+    expect(cells('LIC1')[2]).toBe('Single loop');
+    expect(cells('TIC10101')[2]).toContain('Cascade · master');
+    expect(within(rowOf('TIC10101')).getByRole('link', { name: 'FIC10102' }).getAttribute('href')).toBe('/cpm/registry/FIC10102');
+    expect(cells('FIC10403')[2]).toContain('To confirm');
   });
 
   it('names a loop type in words, an unknown one "Unknown type"', () => {
@@ -104,7 +118,7 @@ describe('RegistryList', () => {
 
   it('shows no slug for the unit, a dash before the plant names are read', () => {
     show([loop('FIC10401')], vi.fn(), null);
-    expect(cells('FIC10401')[2]).toBe('—');
+    expect(cells('FIC10401')[3]).toBe('—');
   });
 
   it('opens the loop from anywhere on its row, by click or Enter; the tag is a link but not a second tab stop', () => {

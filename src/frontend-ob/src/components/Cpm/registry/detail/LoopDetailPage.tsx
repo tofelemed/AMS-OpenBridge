@@ -10,6 +10,8 @@
  * It reads its loop (GET /loops/{id}), its readiness once and the plant names (the cached whole-tree read); a retired loop's open
  * episode is read once (UI-131). A loop that does not exist says so with "‹ All loops". The list's address rides in this page's
  * query, so "‹ All loops" and a linked loop's page keep it.
+ * CHG-326 (loop types Phase 6A): ?edit=signals (Instruments' "Link devices") opens Edit loop on its Signals tab once a person
+ * who may change loops is here; the parameter is then dropped so Back and a reload do not reopen it.
  */
 import React, { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
@@ -37,7 +39,7 @@ export const LoopDetailPage: React.FC = () => {
 };
 
 const LoopDetail: React.FC<{ loopId: string }> = ({ loopId }) => {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const listHref = listPageHref(params);
   const query = useCpmLoop(loopId);
   const stored = query.data;
@@ -53,7 +55,13 @@ const LoopDetail: React.FC<{ loopId: string }> = ({ loopId }) => {
   const canManage = useAuthStore(s => s.hasPermission('cpm.manage'));
   const canReadConfig = useAuthStore(s => s.hasPermission('cpm.config.read'));
   const user = useReceiptUser();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<false | 'edit' | 'signals'>(false);
+  const editAsked = params.get('edit') === 'signals';
+  useEffect(() => {
+    if (!editAsked || !stored) return;
+    if (canManage) setEditing('signals');
+    setParams(p => { const q = new URLSearchParams(p); q.delete('edit'); return q; }, { replace: true });
+  }, [editAsked, stored, canManage, setParams]);
   const [dialog, setDialog] = useState<'retire' | 'restore' | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
 
@@ -82,7 +90,7 @@ const LoopDetail: React.FC<{ loopId: string }> = ({ loopId }) => {
   return (
     <div className="cpm-screen cpm-registry cpm-reg-detail-page">
       <DetailHeader loop={loop} listHref={listHref} missing={ready.missing} canManage={canManage}
-        receipt={receipt} onReceipt={setReceipt} onEdit={() => setEditing(true)} onRetire={setDialog} />
+        receipt={receipt} onReceipt={setReceipt} onEdit={() => setEditing('edit')} onRetire={setDialog} />
       <div className="cpm-reg-detail">
         <WhereSection loop={loop} place={placeOf(locations, loop)} />
         <ControlSection loop={loop} />
@@ -92,7 +100,7 @@ const LoopDetail: React.FC<{ loopId: string }> = ({ loopId }) => {
         <LinksSection loop={loop} hrefFor={hrefFor} />
         <ChangesSection loop={loop} openEpisode={retired ? episodes.data?.events?.[0] : null} />
       </div>
-      {editing && <AddLoopWizard existing={[]} editLoop={loop} onClose={() => setEditing(false)} />}
+      {editing && <AddLoopWizard existing={[]} editLoop={loop} startOn={editing === 'signals' ? 'signals' : undefined} onClose={() => setEditing(false)} />}
       {dialog && <RetireLoopDialog loop={loop} mode={dialog} onClose={() => setDialog(null)} onDone={done} />}
     </div>
   );

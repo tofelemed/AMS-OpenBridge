@@ -4,6 +4,8 @@
  * as a grey placeholder that looked like a value), and "+ add VP as …/<tag>.vp" fills it. Ranges (owner question 4): PV range
  * and unit, OP range, beside the paths they scale, the rule behind the ? (it read "OP rangenormalises" on screen). Optional
  * inputs: valve position and interacting loops; the VP warning stays on screen where it is true.
+ * CHG-322 (loop types, owner-approved sample loop-types-loop-form.html): an Instrument field under PV and a Valve positioner
+ * under VP, or under OP when no valve position is mapped (editing a registered loop only; a new loop links after it is saved).
  */
 import React from 'react';
 import { Toggletip } from '../../../../ui/Toggletip';
@@ -14,6 +16,7 @@ import { shortPath } from '../signalPath';
 import type { FieldCheck, WizardState } from './wizardForm';
 import { SignalPathField } from './SignalPathField';
 import { Part } from './editorParts';
+import { InstrumentField, type InstrumentRole } from './InstrumentField';
 
 type RangeKey = 'pvMin' | 'pvMax' | 'opMin' | 'opMax' | 'pvUnit';
 
@@ -34,9 +37,15 @@ interface SignalsTabProps {
   ranges: Partial<Record<RangeKey, string>>;
   set: (k: keyof WizardState) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void;
   onForm: (change: (f: WizardState) => WizardState) => void;
+  /** CHG-322: the devices of a registered loop's signals; absent while adding a loop. */
+  instruments?: { loopId: string; admin: boolean; onLinked: (role: InstrumentRole, tag: string, day: string) => void; onGoStructure: () => void };
 }
 
-export const SignalsTab: React.FC<SignalsTabProps> = ({ form, original, paths, ranges, set, onForm }) => {
+/** Which signal carries a device field: PV its instrument, VP the valve positioner, OP the positioner when no VP is mapped. */
+const deviceRole = (k: SignalRole, vpMapped: boolean): InstrumentRole | null =>
+  k === 'pv' ? 'PV' : k === 'vp' && vpMapped ? 'VP' : k === 'op' && !vpMapped ? 'OP' : null;
+
+export const SignalsTab: React.FC<SignalsTabProps> = ({ form, original, paths, ranges, set, onForm, instruments }) => {
   const loc = { site: form.site, area: form.area, unit: form.unit };
   const errors = (keys: RangeKey[]) => keys.filter(k => ranges[k]).map(k => <span key={k} className="cpm-field__error">{ranges[k]}</span>);
   return (
@@ -55,6 +64,10 @@ export const SignalsTab: React.FC<SignalsTabProps> = ({ form, original, paths, r
                     onClick={() => onForm(f => ({ ...f, vp: derived }))}>
                     + add VP as {shortPath(derived, loc)}
                   </button>
+                )}
+                {instruments && deviceRole(k, form.vp.trim() !== '') && (
+                  <InstrumentField loopId={instruments.loopId} role={deviceRole(k, form.vp.trim() !== '')!} admin={instruments.admin}
+                    onLinked={instruments.onLinked} onGoStructure={instruments.onGoStructure} />
                 )}
               </SignalPathField>
             );

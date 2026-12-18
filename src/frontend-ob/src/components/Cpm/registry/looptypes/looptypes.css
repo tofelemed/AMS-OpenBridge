@@ -1,0 +1,141 @@
+/* CHG-316 (loop types Phase 6A, owner-approved samples docs/theme/redesign/samples/loop-types-*.html): the Structures and
+   Instruments tabs, the registry list's Structure column, the loop form's Structure tab and Instrument fields. Placement and tone
+   only; every size and colour is the app's own token or class (Traverse tokens, the NE107 diag.* fills). */
+
+.cpm-pill--info { --cpm-tone: var(--traverse-status-info-fg); }
+button.cpm-pill { font: inherit; font-size: var(--cpm-text-small); background: var(--traverse-surface-panel); cursor: pointer; }
+button.cpm-pill:hover { border-color: var(--traverse-action-primary); }
+button.cpm-pill[aria-pressed='true'] { background: var(--traverse-surface-selected); border-color: var(--traverse-action-primary); color: var(--traverse-action-primary); }
+
+/* ── the registry's tab strip (Loops · Structures · Instruments) ── */
+.lt-tabs { margin-bottom: var(--traverse-space-4); }
+
+/* ── NE107: code + word; OK a plain check (owner Q9); the fills are theme-independent ── */
+.lt-ne { display: inline-flex; align-items: center; gap: var(--traverse-space-2); white-space: nowrap; }
+.lt-chip {
+  display: inline-grid; place-items: center; flex: none;
+  width: var(--traverse-space-5); height: var(--traverse-space-5);
+  border-radius: var(--traverse-space-1);
+  font-size: var(--traverse-type-metadata); font-weight: 700;
+}
+.lt-chip--f { background: var(--traverse-diag-f-fill); color: var(--traverse-diag-f-text); }
+.lt-chip--c { background: var(--traverse-diag-c-fill); color: var(--traverse-diag-c-text); }
+.lt-chip--s { background: var(--traverse-diag-s-fill); color: var(--traverse-diag-s-text); }
+.lt-chip--m { background: var(--traverse-diag-m-fill); color: var(--traverse-diag-m-text); }
+.lt-chip--ok { border: 1px solid var(--traverse-border-strong); color: var(--traverse-text-secondary); }
+.lt-state { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-1) var(--traverse-space-2); }
+.lt-nocomm {
+  display: inline-flex; align-items: center; gap: var(--traverse-space-1);
+  padding: 0 var(--traverse-space-2); border: 1px dashed var(--traverse-border-strong); border-radius: var(--traverse-space-3);
+  background: var(--traverse-status-unknown-bg); color: var(--traverse-status-unknown-fg);
+  font-size: var(--traverse-type-metadata); white-space: nowrap;
+}
+.lt-icon {
+  display: inline-flex; flex: none; width: var(--traverse-space-4); height: var(--traverse-space-4);
+  color: currentColor; --element-active-color: currentColor;
+}
+.lt-icon > * { width: 100%; height: 100%; }
+.lt-from { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); }
+
+.lt-approve {
+  padding: var(--traverse-space-3) var(--traverse-space-4); border: 1px solid var(--traverse-border-subtle);
+  border-radius: var(--traverse-space-2); background: var(--traverse-surface-page);
+}
+
+/* small tables inside a card or a dialog */
+.lt-mini { width: 100%; border-collapse: collapse; font-size: var(--cpm-text-small); }
+.lt-mini th {
+  padding: var(--traverse-space-1) var(--traverse-space-2) var(--traverse-space-1) 0; border-bottom: 1px solid var(--traverse-border-subtle);
+  color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); font-weight: 600; letter-spacing: .06em;
+  text-align: start; text-transform: uppercase;
+}
+.lt-mini td { padding: var(--traverse-space-2) var(--traverse-space-2) var(--traverse-space-2) 0; border-bottom: 1px solid var(--traverse-border-subtle); vertical-align: top; }
+.lt-mini td.lt-mini__act { text-align: end; white-space: nowrap; }
+.lt-mini tr.lt-ended td { color: var(--traverse-text-secondary); }
+.lt-mini__acts { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--traverse-space-2); }
+.lt-hist {
+  display: grid; grid-template-columns: minmax(0, 7.5rem) minmax(0, 1fr); gap: var(--traverse-space-1) var(--traverse-space-3);
+  padding: var(--traverse-space-2) 0; border-bottom: 1px solid var(--traverse-border-subtle); font-size: var(--cpm-text-small);
+}
+.lt-hist > :first-child { color: var(--traverse-text-secondary); }
+.lt-sub { display: block; color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); }
+.lt-line { display: block; }
+.lt-line + .lt-line { margin-top: 2px; }
+.lt-muted { color: var(--traverse-text-secondary); }
+.lt-link {
+  padding: 0; border: 0; background: none; color: var(--traverse-action-primary); font: inherit; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.lt-link:focus-visible { outline: var(--traverse-focus-width) solid var(--traverse-focus); outline-offset: var(--traverse-focus-offset); }
+.lt-mono { font-family: var(--traverse-font-mono); }
+.lt-nowrap { white-space: nowrap; }
+
+/* a waiting notice above a list, and the info line in a form */
+.lt-notice {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-3);
+  margin-bottom: var(--traverse-space-4); padding: var(--traverse-space-2) var(--traverse-space-2) var(--traverse-space-2) var(--traverse-space-4);
+  border-radius: var(--traverse-space-2); background: var(--traverse-status-warning-bg);
+}
+.lt-notice__mark { color: var(--traverse-status-warning-fg); font-weight: 700; }
+.lt-info {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-2);
+  margin-top: var(--traverse-space-2); padding: var(--traverse-space-2) var(--traverse-space-3);
+  border-radius: var(--traverse-space-2); background: var(--traverse-status-info-bg); font-size: var(--cpm-text-small);
+}
+.lt-info--warn { background: var(--traverse-status-warning-bg); }
+.lt-info__mark { color: var(--traverse-status-info-fg); font-weight: 700; }
+.lt-warnline { margin: var(--traverse-space-2) 0 0; color: var(--traverse-status-warning-fg); font-size: var(--cpm-text-small); }
+.lt-note { margin: var(--traverse-space-2) 0 0; color: var(--traverse-text-secondary); font-size: var(--cpm-text-small); }
+.lt-box {
+  margin-top: var(--traverse-space-3); padding: var(--traverse-space-3) var(--traverse-space-4);
+  border: 1px solid var(--traverse-border-subtle); border-radius: var(--traverse-space-2); background: var(--traverse-surface-page);
+}
+.lt-error { margin: var(--traverse-space-2) 0 0; color: var(--traverse-status-danger-fg); font-size: var(--cpm-text-small); }
+
+/* the Structure column of the registry list */
+.lt-structure .cpm-pill { margin-inline-start: var(--traverse-space-1); }
+
+/* ── the Instruments tab: three to-do counts, the list's filters, the back row of a to-do view ── */
+.lt-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: var(--traverse-space-3); margin-bottom: var(--traverse-space-4); }
+.lt-tile {
+  display: flex; flex-direction: column; gap: 2px; padding: var(--traverse-space-3) var(--traverse-space-4);
+  border: 1px solid var(--traverse-border-subtle); border-radius: var(--traverse-radius-panel);
+  background: var(--traverse-surface-panel); color: var(--traverse-text-primary); font: inherit; text-align: start; cursor: pointer;
+}
+.lt-tile:hover { border-color: var(--traverse-action-primary); }
+.lt-tile[aria-pressed='true'] { border-color: var(--traverse-action-primary); background: var(--traverse-surface-selected); }
+.lt-tile:focus-visible { outline: var(--traverse-focus-width) solid var(--traverse-focus); outline-offset: var(--traverse-focus-offset); }
+.lt-tile__cap { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); letter-spacing: .05em; text-transform: uppercase; }
+.lt-tile__val { font-size: var(--traverse-type-page-title); font-weight: 600; font-variant-numeric: tabular-nums; }
+.lt-tile__val b { margin-inline-end: var(--traverse-space-2); color: var(--traverse-status-warning-fg); font-size: var(--traverse-type-body); }
+.lt-tile__sub { color: var(--traverse-text-secondary); font-size: var(--cpm-text-small); }
+.lt-vhead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-2); margin-bottom: var(--traverse-space-3); }
+.lt-vhead h2 { display: flex; align-items: center; gap: var(--traverse-space-2); margin: 0; font-size: var(--traverse-type-section-title); font-weight: 600; }
+.lt-counts { display: flex; flex-wrap: wrap; gap: var(--traverse-space-2); margin: 0 0 var(--traverse-space-3); }
+.lt-drop {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-3); padding: var(--traverse-space-3);
+  border: 1px dashed var(--traverse-border-strong); border-radius: var(--traverse-space-2);
+}
+.lt-drop__file { margin-inline-start: auto; }
+
+/* ── the loop form: the Structure tab and the Instrument block under PV, OP and VP ── */
+.lt-inst { margin-top: var(--traverse-space-2); padding: var(--traverse-space-2) var(--traverse-space-3); border-radius: var(--traverse-space-2); background: var(--traverse-surface-page); }
+.lt-irow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 11rem) auto; gap: var(--traverse-space-2); align-items: end; }
+.lt-ilinked { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--traverse-space-3); align-items: center; padding: var(--traverse-space-1) 0; }
+.lt-ilinked + .lt-ilinked { margin-top: var(--traverse-space-1); padding-top: var(--traverse-space-2); border-top: 1px solid var(--traverse-border-subtle); }
+.lt-ilinked__cap { grid-column: 1 / -1; color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); }
+.lt-ilinked__acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-2); }
+.lt-fieldlabel { display: inline-flex; align-items: center; gap: var(--traverse-space-1); }
+
+@media (max-width: 600px) {
+  .lt-irow, .lt-ilinked { grid-template-columns: minmax(0, 1fr); }
+  .lt-mini thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .lt-mini tr { display: grid; padding: var(--traverse-space-2) 0; border-bottom: 1px solid var(--traverse-border-subtle); }
+  .lt-mini td { padding: 2px 0; border: 0; }
+  .lt-mini td.lt-mini__act { text-align: start; }
+  .lt-mini td[data-label] { display: grid; grid-template-columns: minmax(6rem, 40%) minmax(0, 1fr); gap: var(--traverse-space-2); }
+  .lt-mini td[data-label]::before { content: attr(data-label); color: var(--traverse-text-secondary); }
+  .lt-hist { grid-template-columns: minmax(0, 1fr); }
+  .lt-structures .cpm-pill { white-space: normal; max-width: 100%; }
+}
+.lt-normal { display: flex; flex-direction: column; gap: var(--traverse-space-3); margin-bottom: var(--traverse-space-4); }

@@ -4,6 +4,8 @@
  * CHG-168 (owner review): Changes (an edit only; "Nothing has changed. Saving re-submits the loop as it is." stays) and All
  * settings open in two columns (the disclosure, the eyebrow, the tag and the READY TO SAVE pill went); a path reads under the
  * plant path ("…/fic10401.pv"), whole on hover; the pipeline windows are behind the All settings ?.
+ * CHG-324 (loop types Phase 6A): the normal mode, a new structure and devices linked in this session join the Changes list
+ * (a new loop shows Changes too when it has any of them).
  */
 import React from 'react';
 import { SIGNAL_ROLES } from '../../plantLocation';
@@ -13,6 +15,7 @@ import { diffSettings, locationText, modelSummary, rangeText } from './changeSum
 import { PipelineHelp } from './PipelineHelp';
 import type { WizardState } from './wizardForm';
 import { Part } from './editorParts';
+import type { ReviewExtra } from './useLoopTypesEdit';
 import './wizard.css';
 
 const Row: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
@@ -52,11 +55,13 @@ export const ReviewStep: React.FC<{
   /** The stored loop as the form first showed it; present only for an edit. */
   original?: WizardState;
   error?: string | null;
-}> = ({ form, original, error }) => {
-  const changes = original ? diffSettings(original, form) : [];
+  /** CHG-324: the Structure tab's and the devices' changes. */
+  extra?: ReviewExtra[];
+}> = ({ form, original, error, extra = [] }) => {
+  const changes = [...(original ? diffSettings(original, form) : []), ...extra];
   return (
     <>
-      {original && (
+      {(original || extra.length > 0) && (
         <Part title="Changes">
           {changes.length === 0
             ? <p className="cpm-copy">Nothing has changed. Saving re-submits the loop as it is.</p>

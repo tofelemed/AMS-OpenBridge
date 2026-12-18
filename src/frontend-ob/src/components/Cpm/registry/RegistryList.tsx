@@ -7,6 +7,8 @@
  * without a second tab stop.
  * CHG-203 (task-18 concern 6): below 820 px the head row is hidden and each loop is a card, so the Valve position cell carries
  * its own label with the ? (shown only there, in place of the generated column name); one ? per card, as the brief asked.
+ * CHG-317 (loop types, owner-approved sample loop-types-registry-list.html): a Structure column after Type, its kinds behind the
+ * ? in the head (and a card's own label at a narrow width), each loop's memberships from one read of every structure.
  */
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -19,6 +21,8 @@ import { describeLoop, placeOf, vpWord, type PlantLocations } from './loopFacts'
 import { loopTypeWord } from './loopWords';
 import { loopReadiness, readinessPill } from './readinessRules';
 import { WordPill } from './WordPill';
+import { StructureCell, StructureLabel } from './structures/StructureCell';
+import type { Membership } from './structures/structureWords';
 
 const VP_HELP = [
   'Connected: the valve’s position signal is read.',
@@ -40,7 +44,9 @@ export const RegistryList: React.FC<{
   locations: PlantLocations | undefined;
   hrefFor: (loopId: string) => string;
   onOpen: (loopId: string) => void;
-}> = ({ rows, locations, hrefFor, onOpen }) => {
+  /** CHG-317: each loop's open structures, keyed by the upper-case loop id; undefined while the read is on its way. */
+  structures?: Map<string, Membership[]>;
+}> = ({ rows, locations, hrefFor, onOpen, structures }) => {
   const columns: Array<Column<CpmLoop>> = [
     {
       key: 'loop', header: 'Loop',
@@ -59,6 +65,16 @@ export const RegistryList: React.FC<{
       },
     },
     { key: 'type', header: 'Type', cell: loop => loopTypeWord(loop.loopType) },
+    {
+      key: 'structure', label: 'Structure',
+      header: <StructureLabel className="cpm-title-row" />,
+      cell: loop => (
+        <>
+          <StructureLabel className="cpm-reg-cardlabel" />
+          {structures ? <StructureCell memberships={structures.get(loop.loopId.toUpperCase())} hrefFor={hrefFor} /> : '—'}
+        </>
+      ),
+    },
     { key: 'unit', header: 'Plant unit', cell: loop => placeOf(locations, loop).unit ?? '—' },
     {
       key: 'vp', label: 'Valve position',

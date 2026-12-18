@@ -39,6 +39,21 @@ const loop = (id: string, over: Partial<CpmLoop> = {}): CpmLoop => ({
   observabilityFlags: [], links: [], stepTestApproved: false, thresholdProfileId: 'prof-1', model: null, ...over,
 } as CpmLoop);
 
+let mockStructures: unknown[] = [];
+const mockStructureReads = vi.fn();
+// CHG-317..328: the loop-types reads (structures, normal mode, devices) answer empty here.
+vi.mock('../../hooks/useLoopTypes', () => {
+  const q = (data: unknown) => ({ data, isLoading: false, isError: false, isSuccess: true, error: null, refetch: () => undefined });
+  const m = () => ({ mutate: () => undefined, mutateAsync: () => Promise.resolve({}), isPending: false });
+  return {
+    LT_KEYS: { normalMode: (id: string) => ['nm', id] },
+    useStructures: () => { mockStructureReads(); return q(mockStructures); }, useStructureHistory: () => q([]), useNormalMode: () => q({ normalMode: null }),
+    useInstruments: () => q([]), useCoverage: () => q(undefined), useLoopLinks: () => q([]), useLoopSuggestions: () => q([]), useDeviceOptions: () => q([]),
+    useInstrument: () => ({ one: q(undefined), health: q([]), history: q([]) }),
+    useCreateStructure: m, useEditStructure: m, useDecideStructure: m, useRetireStructure: m, useSetNormalMode: m,
+    useCreateLink: m, useEndLink: m, useImportDevices: m,
+  };
+});
 let loops: CpmLoop[] = [];
 let loading = false;
 const readinessReads = vi.fn();
@@ -71,6 +86,7 @@ const many = (n: number) => Array.from({ length: n }, (_, i) => loop(`L${String(
 const rowOf = (id: string) => screen.getByRole('link', { name: id }).closest('tr')!;
 
 beforeEach(() => {
+  mockStructures = []; mockStructureReads.mockReset();
   fleet = okFleet; loading = false; loops = [loop('FIC1'), loop('FIC2', { loopType: 'PIC' })]; asUser(['cpm.manage']);
   download.mockReset(); readinessReads.mockReset(); plantReads = 0;
 });
@@ -113,11 +129,36 @@ describe('LoopRegistry header', () => {
 describe('LoopRegistry list', () => {
   it('is one full-width table with no side panel: Loop, Type, Plant unit, Valve position, Ready for analysis', () => {
     open('/cpm/registry');
-    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Loop', 'Type', 'Plant unit', 'Valve position?', 'Ready for analysis', 'Open the loop']);
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Loop', 'Type', 'Structure?', 'Plant unit', 'Valve position?', 'Ready for analysis', 'Open the loop']);
     expect(screen.queryByRole('heading', { name: 'Choose a loop' })).toBeNull();
     expect(screen.queryByRole('complementary')).toBeNull();
     expect(within(rowOf('FIC2')).getByText('Pressure')).toBeTruthy();
     expect(within(rowOf('FIC1')).getByText('1001 · Polymerization Reactor 1')).toBeTruthy();
+  });
+
+  // CHG-317 (owner decisions 2 and 3 of 18 Dec): every loop's structure from ONE read of the structures (no read per row), a
+  // single loop "Single loop", and the Loop structure dropdown with its counts next to "Loops shown", kept in the address
+  it('shows each loop’s structure from one read and filters by it', () => {
+    mockStructures = [{ structureId: 'c1', kind: 'CASCADE', status: 'CONFIRMED', name: '', validFrom: '2026-12-01T00:00:00Z', createdBy: 'a',
+      createdAt: '', updatedAt: '', members: [{ loopId: 'FIC1', role: 'MASTER' }, { loopId: 'OTHER', role: 'SLAVE' }] }];
+    loops = [loop('FIC1'), loop('FIC2'), loop('FIC3')];
+    open('/cpm/registry');
+    expect(within(rowOf('FIC2')).getByText('Single loop')).toBeTruthy();
+    expect(within(rowOf('FIC1')).getByText(/Cascade · master/)).toBeTruthy();
+    const pick = screen.getByLabelText('Loop structure') as HTMLSelectElement;
+    expect(Array.from(pick.options).map(o => o.textContent)).toEqual(expect.arrayContaining(['All loop structures', 'Single loop (2)', 'Cascade (1)']));
+    fireEvent.change(pick, { target: { value: 'SINGLE' } });
+    expect(screen.queryByRole('link', { name: 'FIC1' })).toBeNull();
+    expect(where()).toContain('structure=SINGLE');
+    expect(mockStructureReads.mock.calls.length).toBeLessThanOrEqual(10);
+  });
+
+  it('has the Loops, Structures and Instruments tabs, the tab in the address', () => {
+    open('/cpm/registry');
+    expect(screen.getAllByRole('tab').map(t => t.textContent)).toEqual(['Loops', 'Structures', 'Instruments']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Structures' }));
+    expect(where()).toContain('tab=structures');
+    expect(screen.getByRole('button', { name: 'Add structure' })).toBeTruthy();
   });
 
   it('reads the plant names once and nothing per row', () => {
@@ -131,7 +172,7 @@ describe('LoopRegistry list', () => {
     open('/cpm/registry');
     const row = screen.getByRole('group', { name: 'Loop filters' });
     const controls = Array.from(row.querySelectorAll('input, select, button')).map(e => e.getAttribute('aria-label') ?? e.textContent);
-    expect(controls).toEqual(['Find loop', 'Loops shown', 'Export CSV']);
+    expect(controls).toEqual(['Find loop', 'Loops shown', 'Loop structure', 'Export CSV']);
     expect((screen.getByLabelText('Find loop') as HTMLInputElement).placeholder).toBe('Search loop, description or unit');
   });
 

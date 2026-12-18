@@ -12,8 +12,12 @@
  * review open; a Monitored switch (owner answer 3a) and three valve-position choices (3b). Every field, rule and request stays.
  * CHG-192 (owner review item 16): Edit configuration names the loop under the title on the band.
  * CHG-201: the loop's page opens it from "Edit loop", so the dialog is titled "Edit loop".
+ * CHG-321/324 (loop types Phase 6A, owner decision 4 of 18 Dec): a Structure tab between Classification and Signals (normal
+ * mode + this loop's structures; a new structure is saved right after the loop); the Signals tab of an edit gains each signal's
+ * device (Administrators link); the review lists those changes and the line after saving says whether a structure waits.
  */
 import React, { useState } from 'react';
+import { useAuthStore } from '../../store/authStore';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import { Dialog } from '../../ui/Dialog';
 import { serviceName } from './loopName';
@@ -29,25 +33,41 @@ import { ClassificationTab } from './registry/wizard/ClassificationTab';
 import { PATH_FIELDS, SignalsTab } from './registry/wizard/SignalsTab';
 import { ReviewStep } from './registry/wizard/ReviewStep';
 import { SavedReadiness } from './registry/wizard/SavedReadiness';
+import { StructureTab } from './registry/wizard/StructureTab';
+import { SavedStructureNote } from './registry/wizard/SavedStructureNote';
+import { useLoopTypesEdit } from './registry/wizard/useLoopTypesEdit';
+import { isElevated } from './registry/structures/structureWords';
 
 const TABS = [
   { value: 'identity', label: 'Identity' },
   { value: 'classification', label: 'Classification' },
+  { value: 'structure', label: 'Structure' },
   { value: 'signals', label: 'Signals' },
   { value: 'review', label: 'Review' },
 ] as const;
 type Tab = (typeof TABS)[number]['value'];
 const REVIEW = TABS.length - 1;
+const STRUCTURE = 2;
+const SIGNALS = 3;
 
 const RANGE_LABELS: Record<string, string> = { pvMin: 'PV minimum', pvMax: 'PV maximum', opMin: 'OP minimum', opMax: 'OP maximum', pvUnit: 'PV unit' };
 const PATH_LABELS: Record<string, string> = { pv: 'PV path', sp: 'SP path', op: 'OP path', mode: 'MODE path', vp: 'VP path' };
 const FALLBACK_TYPES = ['FIC', 'PIC', 'PIC_GAS', 'PIC_VAPOUR', 'LIC', 'TIC', 'UNKNOWN'];
 
-export const AddLoopWizard: React.FC<{ existing: CpmLoop[]; editLoop?: CpmLoop; onClose: () => void }> = ({ existing, editLoop, onClose }) => {
+export const AddLoopWizard: React.FC<{
+  existing: CpmLoop[];
+  editLoop?: CpmLoop;
+  /** CHG-326: "Link devices" on Instruments opens an edit straight on the Signals tab. */
+  startOn?: 'signals';
+  onClose: () => void;
+}> = ({ existing, editLoop, startOn, onClose }) => {
   const contract = useCpmRegistryContract();
   const activate = useActivateLoop();
   const isEdit = !!editLoop;
-  const [step, setStep] = useState(0);
+  const canManage = useAuthStore(s => s.hasPermission('cpm.manage'));
+  const elevated = useAuthStore(s => isElevated(s.user));
+  const lt = useLoopTypesEdit(editLoop?.loopId, elevated);
+  const [step, setStep] = useState(() => (isEdit && startOn === 'signals' ? SIGNALS : 0));
   const [savedLoopId, setSavedLoopId] = useState<string | null>(null);
   // CHG-098 (SME review 2 #28): the prefilled form is kept as the "before" side of the review diff.
   const [original] = useState<WizardState | undefined>(() => editLoop ? initialForm(editLoop) : undefined);
@@ -84,10 +104,18 @@ export const AddLoopWizard: React.FC<{ existing: CpmLoop[]; editLoop?: CpmLoop; 
   const paths = signalChecks(form, original);
   const signalProblem = firstProblem(Object.fromEntries(PATH_FIELDS.map(([k]) => [k, paths[k].error])), PATH_LABELS)
     ?? firstProblem(ranges, RANGE_LABELS);
-  const stepProblem = step === 0 ? identityProblem : step === 1 ? classificationProblem : step === 2 ? signalProblem : null;
+  const stepProblem = step === 0 ? identityProblem : step === 1 ? classificationProblem
+    : step === STRUCTURE ? lt.problem : step === SIGNALS ? signalProblem : null;
 
-  const save = () => activate.mutate(activateRequestOf(form, editLoop, manualLoc), { onSuccess: (loop) => setSavedLoopId(loop.loopId) });
-  const close = () => { if (!activate.isPending) onClose(); };
+  const [finishing, setFinishing] = useState(false);
+  const save = () => activate.mutate(activateRequestOf(form, editLoop, manualLoc), {
+    onSuccess: async (loop) => {
+      setFinishing(true);
+      try { await lt.applyAfterSave(loop.loopId); } finally { setFinishing(false); setSavedLoopId(loop.loopId); }
+    },
+  });
+  const busy = activate.isPending || finishing;
+  const close = () => { if (!busy) onClose(); };
   const next = TABS[step + 1];
   const tab: Tab = TABS[step].value;
 
@@ -95,14 +123,17 @@ export const AddLoopWizard: React.FC<{ existing: CpmLoop[]; editLoop?: CpmLoop; 
     ? <ObcButton variant="raised" onClick={onClose}>Close</ObcButton>
     : (
       <>
-        <ObcButton variant="flat" disabled={activate.isPending} onClick={onClose}>Cancel</ObcButton>
-        {step > 0 && <ObcButton variant="normal" disabled={activate.isPending} onClick={() => setStep(s => s - 1)}>Back</ObcButton>}
+        <ObcButton variant="flat" disabled={busy} onClick={onClose}>Cancel</ObcButton>
+        {step > 0 && <ObcButton variant="normal" disabled={busy} onClick={() => setStep(s => s - 1)}>Back</ObcButton>}
         {next
           ? <ReasonedButton variant="raised" disabled={stepProblem !== null} reason={stepProblem} onClick={() => setStep(s => s + 1)}>Next: {next.label} {'→'}</ReasonedButton>
           : (
-            <ObcButton variant="raised" disabled={activate.isPending} onClick={save}>
-              {activate.isPending ? (isEdit ? 'Updating…' : 'Activating…') : (isEdit ? 'Update loop' : 'Activate loop')}
-            </ObcButton>
+            <span className="cpm-reasoned">
+              <ObcButton variant="raised" disabled={busy} onClick={save}>
+                {busy ? (isEdit ? 'Updating…' : 'Activating…') : (isEdit ? 'Update loop' : 'Activate loop')}
+              </ObcButton>
+              {lt.saveNote && <span className="cpm-reasoned__why">{lt.saveNote}</span>}
+            </span>
           )}
       </>
     );
@@ -110,7 +141,7 @@ export const AddLoopWizard: React.FC<{ existing: CpmLoop[]; editLoop?: CpmLoop; 
   return (
     <Dialog open size="wide" title={isEdit ? 'Edit loop' : 'Add loop'} onClose={close} footer={footer}
       subtitle={editLoop ? [editLoop.loopId, serviceName(editLoop)].filter(Boolean).join(' · ') : undefined}>
-      {savedLoopId ? <SavedReadiness readiness={readiness.data} /> : (
+      {savedLoopId ? <><SavedStructureNote after={lt.after} /><SavedReadiness readiness={readiness.data} /></> : (
         <div className="cpm-reg-editor">
           <Tabs idBase="cpm-loop-editor" label={isEdit ? 'Edit loop' : 'Add loop'} value={tab}
             options={TABS.map((t, i) => ({ value: t.value, label: t.label, disabled: i > step }))}
@@ -121,9 +152,16 @@ export const AddLoopWizard: React.FC<{ existing: CpmLoop[]; editLoop?: CpmLoop; 
                 loopTypes={contract.data?.loopTypes ?? FALLBACK_TYPES} onLocation={setLocation} onManualMode={setManualLoc} />
             )}
             {step === 1 && <ClassificationTab form={form} contract={contract.data?.model} set={set} onForm={setForm} />}
-            {step === 2 && <SignalsTab form={form} original={original} paths={paths} ranges={ranges} set={set} onForm={setForm} />}
+            {step === STRUCTURE && (
+              <StructureTab loopId={editLoop?.loopId ?? form.loopId} {...lt.tab} earlierTopology={original?.model.topology ?? ''}
+                elevated={elevated} canManage={canManage} />
+            )}
+            {step === SIGNALS && (
+              <SignalsTab form={form} original={original} paths={paths} ranges={ranges} set={set} onForm={setForm}
+                instruments={editLoop ? { loopId: editLoop.loopId, admin: elevated && canManage, onLinked: lt.onLinked, onGoStructure: () => setStep(STRUCTURE) } : undefined} />
+            )}
             {step === REVIEW && (
-              <ReviewStep form={form} original={original}
+              <ReviewStep form={form} original={original} extra={lt.reviewRows}
                 // ApiError carries the server's problem detail (422 validation, 409 case-collision) — String() prefixed it with "Error:".
                 error={activate.isError ? (activate.error instanceof Error ? activate.error.message : String(activate.error)) : null} />
             )}

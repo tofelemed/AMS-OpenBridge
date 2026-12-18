@@ -20,6 +20,8 @@ const SoePanel         = React.lazy(() => import('../components/Soe/SoePanel'));
 // docs/cplm-intake/phase7-frontend-checklist.md)
 const CpmLoopRegistry  = React.lazy(() => import('../components/Cpm/LoopRegistry'));
 const CpmLoopDetail    = React.lazy(() => import('../components/Cpm/registry/detail/LoopDetailPage'));   // CHG-201
+const CpmStructurePage = React.lazy(() => import('../components/Cpm/registry/structures/StructurePage'));   // CHG-329
+const CpmDevicePage    = React.lazy(() => import('../components/Cpm/registry/instruments/DevicePage'));     // CHG-329
 const CpmEvents       = React.lazy(() => import('../components/Cpm/CpmEvents'));
 const OverviewPage     = React.lazy(() => import('../pages/cpa/OverviewPage'));
 const CpmPerformance   = React.lazy(() => import('../components/Cpm/CpmPerformance'));
@@ -98,6 +100,9 @@ export const AppRoutes: React.FC = () => (
         <Route path="/cpm/registry"  element={<RequirePermission permission="analytics.view"><CpmLoopRegistry /></RequirePermission>} />
         {/* CHG-201: one loop's own page, a sub-page of Loop Registry (the sidebar keeps Loop Registry selected) */}
         <Route path="/cpm/registry/:loopId" element={<RequirePermission permission="analytics.view"><CpmLoopDetail /></RequirePermission>} />
+        {/* CHG-329 (loop types, owner change of 18 Dec: no side drawers): a structure's and a device's own pages under Loop Registry */}
+        <Route path="/cpm/registry/structures/:structureId" element={<RequirePermission permission="analytics.view"><CpmStructurePage /></RequirePermission>} />
+        <Route path="/cpm/registry/instruments/:tag" element={<RequirePermission permission="analytics.view"><CpmDevicePage /></RequirePermission>} />
         <Route path="/cpm/events"    element={<RequirePermission permission="analytics.view"><CpmEvents /></RequirePermission>} />
         {/* Published-HMI launcher — every role with display.view */}
         <Route path="/displays"       element={CPA_SLICE_ONLY ? <Navigate to={HOME_PATH} replace /> : <RequirePermission permission="display.view"><DisplayLauncher /></RequirePermission>} />

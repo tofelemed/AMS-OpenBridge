@@ -1,0 +1,30 @@
+/* CHG-325..328 (loop types Phase 6A, owner-approved sample docs/theme/redesign/samples/loop-types-instruments.html): the
+   Instruments tab's own placement. Every size and colour is the app's token; the shared parts are in looptypes.css. */
+
+/* the filter row: the dropdowns keep their words and counts, search takes what is left */
+.in-filters .cpm-select { flex: 0 1 13rem; }
+
+/* the "Linked to" cell: one loop per line */
+.in-links { display: flex; flex-direction: column; gap: var(--traverse-space-1); }
+
+/* the to-do views' back row */
+.in-back { flex: none; }
+
+/* the import dialog: the review table scrolls inside the dialog; the note keeps its ? on the line */
+.in-review { max-height: 50vh; overflow: auto; }
+.in-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-1); }
+.in-applied { display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-2); margin: 0; }
+.in-drop--over { border-color: var(--traverse-action-primary); background: var(--traverse-surface-selected); }
+.in-file { color: var(--traverse-text-secondary); }
+
+/* a drawer part's small loading or error line */
+.in-wait { margin: 0; color: var(--traverse-text-secondary); font-size: var(--cpm-text-small); }
+
+/* a list with no row action (Tags not in the list): its last cell stays in the card's flow at a narrow width */
+.cpm-reg-list.in-list--plain th:last-child, .cpm-reg-list.in-list--plain td:last-child { width: auto; text-align: start; }
+@media (max-width: 820px) {
+  .cpm-reg-list.in-list--plain td:last-child { position: static; }
+}
+@media (max-width: 600px) {
+  .in-filters .cpm-select { flex: 1 1 100%; }
+}

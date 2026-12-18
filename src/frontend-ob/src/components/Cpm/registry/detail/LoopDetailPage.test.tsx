@@ -15,7 +15,7 @@ vi.mock('@oicl/openbridge-webcomponents-react/components/button/button', () => (
   ObcButton: (p: { children?: React.ReactNode; onClick?: () => void; disabled?: boolean; title?: string }) =>
     React.createElement('button', { onClick: p.onClick, disabled: p.disabled, title: p.title }, p.children),
 }));
-vi.mock('../../AddLoopWizard', () => ({ default: (p: { editLoop?: CpmLoop }) => <div role="dialog" aria-label="Edit loop">editor of {p.editLoop?.loopId}</div> }));
+vi.mock('../../AddLoopWizard', () => ({ default: (p: { editLoop?: CpmLoop; startOn?: string }) => <div role="dialog" aria-label="Edit loop">editor of {p.editLoop?.loopId}{p.startOn ? ` on ${p.startOn}` : ''}</div> }));
 vi.mock('../RetireLoopDialog', () => ({
   RetireLoopDialog: (p: { mode: string; onDone: (r: unknown) => void }) => (
     <div role="dialog" aria-label={`${p.mode} dialog`}>
@@ -95,6 +95,20 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('LoopDetailPage header', () => {
+  // CHG-326/329: Instruments' "Link devices" opens Edit loop on Signals once; the address then drops the request
+  it('opens Edit loop on Signals from ?edit=signals, then forgets the request', () => {
+    open('/cpm/registry/FIC10401?tab=instruments&view=nodev&edit=signals');
+    expect(screen.getByRole('dialog', { name: 'Edit loop' }).textContent).toBe('editor of FIC10401 on signals');
+    expect(where()).toBe('/cpm/registry/FIC10401?tab=instruments&view=nodev');
+  });
+
+  it('does not open the editor from ?edit=signals for someone who may not change loops', () => {
+    asUser(['analytics.view']);
+    open('/cpm/registry/FIC10401?edit=signals');
+    expect(screen.queryByRole('dialog', { name: 'Edit loop' })).toBeNull();
+    expect(where()).toBe('/cpm/registry/FIC10401');
+  });
+
   it('goes back to the list it came from, and names the loop by its tag, its description and its state', () => {
     open();
     expect(screen.getByRole('link', { name: 'All loops' }).getAttribute('href')).toBe('/cpm/registry?search=fic&page=2');

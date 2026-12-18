@@ -1,0 +1,152 @@
+'use client';
+
+/**
+ * CHG-319 / CHG-329 (loop types Phase 6A, owner-approved sample loop-types-structures.html; owner change of 18 Dec to decision
+ * 10: no side drawers): one structure's own page, /cpm/registry/structures/:structureId, a sub-page of Loop Registry built like
+ * a loop's page. "‹ Structures" returns to the list at its address (tab, filters, page). Waiting: who proposed it, then Reject
+ * and Confirm for a second person (the proposer sees them disabled with the reason; an Administrator decides alone).
+ * Confirmed: Change and End structure (owner Q6: an Engineer may end it alone). Reject, End and Change open the centred
+ * dialogs. The loops with their role, normal mode (read for these few loops only) and what their output sets; the period; the
+ * note; the history, newest first. The structure comes from the list's one shared read (no read per page).
+ */
+import React, { useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useQueries } from '@tanstack/react-query';
+import { getNormalMode, type StructureHistoryRow } from '../../../../api/cpm/structures';
+import { useCpmLoops } from '../../../../hooks/useCpm';
+import { LT_KEYS, useDecideStructure, useStructureHistory, useStructures } from '../../../../hooks/useLoopTypes';
+import { useAuthStore } from '../../../../store/authStore';
+import { reasonOf } from '../../ActionReceipt';
+import ReasonedButton from '../../ReasonedButton';
+import { EmptyState, QueryError } from '../../shared';
+import { Section } from '../detail/Section';
+import { Kv, SubPage } from '../looptypes/LtParts';
+import { fmtDay, fmtWhen } from '../looptypes/ltTime';
+import { listPageHref, loopPageHref, structurePageHref } from '../registryUrl';
+import { StructureFormDialog } from './StructureFormDialog';
+import { StructureReasonDialog } from './StructureReasonDialog';
+import { STATUS_PILL } from './StructuresTab';
+import {
+  confirmBlock, isElevated, isMine, kindWord, normalModeWord, outputWord, rejectBlock, roleShort, statusOf, structureTitle,
+} from './structureWords';
+
+const ACTION: Record<StructureHistoryRow['action'], string> = {
+  PROPOSE: 'Proposed', CONFIRM: 'Confirmed', EDIT: 'Changed', RETIRE: 'Ended', REJECT: 'Rejected',
+};
+const NEEDS_MANAGE = 'Needs the cpm.manage permission';
+
+/** "Confirmed by admin", "Saved and confirmed by admin", "Ended by admin: “reason”". The server's bracketed marks become words. */
+export function historyLine(h: StructureHistoryRow): string {
+  const raw = (h.note ?? '').trim();
+  const direct = raw.startsWith('[confirmed directly');
+  const note = raw.replace(/^\[[^\]]*\]\s*/, '');
+  const what = direct ? 'Saved and confirmed' : ACTION[h.action] ?? h.action;
+  return `${what} by ${h.actor}${note && !direct && h.action !== 'PROPOSE' ? `: “${note}”` : ''}`;
+}
+
+export const StructurePage: React.FC = () => {
+  const { structureId = '' } = useParams();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const listHref = listPageHref(params);
+  const all = useStructures();
+  const s = (all.data ?? []).find(x => x.structureId === structureId) ?? null;
+  const loopData = useCpmLoops().data;
+  const loops = useMemo(() => loopData?.loops ?? [], [loopData]);
+  const user = useAuthStore(st => st.user);
+  const canManage = useAuthStore(st => st.hasPermission('cpm.manage'));
+  const viewer = useMemo(() => (user ? { username: user.username, role: user.role } : null), [user]);
+  const history = useStructureHistory(s ? structureId : null);
+  const decide = useDecideStructure();
+  const [error, setError] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<'change' | 'end' | 'reject' | null>(null);
+  const modes = useQueries({
+    queries: (s?.members ?? []).map(m => ({ queryKey: LT_KEYS.normalMode(m.loopId), queryFn: () => getNormalMode(m.loopId), staleTime: 30_000 })),
+  });
+
+  if (!s) {
+    return (
+      <SubPage backHref={listHref} backLabel="Structures" title="Structure">
+        {all.isError && <QueryError title="This structure could not be read" error={all.error} retry={() => void all.refetch()} />}
+        {all.isLoading && <EmptyState level={2} title="Loading structure…" />}
+        {all.isSuccess && <EmptyState level={2} title="No such structure" copy="It was removed or the link is wrong." />}
+      </SubPage>
+    );
+  }
+
+  const status = statusOf(s);
+  const slave = s.members.find(m => m.role === 'SLAVE')?.loopId;
+  const proposer = history.data?.find(h => h.action === 'PROPOSE')?.actor ?? s.createdBy;
+  const confirmWhy = confirmBlock(s, viewer, canManage);
+  const rejectWhy = rejectBlock(s, viewer, canManage);
+  const confirm = () => {
+    setError(null);
+    decide.mutate({ id: s.structureId, decision: 'confirm' }, { onError: e => setError(reasonOf(e)) });
+  };
+
+  const actions = status === 'WAIT' ? (
+    <>
+      <ReasonedButton variant="normal" disabled={!!rejectWhy || decide.isPending} reason={rejectWhy} onClick={() => setDialog('reject')}>Reject</ReasonedButton>
+      <ReasonedButton variant="raised" disabled={!!confirmWhy || decide.isPending} reason={confirmWhy} onClick={confirm}>
+        {decide.isPending ? 'Confirming…' : 'Confirm'}
+      </ReasonedButton>
+    </>
+  ) : status === 'OK' ? (
+    <>
+      <ReasonedButton variant="normal" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setDialog('end')}>End structure</ReasonedButton>
+      <ReasonedButton variant="raised" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setDialog('change')}>Change</ReasonedButton>
+    </>
+  ) : undefined;
+
+  return (
+    <SubPage backHref={listHref} backLabel="Structures" title={structureTitle(s)} lead={kindWord(s.kind)}
+      pills={STATUS_PILL[status]} actions={actions}>
+      {(status === 'WAIT' || error) && (
+        <div className="cpm-reg-section--wide">
+          {status === 'WAIT' && (
+            <div className="lt-approve">
+              {isMine(s, viewer) && !isElevated(viewer) ? 'You proposed this. Another person confirms or rejects it.' : `Proposed by ${proposer}. Check it, then confirm or reject.`}
+            </div>
+          )}
+          {error && <p className="cpm-field__error" role="alert">{error}</p>}
+        </div>
+      )}
+      <Section title="Loops" wide>
+        <table className="lt-mini">
+          <thead><tr><th>Loop</th><th>Role</th><th>Normal mode</th><th>Output sets</th></tr></thead>
+          <tbody>
+            {s.members.map((m, i) => (
+              <tr key={m.loopId}>
+                <td><Link className="lt-link" to={loopPageHref(m.loopId, params)}>{m.loopId}</Link></td>
+                <td data-label="Role">{roleShort(s.kind, m.role)}</td>
+                <td data-label="Normal mode">{modes[i]?.data ? normalModeWord(modes[i].data!.normalMode) : modes[i]?.isError ? '—' : '…'}</td>
+                <td data-label="Output sets">{outputWord(m.outputDrives, slave)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Section>
+      <Section title="Period">
+        <Kv label="Valid">{fmtDay(s.validFrom)} – {s.validTo ? fmtDay(s.validTo) : 'open'}</Kv>
+        {s.name && <Kv label="Name">{s.name}</Kv>}
+        {s.note && <Kv label="Note">{s.note}</Kv>}
+      </Section>
+      <Section title="History">
+        {history.isLoading && <p className="lt-note">Loading…</p>}
+        {history.isError && <p className="lt-note">The history could not be read.</p>}
+        {[...(history.data ?? [])].reverse().map(h => (
+          <div className="lt-hist" key={h.historyId}><span>{fmtWhen(h.at)}</span><span>{historyLine(h)}</span></div>
+        ))}
+      </Section>
+      {dialog === 'change' && (
+        <StructureFormDialog loops={loops} elevated={isElevated(viewer)} change={s} onClose={() => setDialog(null)}
+          onDone={n => { setDialog(null); if (n.structureId !== s.structureId) navigate(structurePageHref(n.structureId, params)); }} />
+      )}
+      {(dialog === 'end' || dialog === 'reject') && (
+        <StructureReasonDialog structure={s} mode={dialog} onClose={() => setDialog(null)} onDone={() => setDialog(null)} />
+      )}
+    </SubPage>
+  );
+};
+
+export default StructurePage;
