@@ -36,8 +36,21 @@ and `prod_decision.md` entries at release time.
 | CHG-262 | 1 | Control structures: tables, rules, approval, API, envelope attribute, typed links, automatic end when a member loop is retired or deleted | cplm-api, SQL 74 / cpm-26 |
 | CHG-263 | 1 | Repairs B1 (registry edit / re-import / duplicate role), B3 (slave-SP loops not "valve missing"), B8 (shelved loops out of the priority list), B9 (G10 in 12 h / 24 h history) | cplm-api, ams-frontend |
 
-## Tests still to run when the lab is up (Phase 1)
+## Lab tests (Phase 1), run 18 Dec 2026 at bd5d626a
 
-- cplm-api database tests: `ControlStructureStoreTests` (8), `FleetPriorityShelfStateTests`
-- Frontend: vitest on `wizardForm.test.ts`, `optionalInputs.test.ts`, `modeVocabulary.test.ts`; eslint; `npm run build`
-- End to end: create, confirm and retire a cascade through the API, and see `cplm.loop.structure` on the metadata topic and on the engine's samples
+| Test | Result |
+|---|---|
+| `cpm-26` on the lab `traverse_cplm`: apply, re-apply, rollback, apply | Pass. Re-apply changes nothing; rollback leaves 0 tables and no column; owner `ams_user`, 8 indexes |
+| cplm-api rebuilt from this branch | Healthy through the gateway (rollback image `docker-cplm-api:pre-looptypes`) |
+| `ControlStructureStoreTests` + `FleetPriorityShelfStateTests` | 9 of 9 pass. The shelf test failed twice while the lab was busy building (a 30 s query limit, then a 5 s connect limit); it passed on every run once the load dropped |
+| vitest on the three changed test files | 24 of 24 pass |
+| eslint on the 7 changed frontend files | Clean |
+| `npm run build` | Pass |
+| API: Admin creates a cascade | Saved as CONFIRMED with PROPOSE + CONFIRM in the history |
+| API: second master for one slave, a circle | Both refused (409, plain reason) |
+| API: a ratio | Saved as PROPOSED; confirming gives 409; reject ends it |
+| API: normal mode | GET, PUT CAS, a wrong word gives 422, clearing works; the envelope carries `normalMode` |
+| Metadata topic | Both loops carry `cplm.loop.structure` with role and partner, and `links`; after the end, both carry empty memberships |
+| A member loop retired, a member loop deleted | Each structure ends by itself, the history says why, and the other loops are republished with empty memberships |
+| Engineer proposes, a second person confirms | Through the database test only: the lab Engineer passwords are unknown |
+| Engine samples | Not checked: the lab Flink jobs still run the old jar |
