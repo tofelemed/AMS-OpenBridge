@@ -110,6 +110,9 @@ public sealed class ConsumerMalformedRecordTests : IAsyncLifetime
     // a number that is not an integer where a millisecond time is read, after the record kind is known
     [InlineData("{\"record_kind\":\"DEVICE_INTERVAL\",\"interval\":{\"from_ms\":1789600000000,\"to_ms\":1.5}}")]
     [InlineData("{\"record_kind\":\"LOOP_CONTEXT\",\"interval\":{\"from_ms\":1789600000000,\"to_ms\":1.5}}")]
+    // CHG-304 (H2): a HEALTH_EFFECT without its window, or with a time that is not an integer
+    [InlineData("{\"record_kind\":\"HEALTH_EFFECT\",\"loop_id\":\"FIC-101\"}")]
+    [InlineData("{\"record_kind\":\"HEALTH_EFFECT\",\"loop_id\":\"FIC-101\",\"window_kind\":\"12h\",\"window_end_ms\":1.5}")]
     public async Task health_mirror_skips_a_malformed_context_record(string json) =>
         Skipped(CplmInstrumentHealthMirrorService.ConsumerName,
             await Mirror().HandleAsync(ConsumerRig.Record(_options.InstrumentHealthContextTopic, 0, 1, json), CancellationToken.None));

@@ -35,6 +35,7 @@ public sealed partial class CpmLoopRegistryService : ICpmLoopRegistryService
     // signal-asset projection must mirror exactly (P1-5).
     private readonly IotDbWriteClient _iotdb;
     private readonly IProducer<string, string> _producer;
+    private readonly Instruments.IInstrumentBindingPublisher? _bindings;   // CHG-305: cplm.loop.binding beside every evidence publish
     private static int _schemaEnsured;
 
     public CpmLoopRegistryService(
@@ -42,8 +43,10 @@ public sealed partial class CpmLoopRegistryService : ICpmLoopRegistryService
         IOptions<CpmRegistryOptions> options,
         IHttpClientFactory httpFactory,
         IotDbWriteClient iotdb,
-        ILogger<CpmLoopRegistryService> logger)
+        ILogger<CpmLoopRegistryService> logger,
+        Instruments.IInstrumentBindingPublisher? bindings = null)
     {
+        _bindings = bindings;
         _dataSource = dataSource;
         _options = options.Value;
         _httpFactory = httpFactory;

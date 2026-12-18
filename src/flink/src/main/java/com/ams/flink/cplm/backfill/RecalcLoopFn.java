@@ -46,6 +46,9 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
     private final RecalcPlan plan;
     private final List<String> parameterUpdates;
     private final EvaluationSources.Historian historian;
+    /** CHG-306 (H2.5): the DEVICE_INTERVAL records of the health context topic, read once by the driver. */
+    private List<String> healthRecords = new ArrayList<>();
+    private transient java.util.Map<String, List<com.ams.flink.cplm.health.HealthInterval>> devices;
     private transient CplmDynamicsParameterSetSupport.MapLookup lookup;
     /** CHG-239 (3.6): the decoded series of the current component's loops, and the component's loop-to-component map. */
     private transient RecalcSeriesCache cache;
@@ -59,9 +62,16 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
         this.historian = historian;
     }
 
+    /** CHG-306: the device intervals ({@link CplmParameterUpdateReader#readDeviceIntervals}); none = health as before H2. */
+    public RecalcLoopFn withHealthRecords(List<String> records) {
+        this.healthRecords = records == null ? new ArrayList<>() : new ArrayList<>(records);
+        return this;
+    }
+
     @Override
     public void open(Configuration parameters) {
         lookup = CplmParameterUpdateReader.lookupFrom(parameterUpdates);
+        devices = com.ams.flink.cplm.health.HealthHistory.devices(healthRecords);
         cache = new RecalcSeriesCache(plan.seriesCache);
         componentOf = RecalcGrouping.components(plan, lookup);
         component = null;
@@ -105,7 +115,8 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
         long t0 = System.nanoTime();
         long hits0 = cache.hits(), misses0 = cache.misses();
         enterComponent(loopId);
-        RecalcWalk.Inputs in = inputs(plan, lookup, parameterUpdates.size(), historian, loopId, cache);
+        RecalcWalk.Inputs in = inputs(plan, lookup, parameterUpdates.size(), historian, loopId, cache)
+                .withHealth(com.ams.flink.cplm.health.HealthHistory.timeline(loopId, lookup, devices));
         long readNs = System.nanoTime() - t0;
         long[] evidenceNs = {0};
         int[] emitted = {0, 0, 0, 0, 0};                      // rows, evidence sets, evidence records, condition events, assumed rows

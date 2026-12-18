@@ -66,6 +66,8 @@ public final class FusionStep {
         boolean hasPeer = longD.observabilityFlags != null
                 && longD.observabilityFlags.contains("HAS_PEER_LINKS");
 
+        // CHG-303: cascade cause rule 1 from the device states (a no-op unless health is enforced for this loop)
+        com.ams.flink.cplm.fusion.HealthVerdict.applyToPair(longD.cascade, health, longD.loopId, longD.windowStartMs, longD.windowEndMs);
         CplmGateResult fused = CplmGateFusionEngine.fuse(shortF, longD, hasStep, hasPeer, p, open, health);
         String elevatedFamily = elevatedFamilyForHistory(fused);
 

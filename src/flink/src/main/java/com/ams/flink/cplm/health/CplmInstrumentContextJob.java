@@ -54,13 +54,16 @@ public final class CplmInstrumentContextJob {
         final String metadataTopic = argOr(args, "--metadata-topic", CplmTopics.METADATA_UPDATES);
         final long siteMinFreshnessMs = Long.parseLong(argOr(args, "--site-min-freshness-s", "120")) * 1000L;
         final long timerMs = Long.parseLong(argOr(args, "--freshness-timer-s", "60")) * 1000L;
+        // CHG-300 (H1 hook 2): producers whose feed sends changes only - no freshness expiry, ordered by observed time
+        final List<String> changeOnly = java.util.Arrays.asList(argOr(args, "--change-only-producers", DeviceStateMachine.PRM_PRODUCER).split(","));
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.enableCheckpointing(300_000, CheckpointingMode.EXACTLY_ONCE);
         env.getCheckpointConfig().setMinPauseBetweenCheckpoints(120_000);
         env.getCheckpointConfig().setExternalizedCheckpointCleanup(CheckpointConfig.ExternalizedCheckpointCleanup.RETAIN_ON_CANCELLATION);
 
-        // The health ledger topic keeps 30 d: without a checkpoint the device machines are rebuilt from it.
+        // The plant keeps the health topic 3 d (migration/kafka/topics.txt), and PRM sends changes only: after a start
+        // without a checkpoint, POST /api/v1/cpm/instruments/reseed-engine re-sends every device's last state (CHG-307).
         KafkaSource<String> health = KafkaSource.<String>builder()
                 .setBootstrapServers(cfg.brokers)
                 .setTopics(healthTopic)
@@ -102,7 +105,7 @@ public final class CplmInstrumentContextJob {
                 .filter(o -> !o.isAvailability())
                 .keyBy(HealthObservation::deviceKey)
                 .connect(control)
-                .process(new ContextFn(siteMinFreshnessMs, timerMs))
+                .process(new ContextFn(siteMinFreshnessMs, timerMs, changeOnly))
                 .name("cplm-instrument-context").uid("cplm-instrument-context");
 
         CplmKafkaSink.attachKeyed(contexts, cfg, contextTopic, "cplm-instrument-context-sink", LoopHealthContext.KEY_FIELD);
@@ -121,20 +124,36 @@ public final class CplmInstrumentContextJob {
     static final class ContextFn extends KeyedBroadcastProcessFunction<String, HealthObservation, String, String> {
         private static final long serialVersionUID = 1L;
         private static final ObjectMapper MAPPER = new ObjectMapper();
+        /**
+         * CHG-300: the machine class gained fields (per-diagnostic flags, the PRM rule), and it is a Kryo-serialized
+         * generic type, so it lives under a NEW state name; the pre-H2 state is never read (RocksDB reads lazily).
+         * At the plant that state is empty (no health source ever ran); elsewhere POST reseed-engine refills it.
+         */
+        static final String MACHINE_STATE = "cplm-device-machine-v2";
         private final long siteMinFreshnessMs;
         private final long timerMs;
+        private final List<String> changeOnlyProducers;
         private transient ValueState<DeviceStateMachine> machineState;
         private transient ValueState<String> sourceKeyState;
         private transient ValueState<Long> timerState;
 
         ContextFn(long siteMinFreshnessMs, long timerMs) {
+            this(siteMinFreshnessMs, timerMs, java.util.Collections.singletonList(DeviceStateMachine.PRM_PRODUCER));
+        }
+
+        ContextFn(long siteMinFreshnessMs, long timerMs, List<String> changeOnlyProducers) {
             this.siteMinFreshnessMs = siteMinFreshnessMs;
             this.timerMs = timerMs;
+            this.changeOnlyProducers = new ArrayList<>(changeOnlyProducers);
+        }
+
+        private static ValueStateDescriptor<DeviceStateMachine> machineDescriptor() {
+            return new ValueStateDescriptor<>(MACHINE_STATE, TypeInformation.of(DeviceStateMachine.class));
         }
 
         @Override
         public void open(Configuration parameters) {
-            machineState = getRuntimeContext().getState(new ValueStateDescriptor<>("cplm-device-machine", TypeInformation.of(DeviceStateMachine.class)));
+            machineState = getRuntimeContext().getState(machineDescriptor());
             sourceKeyState = getRuntimeContext().getState(new ValueStateDescriptor<>("cplm-device-source", BasicTypeInfo.STRING_TYPE_INFO));
             timerState = getRuntimeContext().getState(new ValueStateDescriptor<>("cplm-device-timer", BasicTypeInfo.LONG_TYPE_INFO));
         }
@@ -142,7 +161,7 @@ public final class CplmInstrumentContextJob {
         @Override
         public void processElement(HealthObservation o, ReadOnlyContext ctx, Collector<String> out) throws Exception {
             DeviceStateMachine m = machineState.value();
-            if (m == null) m = new DeviceStateMachine(siteMinFreshnessMs);
+            if (m == null) m = new DeviceStateMachine(siteMinFreshnessMs, changeOnlyProducers);
             long now = ctx.timerService().currentProcessingTime();
             List<DeviceStateMachine.Transition> transitions = m.apply(o, now);
             machineState.update(m);
@@ -181,21 +200,30 @@ public final class CplmInstrumentContextJob {
                 if (lb == null || lb.loopId.isEmpty()) return;
                 ctx.getBroadcastState(CONTROL_STATE).put("binding:" + lb.loopId, json);
                 if (lb.bindings.isEmpty()) {
-                    out.collect(LoopHealthContext.notConfigured(MAPPER, lb.loopId, "PV", now));
+                    out.collect(LoopHealthContext.notConfigured(MAPPER, lb, "PV", now));
                     return;
                 }
-                // Re-publish the contexts of every device this loop is bound to, from their current intervals.
+                // CHG-301 (fault 4): every lane of the loop again, from its device's current interval clipped to the
+                // binding - an ended binding's lane ends where the link ended, a new device starts at its link (or reads
+                // NOT_CHECKED until it reports). The records carry the current switch.
                 final List<String> records = new ArrayList<>();
-                ctx.applyToKeyedState(new ValueStateDescriptor<>("cplm-device-machine", TypeInformation.of(DeviceStateMachine.class)),
-                        (key, state) -> {
-                            DeviceStateMachine m = state.value();
-                            if (m == null || m.current() == null) return;
-                            HealthInterval cur = m.current();
-                            for (LoopBindings.Binding b : lb.bindingsForDevice(cur.deviceId, cur.toMs == null ? now : cur.toMs - 1)) {
-                                records.add(LoopHealthContext.loopContext(MAPPER, lb.loopId, b.signalRole, b.bindingId, cur,
-                                        HealthEligibilityPolicy.evaluate(cur, lb.loopId + "." + b.signalRole), "BINDING", now));
-                            }
-                        });
+                final java.util.Set<String> seen = new java.util.HashSet<>();
+                ctx.applyToKeyedState(machineDescriptor(), (key, state) -> {
+                    DeviceStateMachine m = state.value();
+                    if (m == null || m.current() == null) return;
+                    HealthInterval cur = m.current();
+                    for (LoopBindings.Binding b : lb.bindings) {
+                        if (!b.deviceId.equals(cur.deviceId)) continue;
+                        seen.add(b.bindingId);
+                        String r = LoopHealthContext.lane(MAPPER, lb, b, cur, "BINDING", now);
+                        if (r != null) records.add(r);
+                    }
+                });
+                for (LoopBindings.Binding b : lb.bindings) {
+                    if (seen.contains(b.bindingId)) continue;
+                    String r = LoopHealthContext.lane(MAPPER, lb, b, null, "BINDING", now);
+                    if (r != null) records.add(r);
+                }
                 for (String r : records) out.collect(r);
             } else if (tag == 'A') {
                 HealthObservation av = HealthObservation.fromJson(json);
@@ -206,7 +234,7 @@ public final class CplmInstrumentContextJob {
                 final long at = av.sinceMs > 0 ? av.sinceMs : now;
                 final List<String> records = new ArrayList<>();
                 final Iterable<Map.Entry<String, String>> control = ctx.getBroadcastState(CONTROL_STATE).immutableEntries();
-                ctx.applyToKeyedState(new ValueStateDescriptor<>("cplm-device-machine", TypeInformation.of(DeviceStateMachine.class)),
+                ctx.applyToKeyedState(machineDescriptor(),
                         (key, state) -> {
                             DeviceStateMachine m = state.value();
                             if (m == null || m.current() == null) return;
@@ -238,11 +266,23 @@ public final class CplmInstrumentContextJob {
                     if (!e.getKey().startsWith("binding:")) continue;
                     LoopBindings lb = LoopBindings.fromStateJson(e.getValue());
                     if (lb == null) continue;
-                    for (LoopBindings.Binding b : lb.bindingsForDevice(t.interval.deviceId, at)) {
-                        out.add(LoopHealthContext.loopContext(MAPPER, lb.loopId, b.signalRole, b.bindingId, t.interval,
-                                HealthEligibilityPolicy.evaluate(t.interval, lb.loopId + "." + b.signalRole), t.kind, now));
-                    }
+                    out.addAll(lanesFor(lb, t, at, now));
                 }
+            }
+            return out;
+        }
+
+        /**
+         * CHG-301: the lanes one device transition reaches. Every binding of the device whose validity overlaps the
+         * interval gets the interval clipped to it (so an ended link's lane ends with the link, fault 4). A REVISION is a
+         * separate record (its own from/revision key), never the live state (fault 5).
+         */
+        static List<String> lanesFor(LoopBindings lb, DeviceStateMachine.Transition t, long at, long now) {
+            List<String> out = new ArrayList<>();
+            for (LoopBindings.Binding b : lb.bindings) {
+                if (!b.deviceId.equals(t.interval.deviceId)) continue;
+                String r = LoopHealthContext.lane(MAPPER, lb, b, t.interval, t.kind, now);
+                if (r != null) out.add(r);
             }
             return out;
         }

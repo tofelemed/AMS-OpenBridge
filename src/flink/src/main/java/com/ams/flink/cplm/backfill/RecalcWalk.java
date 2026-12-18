@@ -108,6 +108,15 @@ public final class RecalcWalk {
             this.loopEvidenceJson = loopEvidenceJson;
         }
 
+        /** CHG-306 (H2.5): the loop's health timeline (null = no H2 binding: fused as before H2). */
+        com.ams.flink.cplm.health.HealthTimeline health;
+
+        /** CHG-306: the health the live fusion job would have had (switch and lanes as at each window end). */
+        public Inputs withHealth(com.ams.flink.cplm.health.HealthTimeline health) {
+            this.health = health;
+            return this;
+        }
+
         /** CHG-261: the structures to stamp (carried only, as live; nothing in the walk reads them). */
         public Inputs withLoopStructures(Function<String, CplmLoopStructure> structures) {
             this.loopStructures = structures == null ? id -> null : structures;
@@ -182,8 +191,10 @@ public final class RecalcWalk {
                 longD.resolvedProfile = fusionProfile;
                 CplmParameterSetBroadcastSupport.applyLoopEvidenceJson(longD, in.loopEvidenceJson);
                 List<String> prior = history.get(longD.windowKind);
+                // CHG-306 (H2.5): the health the live job used for this window (none, or the old reading, before H2)
+                HealthLanes lanes = com.ams.flink.cplm.fusion.HealthFusion.choose(in.health, longD.windowStartMs, longD.windowEndMs).applied;
                 FusionStep.Outcome step = FusionStep.apply(longD, prior, OpenConditions.of(new HashMap<>(open)),
-                        HealthLanes.of(new HashMap<>()), FusionStep.profileFor(longD));
+                        lanes, FusionStep.profileFor(longD));
                 history.put(longD.windowKind, step.nextFamilies());
                 boolean assumed = assumedIn(own, ownAssumed, r.windowStartMs, hi);
                 for (int i = 0; i < peers.size() && !assumed; i++) assumed = assumedIn(peers.get(i), peerAssumed.get(i), r.windowStartMs, peerHi[i]);

@@ -7,8 +7,8 @@ namespace Traverse.CplmApi.Services.Instruments;
 /// <summary>
 /// CHG-282 / CHG-283 / CHG-285 (H1.3, H1.4, H1.6): loop signal → device links, suggestions and the dropdown, and the
 /// coverage list. A link write is serialised per loop signal (advisory lock) and the database refuses overlaps itself
-/// (exclusion constraints). Links are NOT sent to the engine in H1: no cplm.loop.binding is published, so no result changes
-/// until H2 switches health on.
+/// (exclusion constraints). H2 (CHG-305): after each write the controller re-publishes cplm.loop.binding from these links
+/// (InstrumentBindingPublisher); the watch-only switch decides whether the engine applies health.
 /// </summary>
 public sealed class InstrumentLinkStore
 {

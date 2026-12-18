@@ -39,6 +39,34 @@ public final class HealthInterval implements Serializable {
     public long verifiedAtMs;
     public long producerEpoch;
     public int revision = 1;
+    /**
+     * CHG-300 (H2.1 fault 2): each diagnostic's own flags, affected variables and impact. The pooled lists above stay
+     * for display; the policy judges every diagnostic on its own, so a whole-device fault is never cancelled by a
+     * second diagnostic on another variable. Empty for intervals built before H2 (the policy then reads the pooled lists).
+     */
+    public List<DiagnosticFlags> diagnostics = new ArrayList<>();
+    /** CHG-300 (plan 4.3): PRM code 30 - the last real state is kept and this mark added; never a failure. */
+    public boolean noComm;
+    public Long noCommSinceMs;
+    public String producerId = "";
+    /** CHG-300 (H1 hook 2): a change-only producer (PRM): no freshness expiry, ordered by observed time. */
+    public boolean changeOnly;
+
+    /** One diagnostic's own evidence (Flink POJO). */
+    public static final class DiagnosticFlags implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public List<String> flags = new ArrayList<>();
+        public List<String> affectedVariableIds = new ArrayList<>();
+        public String measurementImpact = "UNKNOWN";
+
+        public DiagnosticFlags() {}
+
+        public DiagnosticFlags(List<String> flags, List<String> affected, String impact) {
+            this.flags = new ArrayList<>(flags);
+            this.affectedVariableIds = new ArrayList<>(affected);
+            this.measurementImpact = impact == null ? "UNKNOWN" : impact;
+        }
+    }
 
     public HealthInterval copy() {
         HealthInterval c = new HealthInterval();
@@ -48,6 +76,8 @@ public final class HealthInterval implements Serializable {
         c.affectedVariableIds = new ArrayList<>(affectedVariableIds); c.diagnosticIds = new ArrayList<>(diagnosticIds);
         c.fromObservationId = fromObservationId; c.stateComplete = stateComplete; c.verifiedAtMs = verifiedAtMs;
         c.producerEpoch = producerEpoch; c.revision = revision;
+        for (DiagnosticFlags d : diagnostics) c.diagnostics.add(new DiagnosticFlags(d.flags, d.affectedVariableIds, d.measurementImpact));
+        c.noComm = noComm; c.noCommSinceMs = noCommSinceMs; c.producerId = producerId; c.changeOnly = changeOnly;
         return c;
     }
 
@@ -74,6 +104,24 @@ public final class HealthInterval implements Serializable {
         n.put("verified_at_ms", verifiedAtMs);
         n.put("producer_epoch", producerEpoch);
         n.put("revision", revision);
+        // CHG-300: written only when set, so an interval of a pre-H2 kind renders as before
+        if (!diagnostics.isEmpty()) {
+            ArrayNode ds = n.putArray("diagnostics");
+            for (DiagnosticFlags dg : diagnostics) {
+                ObjectNode x = ds.addObject();
+                ArrayNode xf = x.putArray("flags");
+                for (String v : dg.flags) xf.add(v);
+                ArrayNode xa = x.putArray("affected_variable_ids");
+                for (String v : dg.affectedVariableIds) xa.add(v);
+                x.put("measurement_impact", dg.measurementImpact);
+            }
+        }
+        if (noComm) {
+            n.put("no_comm", true);
+            if (noCommSinceMs != null) n.put("no_comm_since_ms", noCommSinceMs);
+        }
+        if (changeOnly) n.put("change_only", true);
+        if (producerId != null && !producerId.isEmpty()) n.put("producer_id", producerId);
         return n;
     }
 }

@@ -24,6 +24,11 @@ public final class EvaluationSources {
     /** The registry's parameter-set updates (compacted metadata topic), read from the beginning. */
     public interface Parameters extends Serializable {
         List<String> read() throws Exception;
+
+        /** CHG-306 (H2.5): the DEVICE_INTERVAL records of the instrument-health context topic; none by default. */
+        default List<String> deviceIntervals() throws Exception {
+            return java.util.Collections.emptyList();
+        }
     }
 
     /**
@@ -75,6 +80,11 @@ public final class EvaluationSources {
         @Override
         public List<String> read() {
             return CplmParameterUpdateReader.readParameterUpdates(brokers);
+        }
+
+        @Override
+        public List<String> deviceIntervals() {
+            return CplmParameterUpdateReader.readDeviceIntervals(brokers);
         }
     }
 }

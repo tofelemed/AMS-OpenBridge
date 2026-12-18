@@ -35,6 +35,16 @@ public final class LoopHealthContextRecord implements Serializable {
     public String healthStateId = "";
     public int revision;
     public long emittedAtMs;
+    /**
+     * CHG-301 / CHG-304 (H2): set by the H2 context job, absent (null) on a record written before H2 - such a record is
+     * read exactly as before (the newest per role, applied). WATCH | ENFORCE now; the loop's mode timeline (JSON).
+     */
+    public String healthMode;
+    public String modeHistoryJson = "";
+    public String signalRole = "";
+    public String linkKind = "";
+    public String partnerLoopId;
+    public boolean noComm;
 
     public LoopHealthContextRecord() {}
 
@@ -55,6 +65,14 @@ public final class LoopHealthContextRecord implements Serializable {
             r.descriptiveEligibility = n.path("descriptive_eligibility").asText("UNKNOWN");
             r.reason = n.path("reason").asText("");
             r.emittedAtMs = n.path("emitted_at_ms").asLong(0L);
+            if (n.hasNonNull("health_mode")) {
+                r.healthMode = HealthModes.normalize(n.path("health_mode").asText());
+                r.modeHistoryJson = n.path("health_mode_history").asText("");
+                r.signalRole = n.path("signal_role").asText("");
+                r.linkKind = n.path("link_kind").asText("");
+                r.partnerLoopId = n.path("partner_loop_id").isTextual() ? n.path("partner_loop_id").asText() : null;
+                r.noComm = n.path("no_comm").asBoolean(false);
+            }
             JsonNode i = n.get("interval");
             if (i != null && i.isObject()) {
                 r.hasInterval = true;
@@ -73,6 +91,9 @@ public final class LoopHealthContextRecord implements Serializable {
             return null;
         }
     }
+
+    /** Written by the H2 context job (carries the switch); false for a record written before H2. */
+    public boolean isH2() { return healthMode != null; }
 
     public boolean isIneligible() { return "INELIGIBLE".equals(eligibility); }
     public boolean isLimited() { return "LIMITED".equals(eligibility); }

@@ -10,7 +10,8 @@ namespace Traverse.CplmApi.Controllers;
 /// Loop types H1 (CHG-280..285, docs/next-release/loop-types-h1-design.md): the instrument catalogue, the CSV import, the
 /// loop signal → device links, suggestions, the dropdown and the coverage list. Reading needs analytics.view. Every change
 /// needs cpm.manage AND the Admin or SuperAdmin role (decided directly, no second person; open question O-1). Errors carry
-/// a plain sentence the screen shows as it is. Nothing here reaches the engine before H2.
+/// a plain sentence the screen shows as it is. H2 (CHG-305): every link change re-publishes cplm.loop.binding; what the engine
+/// does with it is set by the watch-only switch (CpmInstrumentHealthModeController).
 /// </summary>
 [ApiController]
 [Route("api/v1/cpm/instruments")]
@@ -21,11 +22,20 @@ public sealed class CpmInstrumentsController : ControllerBase
     private readonly InstrumentCatalogueStore _catalogue;
     private readonly InstrumentLinkStore _links;
     private readonly ICplmAuditEmitter _audit;
+    private readonly IInstrumentBindingPublisher? _bindings;
+    private readonly ILogger<CpmInstrumentsController>? _logger;
 
-    public CpmInstrumentsController(InstrumentCatalogueStore catalogue, InstrumentLinkStore links, ICplmAuditEmitter audit)
+    public CpmInstrumentsController(InstrumentCatalogueStore catalogue, InstrumentLinkStore links, ICplmAuditEmitter audit,
+        IInstrumentBindingPublisher? bindings = null, ILogger<CpmInstrumentsController>? logger = null)
     {
-        _catalogue = catalogue; _links = links; _audit = audit;
+        _catalogue = catalogue; _links = links; _audit = audit; _bindings = bindings; _logger = logger;
     }
+
+    /// <summary>CHG-305 (H2): a link change re-publishes the loop's cplm.loop.binding and its cascade partners' (whose
+    /// dependencies name it). Never fails the saved change.</summary>
+    private Task PublishAsync(string loopId, CancellationToken ct) =>
+        _bindings.TryPublishAsync(new[] { loopId }, withPartners: true,
+            (ILogger?)_logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, ct);
 
     private string Actor() => User.FindFirst("preferred_username")?.Value ?? User.Identity?.Name ?? "unknown";
     private IEnumerable<string> Roles() => User.Claims.Where(c => c.Type == "role" || c.Type == System.Security.Claims.ClaimTypes.Role)
@@ -143,6 +153,7 @@ public sealed class CpmInstrumentsController : ControllerBase
             var r = await _links.CreateAsync(loopId, req, Actor(), ct);
             _audit.Emit("CPM_INSTRUMENT_LINKED", Actor(), "CpmInstrumentLink", r.Link.LinkId.ToString(),
                 new { r.Link.LoopId, r.Link.SignalRole, r.Link.TagKey, r.Link.LinkKind, r.Link.ValidFrom, replaced = r.Ended?.TagKey });
+            await PublishAsync(r.Link.LoopId, ct);
             return StatusCode(StatusCodes.Status201Created, r);
         });
 
@@ -156,6 +167,7 @@ public sealed class CpmInstrumentsController : ControllerBase
             var l = await _links.EndAsync(linkId, req, Actor(), ct);
             _audit.Emit("CPM_INSTRUMENT_LINK_ENDED", Actor(), "CpmInstrumentLink", l.LinkId.ToString(),
                 new { l.LoopId, l.SignalRole, l.TagKey, l.LinkKind, l.ValidTo });
+            await PublishAsync(l.LoopId, ct);
             return Ok(l);
         });
 

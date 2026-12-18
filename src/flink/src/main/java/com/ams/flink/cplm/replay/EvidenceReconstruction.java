@@ -60,6 +60,9 @@ public final class EvidenceReconstruction extends KeyedProcessFunction<String, C
     private final List<String> parameterUpdates;
     private final BoundedBundle bundle;
     private transient com.ams.flink.cplm.CplmDynamicsParameterSetSupport.MapLookup lookup;
+    /** CHG-306 (H2.5): the health context topic's device intervals (none = fused as before H2). */
+    private List<String> healthRecords = new ArrayList<>();
+    private transient java.util.Map<String, List<com.ams.flink.cplm.health.HealthInterval>> devices;
     private transient ListState<CplmNormalizedSample> buffer;
     private transient ValueState<Boolean> armed;
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -80,6 +83,11 @@ public final class EvidenceReconstruction extends KeyedProcessFunction<String, C
         this.parameterUpdates = parameterUpdates == null ? new ArrayList<>() : new ArrayList<>(parameterUpdates);
     }
 
+    public EvidenceReconstruction withHealthRecords(List<String> records) {
+        this.healthRecords = records == null ? new ArrayList<>() : new ArrayList<>(records);
+        return this;
+    }
+
     /** short | long | fusion; G12 -> IllegalArgumentException("NOT_RECONSTRUCTABLE_EVENT_KEYED"). */
     public static String tierOf(String gate) {
         if (SHORT.contains(gate)) return "short";
@@ -91,6 +99,11 @@ public final class EvidenceReconstruction extends KeyedProcessFunction<String, C
 
     /** The pure rebuild: the requested gate's tier over [from, to) with the artifacts of that gate only. */
     public static List<EvidenceArtifact> rebuild(List<CplmNormalizedSample> samples, Target t) {
+        return rebuild(samples, t, null);
+    }
+
+    /** CHG-306: with the loop's health timeline (null = none, as before H2), as the live fusion job had it. */
+    public static List<EvidenceArtifact> rebuild(List<CplmNormalizedSample> samples, Target t, com.ams.flink.cplm.health.HealthTimeline health) {
         String tier = tierOf(t.gate);
         List<EvidenceArtifact> all;
         switch (tier) {
@@ -107,7 +120,9 @@ public final class EvidenceReconstruction extends KeyedProcessFunction<String, C
             default: {
                 CplmLongDiagnosticsResult longD = CplmGateEngine.computeLongDiagnostics(samples, t.fromMs, t.toMs, t.windowKind);
                 CplmShortFeatureResult shortF = CplmGateEngine.computeShortFeatures(samples, t.fromMs, t.toMs, t.windowKind);
-                CplmGateResult fused = CplmGateFusionEngine.fuse(shortF, longD);
+                com.ams.flink.cplm.fusion.HealthLanes lanes = com.ams.flink.cplm.fusion.HealthFusion.choose(health, t.fromMs, t.toMs).applied;
+                CplmGateResult fused = health == null ? CplmGateFusionEngine.fuse(shortF, longD)
+                        : CplmGateFusionEngine.fuse(shortF, longD, false, false, null, null, lanes);
                 all = FusionArtifacts.artifacts(fused);
             }
         }
@@ -126,6 +141,7 @@ public final class EvidenceReconstruction extends KeyedProcessFunction<String, C
         // the identity of a run includes its bundle hash: the profile must resolve as the streaming job resolved it,
         // i.e. with the registry's parameter set (engineering ranges, overrides) applied, not the bare spine
         lookup = com.ams.flink.cplm.CplmParameterUpdateReader.lookupFrom(parameterUpdates);
+        devices = com.ams.flink.cplm.health.HealthHistory.devices(healthRecords);
         buffer = getRuntimeContext().getListState(new ListStateDescriptor<>("reconstruction-buffer", TypeInformation.of(CplmNormalizedSample.class)));
         armed = getRuntimeContext().getState(new ValueStateDescriptor<>("reconstruction-armed", Boolean.class));
     }
@@ -155,7 +171,8 @@ public final class EvidenceReconstruction extends KeyedProcessFunction<String, C
             for (CplmNormalizedSample s : samples) s.resolvedProfile = profile;
         }
         long nowMs = System.currentTimeMillis();
-        for (EvidenceArtifact a : rebuild(samples, target)) {
+        String loopId = samples.isEmpty() ? null : samples.get(0).loopId;
+        for (EvidenceArtifact a : rebuild(samples, target, com.ams.flink.cplm.health.HealthHistory.timeline(loopId, lookup, devices))) {
             if (!analysisRunId.isEmpty()) a.provenance.put("analysis_run_id", analysisRunId);
             for (String record : EvidenceKafkaRecords.records(a, MAPPER, nowMs)) out.collect(record);
         }

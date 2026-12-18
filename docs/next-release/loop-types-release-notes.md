@@ -169,3 +169,78 @@ before H2 (no `cplm.loop.binding` is published from the new links). No new Kafka
 | Links | Link, link from a suggestion, replacement (old link ends with a note), overlap 409, decommissioned device 409, future start 422, valve on PV 422, end twice 409; history and options pass. LT_ tags get only valve suggestions (the `LT_` prefix reads as a level tag; plant tags are not affected) |
 | Instrument Context job | 46 records in 20 min, all DEVICE_INTERVAL, none with a loop: no verdict change |
 | Clean-up | Data source deleted; instrument, history, import, state, link rows and 28 PRM ledger rows removed |
+
+## H2: instrument health in the engine (CHG-300..307)
+
+Design: [loop-types-h2-design.md](loop-types-h2-design.md). Branch `feat/loop-types-h2` (from abfbe1ce). **No result
+changes at go-live**: the watch-only switch starts at WATCH everywhere (no row = WATCH), and a watched loop's verdict is
+byte-identical to a loop with no device link. System Response is **not** wired (Phase 3 is rebuilt elsewhere; hook in
+design section 9). No new Kafka topic, Flink job or consumer group.
+
+| CHG | What | Services |
+|---|---|---|
+| CHG-300 | Device side: per-diagnostic flags (fault 2), unknown device outputs count (fault 3), PRM rows ordered by corrected time (cplm-api `PrmStateRule`), no STALE and no source-OFFLINE marking for the change-only PRM producer (`--change-only-producers`, default `cpa-prm-adapter`), code 30 keeps the last real state with a No comm mark | Flink jar |
+| CHG-301 | Instrument Context job: one lane per link, clipped to the link's validity (fault 4), NOT_CHECKED for a linked device that never reported, the switch stamped on every lane; machine state renamed `cplm-device-machine-v2` | Flink jar |
+| CHG-302 | Fusion reads each lane across the window (shares of F / C / S / M / not checked / healthy); one state entry per lane interval, so a late correction changes only the past (fault 5) | Flink jar |
+| CHG-303 | Effects table per state and per signal kind; failed positioner disqualifies valve findings (fault 1); cascade hook `PairHealthInput` wired from the lanes (partner PV / VP), cause rule 1 from device states | Flink jar |
+| CHG-304 | Watch-only switch: site + unit rows, history, 14-day guard, API (`GET/PUT /api/v1/cpm/instruments/health-mode`, `/health-mode/history`, `/health-effects`); engine applies health only in ENFORCE (mode at the window end); HEALTH_EFFECT records (what health changes or would change; a lasting effect re-written every 12 h of window time) stored 90 days in `cpm.instrument_health_effect` | Flink jar, cplm-api, SQL 77 / cpm-29 |
+| CHG-305 | `cplm.loop.binding` v2 from `cpm.instrument_link` (device = tag key, kind, partner devices of a cascade, the switch timeline); old `signal_device_binding_history` rows copied once, old POST = 410, old table read-only history (owner O-6); `POST /instruments/republish-bindings` | cplm-api, SQL |
+| CHG-306 | The same health in backfill recalculation, historical replay, evidence reconstruction and on-demand evaluation (device intervals read from the context topic) | Flink jar |
+| CHG-307 | `POST /instruments/reseed-engine`: re-sends each device's last state from `cpm.instrument_state` after a fresh start of the Instrument Context job | cplm-api |
+| CHG-308..309 | Reserved for lab fixes | - |
+
+### H2 at the plant
+
+| Step | Detail |
+|---|---|
+| Before the swap | `scripts/cpm-29-instrument-health-h2.sql` as postgres (it alters `cpm.loop_health_context`); prints `cpm-29 OK \| tables: 3 of 3 \| context columns: 4 of 4 \| old binding rows ... migrated ... not migrated ... \| mode rows: 0 \| owner ...`. Rollback: `cpm-29-instrument-health-h2.rollback.sql` (stop the new cplm-api first) |
+| Swap | cplm-api and the Flink jar. Fusion, Long and the other jobs: stop with a savepoint and start from it (Fusion state gains fields + one new MapState: savepoint-compatible). **Instrument Context job: fresh start** (its machine state has a new name; `--allowNonRestoredState` if started from a savepoint). The plant had no linked device, so nothing is lost |
+| After the swap | `POST /api/v1/cpm/instruments/republish-bindings` (overwrites any old `cplm.loop.binding` value), then `POST /api/v1/cpm/instruments/reseed-engine` (after every fresh start of the Instrument Context job) |
+| Check | `GET /instruments/health-mode` shows SITE = WATCH (no row); Fusion logs no error; context topic gets lanes with `health_mode: WATCH`; verdicts of linked loops unchanged (compare a recalculated range before / after) |
+| Watching | 2 weeks: read `GET /instruments/health-effects?unit=...` with the SME (what health would change, per window) |
+| Switch on | Admin / SuperAdmin: `PUT /instruments/health-mode` `{scope: "UNIT", unit: "...", mode: "ENFORCE", note: "..."}` per unit (or SITE). Before 14 days of watching it answers 409 unless `acknowledgeShortWatch: true` (recorded). Back: the same with `mode: "WATCH"`; `mode: null` clears a unit override. Each switch republishes the bindings of the loops concerned; windows ending after the step use the new mode |
+| Rollback of results | switch back to WATCH (no restart); to remove H2 entirely: previous jar + cplm-api, rollback SQL |
+
+### Behaviour to record in prod_decision.md (H2)
+
+| Item | Decision |
+|---|---|
+| Switch | WATCH by default (site and every unit); ENFORCE per unit or site by Admin / SuperAdmin after 14 days of watching (or with a recorded short-watch acknowledgement); every change in `cpm.instrument_health_mode_history` + audit |
+| WATCH | device states visible, verdicts unchanged (byte-identical to no link), would-be effects stored 90 days |
+| Thresholds | a lane in F for >= 50 % of the window blocks (PV: no verdict; positioner: no valve finding); >= 10 % limits; < 10 % is a short-fault note. Constants, not Gate Configuration properties |
+| Effects | F blocks, C = limited + function check (no models), S = limited, M = note, stale / unknown = limited, never reported = not checked, code 30 = last real state + note; redundant / compensation / dependency devices only limit |
+| Cascade | each loop watches its partner's PV and VP; a failed transmitter is counted on its own loop (Phase 2 rule 1), the partner is "limited by partner" |
+| Links | `cpm.instrument_link` is the only source of `cplm.loop.binding`; `cpm.signal_device_binding_history` is read-only history |
+| PRM in the engine | change-only: no freshness expiry and no source-OFFLINE marking (comm loss comes per device as code 30); rows ordered by corrected observed time; after a fresh start of the Instrument Context job run reseed-engine |
+| Volume | HEALTH_EFFECT rows only when health changes something; a lasting effect ~2 rows a day per loop and window kind; deleted after 90 days |
+
+### Tests (H2), build machine 18 Dec 2026
+
+Flink through Docker Maven (`maven:3.9-eclipse-temurin-11`, `-Dtest=<list>`), dotnet with `--filter`. Targeted only.
+
+| Run | Result |
+|---|---|
+| New H2 tests (final code) | 36 / 36 pass: `H2DeviceStateTest` 7 (faults 2 and 3, PRM ordering, code 30, no STALE and no source-OFFLINE for PRM), `H2TimelineTest` 10 (faults 4 and 5 with the old reading shown failing, window weighting, switch timeline, expiry, bounded rebuild = live lanes), `H2FusionEffectsTest` 8 (fault 1 with the old reading, effects per state and per kind, short fault, watch-only byte-identical for every state, HEALTH_EFFECT record and its 12 h repeat rule), `H2StructureHealthTest` 5 (slave transmitter → slave counted, master limited by partner; master transmitter; slave positioner; WATCH leaves Phase 2 alone), `H2WatchParityTest` 3 (FusionStepTest's scenario through the real operator: WATCH verdicts identical to no health, digest equal; ENFORCE changes them; a switch step mid-scenario), `H2StateCompatibilityTest` 3 (a pre-H2 `LoopHealthContextRecord` restores under the H2 POJO serializer; Kryo machine round-trip under `cplm-device-machine-v2`; version-1 binding value parses) |
+| Unchanged suites re-run (final code) | 66 / 66 pass: `FusionStepTest` 2 (frozen `FUSION_OUTPUT_SHA256` unchanged), `LongMarkCalculatorTest` 2 (frozen digest unchanged), `FusionHealthLanesTest` 5, `DeviceStateMachineTest` 8, `HealthEligibilityPolicyTest` 10, `CascadeFusionTest` 8, `LoopTypesPhase2ParityTest` 4, `CauseRulesTest` 4, `PairAttributionTest` 5, `GateArtifactsTest` 16, `LiveEvidenceEmissionTest` 2 |
+| Bounded paths (code before the last three live-only edits: effect-record repeat rule, PRM source-offline rule, display record) | 26 / 26 pass: `OnDemandEvaluationTest` 4, `EvidenceReconstructionTest` 3, `RecalcEvidenceTest` 5, `CplmBackfillRecalcJobTest` 9, `CplmHistoricalReplayJobTest` 5 (first run: 127 / 127 incl. the other suites above) |
+| cplm-api (dotnet, no database) | 145 / 145 pass at build time (new `BindingProjectionTests`, `HealthModeRulesTests`, `InstrumentHealthH2Tests` + `BindingResolutionTests`, `InstrumentImportTests`, `PrmStateRuleTests`, `InstrumentLinkTests`, `ConsumerMalformedRecordTests` (+2 HEALTH_EFFECT cases), `StructureEnvelopeTests`, `StructureDepartureTests`, `ControlStructureRulesTests`, `RoleDefaultsTests`, `BulkRepublishTests`); re-run of the instrument / binding / consumer subset at the end: 74 / 74 |
+| Red first | Faults 1, 2, 4 and 5: each test also reads the same input the pre-H2 way and asserts the old wrong answer, then the fixed one. Fault 3 has no old path left to call (the policy itself changed); its test pins the new rule. The fixes were written before these tests in this session, so no separate failing run was recorded |
+
+### Pending the lab (H2)
+
+| Test | Expect |
+|---|---|
+| `cpm-29`: apply, re-apply, rollback, apply (as postgres) | `cpm-29 OK`, tables 3 of 3, columns 4 of 4; old binding rows copied (lab: 1) |
+| cplm-api DB tests `InstrumentHealthH2DbTests`, `InstrumentHealthReadsTests` | pass on the lab database (port 5436) |
+| Swap: Fusion from savepoint, Instrument Context job fresh, `republish-bindings`, `reseed-engine` | lanes with `health_mode: WATCH` on the context topic for linked loops; NOT_CHECKED for silent devices |
+| Watch parity on real data | a recalculated range of linked loops equals the same range before the swap (WATCH) |
+| HEALTH_EFFECT | with a PRM F injected on a linked PV: one record per window kind, `applied: false`, row in `cpm.instrument_health_effect`; again after 12 h of window time only |
+| ENFORCE on one lab unit | that unit's windows ending after the step change (EXCLUDED_INSTRUMENT_HEALTH for the F device); other units unchanged; back to WATCH restores |
+| Cascade pair with a failed slave transmitter | both loops agree: INSTRUMENT counted on the slave; master LIMITED_BY_PARTNER |
+| 14-day guard | 409 without `acknowledgeShortWatch`; the acknowledgement is in the history |
+
+### After Phase 3 (System Response)
+
+Wire the health hook into the rebuilt System Response (design section 9): events captured while the PV transmitter or the
+positioner is in F or C must not teach a model (`HealthFusion.choose(...).applied`, `HealthEffects.pvFails` /
+`positionerFails` / the function-check share; `CaptureStateMachine.onHealthIneligible`). WATCH = record only.

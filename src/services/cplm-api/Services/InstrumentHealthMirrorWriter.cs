@@ -15,6 +15,8 @@ public sealed class InstrumentHealthMirrorWriter
 {
     private readonly NpgsqlDataSource _db;
 
+    private DateTime? _lastEffectPrune;   // CHG-304: the 90-day effect delete runs at most once an hour
+
     public InstrumentHealthMirrorWriter([FromKeyedServices("cplm")] NpgsqlDataSource db) => _db = db;
 
     private static string? S(JsonElement e, string n) =>
@@ -42,6 +44,9 @@ public sealed class InstrumentHealthMirrorWriter
         JsonElement root;
         try { root = JsonDocument.Parse(json).RootElement; } catch (JsonException) { return false; }
         var p = RecordRejectedException.Parse(() => ParseObservation(root, json));
+        // CHG-307 (H2): a reseed record (POST /instruments/reseed-engine) only restores the engine's device state; CPA already
+        // has that state, so it writes neither a ledger row nor a state change.
+        if (IsSeed(root)) return true;
         // CHG-284 (H1.5): a PRM adapter record also moves the device's state (cpm.instrument_state), in the same transaction
         // as its ledger row, and only when that row is new - a redelivery changes nothing.
         var prm = p.Availability is null ? InstrumentStateSql.ParsePrm(root, ReceivedAt(root)) : null;
@@ -78,6 +83,11 @@ public sealed class InstrumentHealthMirrorWriter
         return true;
     }
 
+    /// <summary>CHG-307: the record's gateway flags contain SEED (sent by cplm-api's reseed, never by the PRM adapter).</summary>
+    public static bool IsSeed(JsonElement root) =>
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty("gateway", out var g)
+        && Arr(g, "flags").Contains(EngineReseed.SeedFlag, StringComparer.Ordinal);
+
     private static DateTime ReceivedAt(JsonElement root) =>
         (root.TryGetProperty("gateway", out var g) ? Ts(S(g, "received_at")) : null) ?? DateTime.UtcNow;
 
@@ -109,13 +119,26 @@ public sealed class InstrumentHealthMirrorWriter
         });
     }
 
-    /// <summary>One record from traverse.cpa.context.instrument-health.v1 (DEVICE_INTERVAL or LOOP_CONTEXT).</summary>
+    /// <summary>One record from traverse.cpa.context.instrument-health.v1 (DEVICE_INTERVAL, LOOP_CONTEXT or, CHG-304,
+    /// HEALTH_EFFECT).</summary>
     public async Task<bool> ApplyContextAsync(string json, CancellationToken ct)
     {
         JsonElement root;
         try { root = JsonDocument.Parse(json).RootElement; } catch (JsonException) { return false; }
         var (kind, args) = RecordRejectedException.Parse(() => ParseContext(root));
         if (args is null) return false;
+        if (kind != "DEVICE_INTERVAL") await InstrumentHealthSchema.EnsureAsync(_db, ct);   // CHG-304: the H2 columns / table
+        if (args is HealthEffect effect)
+        {
+            await HealthEffectSql.UpsertAsync(_db, effect, json, ct);
+            var now = DateTime.UtcNow;
+            if (HealthEffectRecord.PruneDue(_lastEffectPrune, now))
+            {
+                await HealthEffectSql.PruneAsync(_db, now, ct);
+                _lastEffectPrune = now;
+            }
+            return true;
+        }
         await using var conn = await _db.OpenConnectionAsync(ct);
         if (kind == "DEVICE_INTERVAL")
         {
@@ -135,14 +158,17 @@ public sealed class InstrumentHealthMirrorWriter
         await conn.ExecuteAsync("""
             INSERT INTO cpm.loop_health_context
                 (loop_id, signal_role, device_id, binding_id, from_at, to_at, eligibility, descriptive_eligibility, reason,
-                 health_state_id, active_flags, collection_state, measurement_impact, interval_revision, emitted_at)
-            VALUES (@loop, @role, @device, @binding, @from, @to, @elig, @desc, @reason, @stateId, @flags, @collection, @impact, @rev, @emitted)
+                 health_state_id, active_flags, collection_state, measurement_impact, interval_revision, emitted_at,
+                 health_mode, link_kind, partner_loop_id, no_comm)
+            VALUES (@loop, @role, @device, @binding, @from, @to, @elig, @desc, @reason, @stateId, @flags, @collection, @impact, @rev, @emitted,
+                    @healthMode, @linkKind, @partner, @noComm)
             ON CONFLICT (loop_id, signal_role, from_at, interval_revision) DO UPDATE SET
                 device_id = EXCLUDED.device_id, binding_id = EXCLUDED.binding_id, to_at = EXCLUDED.to_at,
                 eligibility = EXCLUDED.eligibility, descriptive_eligibility = EXCLUDED.descriptive_eligibility,
                 reason = EXCLUDED.reason, health_state_id = EXCLUDED.health_state_id, active_flags = EXCLUDED.active_flags,
                 collection_state = EXCLUDED.collection_state, measurement_impact = EXCLUDED.measurement_impact,
-                emitted_at = EXCLUDED.emitted_at
+                emitted_at = EXCLUDED.emitted_at, health_mode = EXCLUDED.health_mode, link_kind = EXCLUDED.link_kind,
+                partner_loop_id = EXCLUDED.partner_loop_id, no_comm = EXCLUDED.no_comm
             """, args);
         return true;
     }
@@ -161,6 +187,7 @@ public sealed class InstrumentHealthMirrorWriter
                 stateId = S(i, "health_state_id") ?? "", affected = Arr(i, "affected_variable_ids"),
                 obs = S(i, "from_observation_id") ?? "", rev = (int)L(i, "revision"),
             });
+        if (kind == HealthEffectRecord.Kind) return (kind, HealthEffectRecord.Parse(root, DateTime.UtcNow));
         if (kind != "LOOP_CONTEXT") return (kind, null);
         var hasInterval = root.TryGetProperty("interval", out var iv) && iv.ValueKind == JsonValueKind.Object;
         var emitted = Ms(L(root, "emitted_at_ms")) ?? DateTime.UtcNow;
@@ -176,6 +203,9 @@ public sealed class InstrumentHealthMirrorWriter
             collection = hasInterval ? S(iv, "collection_state") ?? "UNKNOWN" : "UNKNOWN",
             impact = hasInterval ? S(iv, "measurement_impact") ?? "UNKNOWN" : "UNKNOWN",
             rev = hasInterval ? (int)L(iv, "revision") : 0, emitted,
+            // CHG-304 (H2): optional; older records have none of them
+            healthMode = S(root, "health_mode"), linkKind = S(root, "link_kind"), partner = S(root, "partner_loop_id"),
+            noComm = B(root, "no_comm"),
         });
     }
 }

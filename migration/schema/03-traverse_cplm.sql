@@ -1449,3 +1449,47 @@ CREATE TABLE IF NOT EXISTS cpm.instrument_state (
     last_received_at   TIMESTAMPTZ,
     message_count      INTEGER      NOT NULL DEFAULT 0,
     updated_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW());
+
+-- Loop types H2 (77_cplm_instrument_health_h2.sql, CHG-304/305): the watch-only switch, the engine context columns, the
+-- health effect rows. Same objects as cplm-api's start-up schema (Services/Instruments/InstrumentHealthSchema.cs); live plant:
+-- scripts/cpm-29-instrument-health-h2.sql (which also copies the old binding rows into cpm.instrument_link).
+CREATE TABLE IF NOT EXISTS cpm.instrument_health_mode (
+    scope_kind VARCHAR(8)   NOT NULL CHECK (scope_kind IN ('SITE', 'UNIT')),
+    scope_key  VARCHAR(128) NOT NULL,
+    mode       VARCHAR(8)   NOT NULL CHECK (mode IN ('WATCH', 'ENFORCE')),
+    changed_by VARCHAR(128) NOT NULL,
+    changed_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    note       TEXT,
+    PRIMARY KEY (scope_kind, scope_key));
+CREATE TABLE IF NOT EXISTS cpm.instrument_health_mode_history (
+    id                       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    scope_kind               VARCHAR(8)   NOT NULL CHECK (scope_kind IN ('SITE', 'UNIT')),
+    scope_key                VARCHAR(128) NOT NULL,
+    mode_from                VARCHAR(8) CHECK (mode_from IN ('WATCH', 'ENFORCE')),
+    mode_to                  VARCHAR(8) CHECK (mode_to IN ('WATCH', 'ENFORCE')),
+    changed_by               VARCHAR(128) NOT NULL,
+    changed_at               TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    note                     TEXT,
+    acknowledged_short_watch BOOLEAN      NOT NULL DEFAULT FALSE);
+CREATE INDEX IF NOT EXISTS ix_instrument_health_mode_history_at ON cpm.instrument_health_mode_history (changed_at, id);
+CREATE TABLE IF NOT EXISTS cpm.instrument_health_effect (
+    loop_id           VARCHAR(64) NOT NULL,
+    window_kind       VARCHAR(8)  NOT NULL,
+    window_start      TIMESTAMPTZ NOT NULL,
+    window_end        TIMESTAMPTZ NOT NULL,
+    health_mode       TEXT,
+    applied           BOOLEAN     NOT NULL DEFAULT FALSE,
+    changed           TEXT[]      NOT NULL DEFAULT '{}',
+    effects           TEXT[]      NOT NULL DEFAULT '{}',
+    with_diagnosis    TEXT,
+    without_diagnosis TEXT,
+    payload           JSONB       NOT NULL,
+    emitted_at        TIMESTAMPTZ NOT NULL,
+    received_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (loop_id, window_kind, window_end));
+CREATE INDEX IF NOT EXISTS ix_instrument_health_effect_end ON cpm.instrument_health_effect (window_end);
+ALTER TABLE cpm.loop_health_context
+    ADD COLUMN IF NOT EXISTS health_mode text,
+    ADD COLUMN IF NOT EXISTS link_kind text,
+    ADD COLUMN IF NOT EXISTS partner_loop_id text,
+    ADD COLUMN IF NOT EXISTS no_comm boolean NOT NULL DEFAULT false;

@@ -1,5 +1,8 @@
 package com.ams.flink.cplm.fusion;
 
+import com.ams.flink.cplm.health.HealthEffects;
+import com.ams.flink.cplm.health.HealthTimeline;
+import com.ams.flink.cplm.health.LaneShare;
 import com.ams.flink.cplm.health.LoopHealthContextRecord;
 import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.node.ArrayNode;
@@ -29,9 +32,37 @@ public final class HealthLanes implements Serializable {
      */
     public Map<String, LoopHealthContextRecord> byRole = new TreeMap<>();
 
+    /**
+     * CHG-302 (H2.3): true when the lanes were read ACROSS the window from an H2 timeline ({@link #windowed}); false for
+     * the old reading (the newest record per role), which keeps its exact old behaviour and JSON.
+     */
+    public boolean windowed;
+    public long windowStartMs;
+    public long windowEndMs;
+    /** lane -> its share of the window under each state (only when {@link #windowed}). */
+    public Map<String, LaneShare> shares = new TreeMap<>();
+
     public HealthLanes() {}
 
     public static HealthLanes none() { return new HealthLanes(); }
+
+    /** CHG-302: the lanes of an H2 timeline over [start, end) - the shares, plus the newest record per lane for display. */
+    public static HealthLanes windowed(HealthTimeline t, long start, long end) {
+        HealthLanes h = of(t.newestPerLane(start, end));
+        h.windowed = true;
+        h.windowStartMs = start;
+        h.windowEndMs = end;
+        h.shares.putAll(t.shares(start, end));
+        return h;
+    }
+
+    public Map<String, LaneShare> laneShares() {
+        return shares == null ? Collections.emptyMap() : shares;
+    }
+
+    public LaneShare share(String lane) {
+        return laneShares().get(lane);
+    }
 
     public static HealthLanes of(Map<String, LoopHealthContextRecord> byRole) {
         HealthLanes h = new HealthLanes();
@@ -45,6 +76,7 @@ public final class HealthLanes implements Serializable {
 
     /** True when at least one role has a context record with a device bound (NOT_CONFIGURED records do not count). */
     public boolean configured() {
+        if (windowed) return !laneShares().isEmpty();
         for (LoopHealthContextRecord r : roles().values()) if (r != null && !r.isNotConfigured()) return true;
         return false;
     }
@@ -53,17 +85,20 @@ public final class HealthLanes implements Serializable {
 
     /** The measurement itself is under a fault affecting it: the window cannot be diagnosed. */
     public boolean pvIneligible() {
+        if (windowed) return HealthEffects.pvFails(this);
         LoopHealthContextRecord pv = pv();
         return pv != null && pv.isIneligible();
     }
 
     /** Any bound role is LIMITED (C/S, stale, unknown collection): findings carry a caveat. */
     public boolean anyLimited() {
+        if (windowed) return HealthEffects.ownLimited(this);
         for (LoopHealthContextRecord r : roles().values()) if (r != null && r.isLimited()) return true;
         return false;
     }
 
     public String pvReason() {
+        if (windowed) return HealthEffects.pvReason(this);
         LoopHealthContextRecord pv = pv();
         return pv == null ? "" : pv.reason;
     }
@@ -99,6 +134,15 @@ public final class HealthLanes implements Serializable {
             roles.set(e.getKey(), o);
         }
         n.set("roles", roles);
+        // CHG-302: the window reading, only for an H2 timeline with a linked lane (so an unlinked loop reads as before)
+        if (windowed && configured()) {
+            ObjectNode w = n.putObject("window");
+            w.put("start_ms", windowStartMs);
+            w.put("end_ms", windowEndMs);
+            ObjectNode lanes = n.putObject("lanes");
+            for (Map.Entry<String, LaneShare> e : laneShares().entrySet()) e.getValue().toJson(lanes.putObject(e.getKey()));
+            com.ams.flink.cplm.health.HealthEffects.writeEffects(n, this);
+        }
         return n;
     }
 }

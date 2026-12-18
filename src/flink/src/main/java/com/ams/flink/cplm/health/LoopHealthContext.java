@@ -34,6 +34,11 @@ public final class LoopHealthContext {
 
     public static String loopContext(ObjectMapper m, String loopId, String role, String bindingId, HealthInterval i,
                                      HealthEligibilityPolicy.Result r, String transitionKind, long emittedAtMs) {
+        return loopContextNode(m, loopId, role, bindingId, i, r, transitionKind, emittedAtMs).toString();
+    }
+
+    private static ObjectNode loopContextNode(ObjectMapper m, String loopId, String role, String bindingId, HealthInterval i,
+                                              HealthEligibilityPolicy.Result r, String transitionKind, long emittedAtMs) {
         ObjectNode n = m.createObjectNode();
         n.put("record_kind", LOOP_CONTEXT);
         n.put(KEY_FIELD, "loop:" + loopId + ":" + role);
@@ -48,7 +53,62 @@ public final class LoopHealthContext {
         n.put("reason", r.reason);
         n.set("interval", i.toJson(m));
         stamp(n, emittedAtMs);
+        return n;
+    }
+
+    /**
+     * CHG-301 (H2): one lane of a version-2 binding - the device's interval CLIPPED to the binding's validity (a replaced
+     * device's state ends where its link ends: fault 4), or, when the device never reported, a NOT_CHECKED interval over
+     * the binding's validity (never healthy). The record carries the binding's kind, signal role, partner and the loop's
+     * watch-only switch, so the fusion job knows what the lane is and whether it may change a result. Null when the
+     * device interval and the binding do not overlap.
+     *
+     * @param device the device's interval, or null when the device has no state (never reported)
+     */
+    public static String lane(ObjectMapper m, LoopBindings lb, LoopBindings.Binding b, HealthInterval device,
+                              String transitionKind, long emittedAtMs) {
+        HealthInterval clipped = device == null ? notChecked(b) : clip(device, b);
+        if (clipped == null) return null;
+        HealthEligibilityPolicy.Result r = device == null
+                ? new HealthEligibilityPolicy.Result("UNKNOWN", "UNKNOWN", "DEVICE_NOT_REPORTED")
+                : HealthEligibilityPolicy.evaluate(clipped, signalIdOf(lb, b), b.variableId);
+        ObjectNode n = loopContextNode(m, lb.loopId, b.laneKey(), b.bindingId, clipped, r, transitionKind, emittedAtMs);
+        n.put("signal_role", b.signalRole);
+        n.put("link_kind", b.kind);
+        if (b.partnerLoopId == null) n.putNull("partner_loop_id"); else n.put("partner_loop_id", b.partnerLoopId);
+        n.put("no_comm", clipped.noComm);
+        n.put("health_mode", lb.healthMode);
+        n.put("health_mode_history", HealthModes.toJson(lb.modeHistory));
         return n.toString();
+    }
+
+    /** The signal id the policy matches variables against: the partner's signal for a partner lane. */
+    static String signalIdOf(LoopBindings lb, LoopBindings.Binding b) {
+        if (b.partnerLoopId != null && b.signalRole.startsWith("PARTNER_")) return b.partnerLoopId + "." + b.signalRole.substring(8);
+        return lb.loopId + "." + b.signalRole;
+    }
+
+    /** The part of a device interval inside the binding's validity, or null. */
+    public static HealthInterval clip(HealthInterval i, LoopBindings.Binding b) {
+        long from = Math.max(i.fromMs, b.validFromMs);
+        Long to = i.toMs == null ? b.validToMs : (b.validToMs == null ? i.toMs : Long.valueOf(Math.min(i.toMs, b.validToMs)));
+        if (to != null && to <= from) return null;
+        HealthInterval c = i.copy();
+        c.fromMs = from;
+        c.toMs = to;
+        if (to != null && i.toMs == null) c.boundaryKind = "BINDING_ENDED";
+        return c;
+    }
+
+    /** A device linked but never reported: NOT_CHECKED over the binding's validity (never healthy). */
+    static HealthInterval notChecked(LoopBindings.Binding b) {
+        HealthInterval i = new HealthInterval();
+        i.deviceId = b.deviceId;
+        i.fromMs = b.validFromMs;
+        i.toMs = b.validToMs;
+        i.boundaryKind = b.validToMs == null ? "OPEN" : "BINDING_ENDED";
+        i.healthStateId = "NOT_CHECKED";
+        return i;
     }
 
     /** The absence of a binding is a fact worth publishing: NOT_CONFIGURED, never manufactured health. */
@@ -69,6 +129,18 @@ public final class LoopHealthContext {
         n.putNull("interval");
         stamp(n, emittedAtMs);
         return n.toString();
+    }
+
+    /** CHG-304: the same for a version-2 binding with no lanes, stamped with the loop's switch (an H2 record). */
+    public static String notConfigured(ObjectMapper m, LoopBindings lb, String role, long emittedAtMs) {
+        try {
+            ObjectNode n = (ObjectNode) m.readTree(notConfigured(m, lb.loopId, role, emittedAtMs));
+            n.put("health_mode", lb.healthMode);
+            n.put("health_mode_history", HealthModes.toJson(lb.modeHistory));
+            return n.toString();
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void stamp(ObjectNode n, long emittedAtMs) {
