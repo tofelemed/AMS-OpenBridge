@@ -7,6 +7,7 @@ using System.Text.Json;
 using Dapper;
 using Npgsql;
 using NpgsqlTypes;
+using Traverse.CplmApi.Services.Instruments;
 
 namespace Traverse.CplmApi.Services;
 
@@ -41,6 +42,10 @@ public sealed class InstrumentHealthMirrorWriter
         JsonElement root;
         try { root = JsonDocument.Parse(json).RootElement; } catch (JsonException) { return false; }
         var p = RecordRejectedException.Parse(() => ParseObservation(root, json));
+        // CHG-284 (H1.5): a PRM adapter record also moves the device's state (cpm.instrument_state), in the same transaction
+        // as its ledger row, and only when that row is new - a redelivery changes nothing.
+        var prm = p.Availability is null ? InstrumentStateSql.ParsePrm(root, ReceivedAt(root)) : null;
+        if (prm is not null) await InstrumentSchema.EnsureAsync(_db, ct);
         await using var conn = await _db.OpenConnectionAsync(ct);
         if (p.Availability is { } a)
         {
@@ -61,9 +66,20 @@ public sealed class InstrumentHealthMirrorWriter
             ON CONFLICT (tenant_id, site, source_id, observation_id) DO NOTHING
             """, conn);
         foreach (var (name, value) in p.Values!) cmd.Parameters.Add(value is NpgsqlParameter np ? np : new NpgsqlParameter(name, value));
-        await cmd.ExecuteNonQueryAsync(ct);
+        if (prm is null)
+        {
+            await cmd.ExecuteNonQueryAsync(ct);
+            return true;
+        }
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        cmd.Transaction = tx;
+        if (await cmd.ExecuteNonQueryAsync(ct) > 0) await InstrumentStateSql.ApplyPrmAsync(conn, tx, prm);
+        await tx.CommitAsync(ct);
         return true;
     }
+
+    private static DateTime ReceivedAt(JsonElement root) =>
+        (root.TryGetProperty("gateway", out var g) ? Ts(S(g, "received_at")) : null) ?? DateTime.UtcNow;
 
     private sealed record ObservationParse(object? Availability, List<(string Name, object Value)>? Values);
 

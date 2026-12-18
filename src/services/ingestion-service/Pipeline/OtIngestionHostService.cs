@@ -16,6 +16,8 @@ public sealed class OtIngestionHostService : BackgroundService
     private const string SupportedProfile = "MQTT_LOOP_SAMPLES";
     /// <summary>v2.5 (1H.2): the Instrumental NE107 health feed has its own, isolated subscriber.</summary>
     private const string HealthProfile = "INSTRUMENTAL_HEALTH";
+    /// <summary>CHG-284 (loop types H1.5): the PRM patrol-result feed, through the PRM adapter.</summary>
+    private const string PrmProfile = "MQTT_PRM";
 
     private readonly DataSourceRepository _repo;
     private readonly CredentialCipher _cipher;
@@ -85,7 +87,8 @@ public sealed class OtIngestionHostService : BackgroundService
         foreach (var row in rows)
         {
             if (string.Equals(row.ProfileType, SupportedProfile, StringComparison.Ordinal)
-                || string.Equals(row.ProfileType, HealthProfile, StringComparison.Ordinal))
+                || string.Equals(row.ProfileType, HealthProfile, StringComparison.Ordinal)
+                || string.Equals(row.ProfileType, PrmProfile, StringComparison.Ordinal))
                 wanted[row.ConfigId] = row;
             else if (_unsupportedLogged.Add(row.ConfigId))
                 _logger.LogInformation("Data source '{Name}' has profile {Profile} — no subscriber pipeline for it yet",
@@ -174,6 +177,11 @@ public sealed class OtIngestionHostService : BackgroundService
             await StartHealthAsync(row, password, profile, fingerprint, status, ct);
             return;
         }
+        if (string.Equals(row.ProfileType, PrmProfile, StringComparison.Ordinal))
+        {
+            await StartPrmAsync(row, password, profile, fingerprint, status, ct);
+            return;
+        }
         var topics = (profile.Mqtt?.Topics ?? new List<string>())
             .Where(t => !string.IsNullOrWhiteSpace(t)).ToList();
         if (topics.Count == 0)
@@ -228,6 +236,26 @@ public sealed class OtIngestionHostService : BackgroundService
         var settings = profile.InstrumentalHealth.Resolve();
         var subscriber = new Traverse.IngestionService.Health.InstrumentalHealthSubscriber(row, password, settings, _healthSink,
             status, _loggerFactory.CreateLogger($"InstrumentalHealthSubscriber.{row.Name}"));
+        _running[row.ConfigId] = new Running(subscriber, fingerprint, status);
+        await subscriber.StartAsync(ct);
+    }
+
+    /// <summary>CHG-284: one PRM adapter per MQTT_PRM source; a null prm block means the defaults.</summary>
+    private async Task StartPrmAsync(DataSourceRow row, string password, ProfileConfig profile, string fingerprint,
+        SubscriberStatus status, CancellationToken ct)
+    {
+        var topics = (profile.Mqtt?.Topics ?? new List<string>()).Where(t => !string.IsNullOrWhiteSpace(t)).ToList();
+        var err = Traverse.IngestionService.Health.Prm.PrmHealthConfig.Validate(profile.Prm);
+        if (topics.Count == 0 || err is not null)
+        {
+            status.ConnectionError = topics.Count == 0 ? "no topic filters configured (prm/data/+/device_diagnostics)" : $"{err!.Value.Field}: {err.Value.Error}";
+            _logger.LogError("PRM subscriber '{Name}' not started: {Error}", row.Name, status.ConnectionError);
+            _running[row.ConfigId] = new Running(null, fingerprint, status);
+            return;
+        }
+        var settings = Traverse.IngestionService.Health.Prm.PrmHealthConfig.Resolve(profile.Prm);
+        var subscriber = new Traverse.IngestionService.Health.Prm.PrmHealthSubscriber(row, password, settings, topics,
+            profile.Mqtt?.Qos ?? 1, _healthSink, status, _loggerFactory.CreateLogger($"PrmHealthSubscriber.{row.Name}"));
         _running[row.ConfigId] = new Running(subscriber, fingerprint, status);
         await subscriber.StartAsync(ct);
     }

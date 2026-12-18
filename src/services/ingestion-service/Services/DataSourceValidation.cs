@@ -161,7 +161,8 @@ public static partial class DataSourceValidation
         }
 
         return ValidateLoopIngest(profileConfig)
-            ?? Traverse.IngestionService.Health.InstrumentalHealthConfig.Validate(profileConfig?.InstrumentalHealth);
+            ?? Traverse.IngestionService.Health.InstrumentalHealthConfig.Validate(profileConfig?.InstrumentalHealth)
+            ?? Traverse.IngestionService.Health.Prm.PrmHealthConfig.Validate(profileConfig?.Prm);   // CHG-284
     }
 
     /// <summary>Reserved names on the tuple wire — extension roles may not shadow them

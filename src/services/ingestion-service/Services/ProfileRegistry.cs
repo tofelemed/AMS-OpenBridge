@@ -71,13 +71,14 @@ public static class ProfileRegistry
         new ProfileInfo(
             ProfileType: "MQTT_PRM",
             DisplayName: "PRM (MQTT Gateway)",
-            Module: "Device Diagnostics (PRM)",
+            Module: "Loop Performance (CPM)",
             Transport: "MQTT",
-            Description: "OT gateway pushes one MQTT message per PRM diagnostic row. " +
-                         "Classification (NE107 category, severity, fault codes) is done " +
-                         "upstream by the gateway and passed straight through.",
-            Destination: "prm.diagnostics.v1 (provisioned with the phase-2 subscriber)",
-            DefaultTopics: new[] { "prm/data/#" }),
+            // CHG-284 (loop types H1.5): the PRM adapter - the feed Instrumental reads, read-only.
+            Description: "PRM patrol results the exporter publishes, one message per device change " +
+                         "(NE107 category decided upstream). Time corrected, repeats dropped, " +
+                         "communication loss kept apart from failure; feeds the CPM instrument health.",
+            Destination: "traverse.cpa.instrument.health.v1",
+            DefaultTopics: new[] { "prm/data/+/device_diagnostics" }),
     };
 
     public static bool Exists(string? profileType) =>
