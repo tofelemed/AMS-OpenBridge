@@ -83,6 +83,8 @@ public sealed class ProfileConfig
     [JsonPropertyName("loop_ingest")] public LoopIngestConfig? LoopIngest { get; set; }
     /// <summary>INSTRUMENTAL_HEALTH settings (v2.5 1H.2); null for other profiles.</summary>
     [JsonPropertyName("instrumental_health")] public Traverse.IngestionService.Health.InstrumentalHealthConfig? InstrumentalHealth { get; set; }
+    /// <summary>MQTT_PRM settings (CHG-284, PRM adapter); null = the defaults.</summary>
+    [JsonPropertyName("prm")] public Traverse.IngestionService.Health.Prm.PrmHealthConfig? Prm { get; set; }
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {

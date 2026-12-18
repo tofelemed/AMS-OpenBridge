@@ -1,0 +1,12 @@
+device_id,tag_name,equipment_number,device_type_code,manufacturer_name,model_number,serial_number,protocol,area_id,unit_id,lifecycle_status,criticality,current_device_health,last_health_update,plant,gps_latitude
+101,FT-10409,EQ-1,Flow Transmitter,Yokogawa,EJA110E,PENDING-0001,HART,AREA-100,U-104,OPERATIONAL,3,OK,2026-12-17T08:00:00Z,HDPE,
+102,FV-10409,EQ-2,Valve Positioner,Yokogawa,YVP110,PENDING-0002,FF-H1,AREA-100,U-104,OPERATIONAL,3,F,2026-12-17T09:30:00+03:30,HDPE,
+103,TT 10302,EQ-3,Temperature Transmitter,"Rosemount, Inc.",3144P,PENDING-0003,HART,AREA-100,U-103,OPERATIONAL,3,,,HDPE,
+104,LT_40101,,Level Transmitter,Endress+Hauser,FMR51,PENDING-0004,HART,Unassigned,Unassigned,DECOMMISSIONED,3,,,HDPE,
+
+105,PV10320A,,Valve Positioner,Fisher,DVC6200,,HART,AREA-300,U-303,OPERATIONAL,3,M,2026-12-16 10:00:00,HDPE,
+106,PV10320B,,Valve Positioner,Fisher,DVC6200,,HART,AREA-300,U-303,OPERATIONAL,3,Strange,,HDPE,
+107,,,Pressure Transmitter,Yokogawa,EJA530E,,HART,AREA-300,U-303,OPERATIONAL,3,,,HDPE,
+108,FT-10409,,Flow Transmitter,Yokogawa,EJA110E,,HART,AREA-100,U-104,OPERATIONAL,3,,,HDPE,
+109,PT/10501,,Pressure Transmitter,Yokogawa,EJA530E,,HART,AREA-300,U-305,OPERATIONAL,3,,,HDPE,
+110,TV10102-AFF,,Valve Positioner,Yokogawa,YVP110,,FF-H1,AREA-100,U-101,OPERATIONAL,3,OK,2026-12-17T08:00:00Z,HDPE,

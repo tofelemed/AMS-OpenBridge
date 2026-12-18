@@ -172,6 +172,9 @@ builder.Services.AddSingleton<Traverse.CplmApi.Services.Config.LoopValueReads>()
 builder.Services.AddSingleton<Traverse.CplmApi.Services.IInstrumentBindingService, Traverse.CplmApi.Services.InstrumentBindingService>();
 // Loop types Phase 1: control structures (cascade ...) and a loop's normal mode; changes re-publish the members' envelopes.
 builder.Services.AddSingleton<Traverse.CplmApi.Services.Structures.ControlStructureStore>();
+// Loop types H1 (CHG-280..285): instrument catalogue + CSV import, loop signal -> device links, suggestions, coverage.
+builder.Services.AddSingleton<Traverse.CplmApi.Services.Instruments.InstrumentCatalogueStore>();
+builder.Services.AddSingleton<Traverse.CplmApi.Services.Instruments.InstrumentLinkStore>();
 builder.Services.AddSingleton<Traverse.CplmApi.Services.InstrumentHealthReads>();
 builder.Services.AddSingleton<Traverse.CplmApi.Services.InstrumentHealthMirrorWriter>();
 builder.Services.AddSingleton<Traverse.CplmApi.Services.ResponseResultStore>();

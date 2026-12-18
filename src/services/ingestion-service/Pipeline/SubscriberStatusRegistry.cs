@@ -59,7 +59,7 @@ public sealed class SubscriberStatus
         // Roll-up only; the per-loop detail is GET /loop-health so /stats stays small.
         loopHealth = LoopHealth is { } rows ? LoopHealthSummary.From(rows).ToPayload() : null,
         // v2.5 (1H.2): the health subscriber's own ledger (received / forwarded / dlq / conflicts / parked).
-        instrumentalHealth = ProfileType == "INSTRUMENTAL_HEALTH" ? new
+        instrumentalHealth = ProfileType is "INSTRUMENTAL_HEALTH" or "MQTT_PRM" ? new   // CHG-284: the PRM adapter too
         {
             received = Interlocked.Read(ref MessagesReceived),
             forwarded = Interlocked.Read(ref TuplesEmitted),
