@@ -28,6 +28,7 @@ import java.util.Map;
 public final class CplmPeerFanoutSupport {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     static final String EVIDENCE_SUFFIX = ":" + CplmParameterSetBroadcastSupport.ATTR_LOOP_EVIDENCE;
+    static final String STRUCTURE_SUFFIX = ":" + CplmLoopStructure.ATTR;
 
     private CplmPeerFanoutSupport() {}
 
@@ -91,6 +92,37 @@ public final class CplmPeerFanoutSupport {
         return parsed.getOrDefault(loopId, Collections.emptyList());
     }
 
+    /**
+     * CHG-271 (loop types Phase 2): loop -> its cascade partners, from every {@code <loop>:cplm.loop.structure} entry of the
+     * broadcast state (the cascade memberships the registry confirmed). A loop with no structure has no entry, so a
+     * standalone loop's fan-out is exactly as before.
+     */
+    static Map<String, List<String>> partnersByLoop(Iterable<Map.Entry<String, String>> entries) {
+        Map<String, List<String>> out = new HashMap<>();
+        for (Map.Entry<String, String> e : entries) {
+            String k = e.getKey();
+            if (k == null || !k.endsWith(STRUCTURE_SUFFIX)) continue;
+            String loop = k.substring(0, k.length() - STRUCTURE_SUFFIX.length());
+            CplmLoopStructure s = CplmLoopStructureParser.parse(loop, e.getValue(), null);
+            CplmLoopStructure.Membership m = com.ams.flink.cplm.structure.PairEvaluator.cascadeMembership(s);
+            String partner = com.ams.flink.cplm.structure.PairEvaluator.partnerOf(m);
+            if (partner != null && !partner.equalsIgnoreCase(loop)) out.put(loop, Collections.singletonList(partner));
+        }
+        return out;
+    }
+
+    /** CHG-271: the union of the G13 peers and the cascade partners, per loop (each id once, peers first). */
+    static Map<String, List<String>> union(Map<String, List<String>> peers, Map<String, List<String>> partners) {
+        if (partners.isEmpty()) return peers;
+        Map<String, List<String>> out = new HashMap<>();
+        for (Map.Entry<String, List<String>> e : peers.entrySet()) out.put(e.getKey(), new ArrayList<>(e.getValue()));
+        for (Map.Entry<String, List<String>> e : partners.entrySet()) {
+            List<String> l = out.computeIfAbsent(e.getKey(), k -> new ArrayList<>());
+            for (String p : e.getValue()) if (!l.contains(p)) l.add(p);
+        }
+        return out;
+    }
+
     /** peer -> loops that list it. */
     static Map<String, List<String>> reverse(Map<String, List<String>> peersByLoop) {
         Map<String, List<String>> out = new HashMap<>();
@@ -114,7 +146,9 @@ public final class CplmPeerFanoutSupport {
 
         private void rebuild(Iterable<Map.Entry<String, String>> entries) {
             peersByLoop = peersByLoop(entries);
-            listedBy = reverse(peersByLoop);
+            // CHG-271: a cascade partner's samples reach the loop's key too (the pair window needs both loops); the
+            // configured peer list (G13) stays the peers only, so G13 sees no change
+            listedBy = reverse(union(peersByLoop, partnersByLoop(entries)));
             revision++;
         }
 

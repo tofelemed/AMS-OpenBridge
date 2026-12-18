@@ -46,7 +46,9 @@ public final class CplmLoopStructureParser {
             String structure = lookup.get(loopId + ":" + CplmLoopStructure.ATTR);
             if (structure == null) structure = lookup.get(CplmLoopStructure.ATTR + ":" + loopId);
             String evidence = lookup.get(loopId + ":" + CplmParameterSetBroadcastSupport.ATTR_LOOP_EVIDENCE);
-            return parse(loopId, structure, evidence);
+            CplmLoopStructure s = parse(loopId, structure, evidence);
+            if (s != null) CascadeScales.fill(loopId, s, lookup);      // CHG-268: the cascade's scales, from both members
+            return s;
         } catch (RuntimeException e) {
             reject(loopId, "LOOKUP_FAILED", String.valueOf(e.getMessage()));
             return null;

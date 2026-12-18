@@ -206,6 +206,11 @@ public abstract class CplmGateResultFields implements Serializable {
     public String gate13Status = "PENDING";
     /** v2.5 (2F.1): G13 aligned peer analysis as the long tier reported it; null when the long row predates the method. */
     public com.ams.flink.cplm.engine.InteractionSummary interaction;
+    /** CHG-264..CHG-270 (loop types Phase 2): the cascade pair window and this loop's role in it; null outside a cascade. */
+    public com.ams.flink.cplm.structure.PairAssessment cascade;
+    /** CHG-265: the declared normal mode and the share of the window in it; null unless the registry declares one. */
+    public String normalMode;
+    public Double normalModePct;
     /** v2.5 (2G.1, NR-016): the long tier's bandwidth eligibility per method (G5 / G6 / G12). */
     public java.util.Map<String, com.ams.flink.cplm.engine.MethodEligibility.Verdict> methodEligibility = new java.util.LinkedHashMap<>();
     /** v2.5 (2F.1): G13 verdict source - the analysis method id, or LEGACY_FLAG_ONLY (long row without the analysis). */

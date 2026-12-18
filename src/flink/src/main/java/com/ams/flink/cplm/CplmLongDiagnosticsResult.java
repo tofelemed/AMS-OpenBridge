@@ -160,6 +160,8 @@ public final class CplmLongDiagnosticsResult implements Serializable {
     public transient com.ams.flink.cplm.engine.LongIntermediates intermediates;
     /** v2.5 (2F.1): G13 aligned peer analysis outcome (scalars); null on rows from a jar without the method. */
     public com.ams.flink.cplm.engine.InteractionSummary interaction;
+    /** CHG-264..CHG-270 (loop types Phase 2): the cascade pair window; null (and absent from the JSON) outside a cascade. */
+    public com.ams.flink.cplm.structure.PairAssessment cascade;
     /** v2.5 (2G.1, NR-016): what the acquisition grid lets G5/G6/G12 claim (ELIGIBLE / LIMITED:BANDWIDTH / UNKNOWN). */
     public java.util.Map<String, com.ams.flink.cplm.engine.MethodEligibility.Verdict> methodEligibility = new java.util.LinkedHashMap<>();
 
@@ -276,6 +278,7 @@ public final class CplmLongDiagnosticsResult implements Serializable {
         }
         out.set("freeze_events", freezes);
         if (interaction != null) interaction.write(out.putObject("interaction"));
+        if (cascade != null) cascade.write(out.putObject("cascade"));          // CHG-264: only for a cascade member
         com.ams.flink.cplm.engine.MethodEligibility.write(out.putObject("method_eligibility"), methodEligibility);
         out.put("freeze_material", freezeMaterial);
         out.put("gate11_reason", gate11Reason);
@@ -437,6 +440,7 @@ public final class CplmLongDiagnosticsResult implements Serializable {
             }
             r.freezeMaterial = root.path("freeze_material").asBoolean(false);
             r.interaction = com.ams.flink.cplm.engine.InteractionSummary.read(root.get("interaction"));
+            r.cascade = com.ams.flink.cplm.structure.PairAssessment.read(root.get("cascade"));
             r.methodEligibility = com.ams.flink.cplm.engine.MethodEligibility.read(root.get("method_eligibility"));
             r.gate11Reason = root.path("gate11_reason").asText("");
             r.freezeDwellS = root.path("freeze_dwell_s").asDouble(0);

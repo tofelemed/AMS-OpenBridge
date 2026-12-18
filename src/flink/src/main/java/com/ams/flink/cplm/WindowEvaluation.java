@@ -52,6 +52,7 @@ public final class WindowEvaluation {
                 evaluationSamples, windowStart, windowEnd, windowKind, profile);
         CplmGateResult result = CplmGateFusionEngine.fuse(shortF, longD, hasStepTest, hasPeerLinks, profile);
         CplmGateFusionEngine.applyPersistence(result, new ArrayList<>(), profile);
+        com.ams.flink.cplm.structure.PairAttribution.apply(result);          // CHG-270: one problem per pair
         return new WindowEvaluation(evaluationSamples, profile, shortF, longD, result);
     }
 }

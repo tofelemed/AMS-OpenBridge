@@ -1,6 +1,8 @@
 package com.ams.flink.cplm;
 
 import com.ams.flink.cplm.engine.LongDiagnosticsCalculator;
+import com.ams.flink.cplm.structure.PairEvaluator;
+import com.ams.flink.cplm.structure.PairHealthInput;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -72,6 +74,10 @@ public final class LongMarkCalculator {
             if (slice.size() < MIN_SAMPLES) continue;
             CplmLongDiagnosticsResult r = CplmGateEngine.computeLongDiagnostics(slice, cutoff, markTs, KINDS[k], profile, peers);
             r.alignedShort = CplmGateEngine.computeShortFeatures(slice, cutoff, markTs, KINDS[k], profile);
+            // CHG-264..CHG-270 (loop types Phase 2): the cascade pair window from the loop's own and its partner's samples;
+            // null - nothing added to the result - for every loop that is not the master or slave of a confirmed cascade
+            r.cascade = PairEvaluator.evaluate(r.loopId, newest == null ? null : newest.loopStructure, slice, peersById,
+                    cutoff, markTs, KINDS[k], profile, PairHealthInput.NONE);
             LongBufferCoverage.stamp(r, coverageFromMs);
             results.add(r);
         }

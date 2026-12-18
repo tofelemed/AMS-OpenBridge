@@ -1,0 +1,96 @@
+{
+  "contract": "loop-roles",
+  "version": 1,
+  "description": "Loop types Phase 2 (CHG-264..CHG-279, docs/next-release/loop-types-phase2-design.md): the default settings per role and the pair thresholds the engine uses for loops in a control structure. One source for two copies: Flink structure/RoleDefaults.java + structure/RoleApplicability.java (RoleDefaultsContractTest reads this file) and cplm-api (embedded, served read-only at GET /api/v1/cpm/structures/role-defaults). Nothing here applies to a loop with no structure: such a loop is judged exactly as before. These settings are NOT gate configuration catalogue properties (adding properties would change the catalogue hash); editing them per site or per loop is a Phase 6 decision.",
+  "pair": {
+    "closed_target_share":        { "value": 0.95, "unit": "fraction", "meaning": "Cascade closed: the share of the window both loops should be in a closed state (SME default, as for normal mode)" },
+    "cause_min_closed_share":     { "value": 0.90, "unit": "fraction", "meaning": "Below this closed share no pair cause is claimed (cause rule 2: cascade not closed)" },
+    "role_judged_min_share":      { "value": 0.70, "unit": "fraction", "meaning": "A loop is judged only when the cascade states that let its role be judged cover at least this share (the G1 exclusion floor)" },
+    "mask_full_share":            { "value": 0.90, "unit": "fraction", "meaning": "A check that counts only in some periods (while closed, while the SP is quiet) runs on the window only when those periods cover at least this share (the G1 pass share)" },
+    "link_tolerance_pct_of_span": { "value": 1.0,  "unit": "% of slave SP span", "meaning": "Link check: slave SP further than this from the scaled master output while closed" },
+    "link_mismatch_max_share":    { "value": 0.20, "unit": "fraction", "meaning": "Link check fails when more than this share of closed samples is outside the tolerance" },
+    "follow_band_pct_of_span":    { "value": 3.0,  "unit": "% of slave span", "meaning": "Slave follows: slave PV further than this from its moving SP counts as not following" },
+    "follow_outside_max_share":   { "value": 0.10, "unit": "fraction", "meaning": "The slave does not follow when more than this share of closed samples is outside the follow band" },
+    "follow_max_lag_s":           { "value": 600,  "unit": "s", "meaning": "The longest lag searched for how late the slave PV follows its SP, and for who leads" },
+    "speed_ratio_good":           { "value": 4.0,  "unit": "ratio", "meaning": "Master integral time / slave integral time at or above this is good" },
+    "speed_ratio_preferred":      { "value": 10.0, "unit": "ratio", "meaning": "Preferred speed ratio" },
+    "speed_ratio_poor_max":       { "value": 3.0,  "unit": "ratio", "meaning": "At or below this the two loops are too close in speed (cause rule 6)" },
+    "limit_tolerance_pp":         { "value": 5.0,  "unit": "pp of output", "meaning": "Slave limited: slave output, or master output (= slave SP), within this of its range end" },
+    "slave_limited_min_share":    { "value": 0.05, "unit": "fraction", "meaning": "The slave is limited when at least this share of closed samples is at a limit" },
+    "sp_quiet_band_pct_of_span":  { "value": 0.5,  "unit": "% of slave span", "meaning": "The slave SP is quiet when it stayed within this band over the hold time" },
+    "sp_quiet_hold_s":            { "value": 60,   "unit": "s", "meaning": "How long the slave SP must stay in the quiet band" },
+    "instrument_bad_share":       { "value": 0.50, "unit": "fraction", "meaning": "A loop's measurement is not valid when at least this share of its PV samples is not GOOD (the G0 rule; cause rule 1)" },
+    "same_period_tolerance":      { "value": 0.20, "unit": "fraction", "meaning": "Two oscillation periods are the same when they differ by at most this share of the longer one (cause rule 7)" },
+    "partner_max_age_s":          { "value": 30,   "unit": "s", "meaning": "A partner sample older than this is not used to align the two loops (no partner mode = unknown state)" },
+    "who_leads_min_xcorr":        { "value": 0.5,  "unit": "correlation", "meaning": "Who leads is decided only when the two PVs correlate at least this well at the best lag" },
+    "vp_mismatch_pp":             { "value": 5.0,  "unit": "pp of output", "meaning": "Slave valve evidence: valve position further than this from the slave output (both in % of their range)" },
+    "vp_mismatch_min_share":      { "value": 0.20, "unit": "fraction", "meaning": "The slave valve does not follow its output when at least this share of closed samples is outside the band" }
+  },
+  "checks": {
+    "MODE":          "G1 - time in mode, judged against the loop's own normal mode",
+    "SP_BEHAVIOUR":  "G2 - set point behaviour",
+    "REGION_LIMITS": "G2r, G10 - operating region and output limits",
+    "CONTROL_ERROR": "G3 - control error",
+    "EFFORT":        "G4 and the effort family - controller effort",
+    "OSCILLATION":   "G5, G6 and the oscillation family",
+    "VALVE_SHAPE":   "G7, G8, G9, G14 and the stiction / geometry families - valve shape, stiction, valve position",
+    "RESPONSE":      "G12 - response to set point changes (System Response, Phase 3)",
+    "INTERACTION":   "G13 - interaction with other loops"
+  },
+  "rules": {
+    "AS_TODAY":       "Judged exactly as for a standalone loop",
+    "OFF":            "Not applicable: never shown as passed or failed, never affects the verdict",
+    "WHILE_CLOSED":   "Counts only while the cascade is closed",
+    "WHILE_SP_QUIET": "Counts only while the slave set point is quiet",
+    "PAIR":           "Judged for the pair: the cause rules name the loop that owns the problem",
+    "PHASE_3":        "Changed in Phase 3 (System Response)",
+    "PHASE_5":        "Changed in Phase 5 (needs the structure's extra signals); judged as today until then"
+  },
+  "roles": {
+    "CASCADE/MASTER": {
+      "normal_mode_default": "AUT",
+      "engine_phase": 2,
+      "checks": {
+        "MODE": "AS_TODAY", "SP_BEHAVIOUR": "AS_TODAY", "REGION_LIMITS": "AS_TODAY", "CONTROL_ERROR": "WHILE_CLOSED",
+        "EFFORT": "OFF", "OSCILLATION": "WHILE_CLOSED", "VALVE_SHAPE": "OFF", "RESPONSE": "PHASE_3", "INTERACTION": "PAIR"
+      },
+      "note": "No valve: valve checks are off. IMAN means waiting for the slave, not manual. With the slave in PRD the master drives the valve and is judged as a standalone loop."
+    },
+    "CASCADE/SLAVE": {
+      "normal_mode_default": "CAS",
+      "engine_phase": 2,
+      "checks": {
+        "MODE": "AS_TODAY", "SP_BEHAVIOUR": "OFF", "REGION_LIMITS": "AS_TODAY", "CONTROL_ERROR": "AS_TODAY",
+        "EFFORT": "WHILE_SP_QUIET", "OSCILLATION": "AS_TODAY", "VALVE_SHAPE": "WHILE_SP_QUIET", "RESPONSE": "PHASE_3", "INTERACTION": "PAIR"
+      },
+      "note": "The SP moves by design: set point checks are off; the control error is how well it follows. Valve shape and effort count only while the SP is quiet."
+    },
+    "RATIO/RATIO_SLAVE": {
+      "normal_mode_default": "CAS",
+      "engine_phase": 5,
+      "checks": {
+        "MODE": "AS_TODAY", "SP_BEHAVIOUR": "OFF", "REGION_LIMITS": "AS_TODAY", "CONTROL_ERROR": "PHASE_5",
+        "EFFORT": "PHASE_5", "OSCILLATION": "AS_TODAY", "VALVE_SHAPE": "PHASE_5", "RESPONSE": "PHASE_5", "INTERACTION": "PHASE_5"
+      },
+      "note": "Listed for Phase 5; a ratio structure cannot be confirmed in this release."
+    },
+    "SPLIT_RANGE/VALVE_A": {
+      "normal_mode_default": null, "engine_phase": 5,
+      "checks": { "MODE": "AS_TODAY", "SP_BEHAVIOUR": "AS_TODAY", "REGION_LIMITS": "PHASE_5", "CONTROL_ERROR": "AS_TODAY",
+        "EFFORT": "PHASE_5", "OSCILLATION": "AS_TODAY", "VALVE_SHAPE": "PHASE_5", "RESPONSE": "PHASE_5", "INTERACTION": "PHASE_5" },
+      "note": "Listed for Phase 5."
+    },
+    "OVERRIDE/CANDIDATE": {
+      "normal_mode_default": null, "engine_phase": 5,
+      "checks": { "MODE": "PHASE_5", "SP_BEHAVIOUR": "AS_TODAY", "REGION_LIMITS": "PHASE_5", "CONTROL_ERROR": "PHASE_5",
+        "EFFORT": "PHASE_5", "OSCILLATION": "PHASE_5", "VALVE_SHAPE": "PHASE_5", "RESPONSE": "PHASE_5", "INTERACTION": "PHASE_5" },
+      "note": "Listed for Phase 5."
+    },
+    "FEEDFORWARD/FF_INPUT": {
+      "normal_mode_default": null, "engine_phase": 5,
+      "checks": { "MODE": "AS_TODAY", "SP_BEHAVIOUR": "AS_TODAY", "REGION_LIMITS": "AS_TODAY", "CONTROL_ERROR": "AS_TODAY",
+        "EFFORT": "PHASE_5", "OSCILLATION": "PHASE_5", "VALVE_SHAPE": "PHASE_5", "RESPONSE": "PHASE_5", "INTERACTION": "PHASE_5" },
+      "note": "Listed for Phase 5."
+    }
+  }
+}

@@ -56,6 +56,14 @@ public class CplmLoopStructure implements Serializable {
         public long validFromMs;
         /** The other members; never null (may be empty). */
         public Partner[] partners = new Partner[0];
+        /**
+         * CHG-268 (loop types Phase 2): the cascade's scales, filled by {@link CplmLoopStructureParser#of} from the members'
+         * {@code cplm.loop.engineering} ranges - the slave's SP range is its PV range (CENTUM: master output range = slave SP
+         * range), the master's and the slave's output ranges. The same on both members, so both windows compute the same pair
+         * figures. Null = not declared (output ranges then 0-100 %, the link check NOT_RESOLVABLE). POJO evolution: fields
+         * added after Phase 1, a Phase 1 savepoint restores them null.
+         */
+        public Double slaveSpLow, slaveSpHigh, masterOpLow, masterOpHigh, slaveOpLow, slaveOpHigh;
 
         public Membership() {
         }

@@ -193,6 +193,13 @@ public final class ShortFeatureCalculator {
         result.autoPct = (double) autoCount / n;
         result.manualPct = 1.0 - result.autoPct;
         result.modeChangesPerHour = SignalMath.computeModeChangesPerHour(samples, windowSec);
+        // CHG-265 (loop types Phase 2, item 2.2): time in the loop's OWN normal mode, only when the registry declares one;
+        // G1 itself is unchanged (it still measures closed-loop control, the exclusion floor of every loop)
+        String normalMode = com.ams.flink.cplm.structure.NormalMode.declared(samples);
+        if (normalMode != null) {
+            result.normalMode = normalMode;
+            result.normalModePct = com.ams.flink.cplm.structure.NormalMode.share(samples, normalMode);
+        }
         // Gate 1 — mode_service: >=0.90 PASS, >=0.70 WARN, else EXCLUDED (build prompt §2.3)
         if (result.autoPct >= profile.g1AutoFractionPass) {
             result.gate1Status = "PASS";

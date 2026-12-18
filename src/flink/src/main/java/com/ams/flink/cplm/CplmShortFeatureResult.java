@@ -36,6 +36,13 @@ public final class CplmShortFeatureResult implements Serializable {
     public double manualPct;
     public double modeChangesPerHour;
     public String gate1Status = "PENDING";
+    /**
+     * CHG-265 (loop types Phase 2, item 2.2): the loop's declared normal mode and the share of the window in it (structure
+     * NormalMode). Null - and absent from the JSON - for a loop that declares none (the parity rule); the share is null
+     * when the window's metrics were not computed.
+     */
+    public String normalMode;
+    public Double normalModePct;
 
     public double spMin;
     public double spMax;
@@ -155,6 +162,10 @@ public final class CplmShortFeatureResult implements Serializable {
         putMetric(out, "manual_pct", manualPct);
         putMetric(out, "mode_changes_per_h", modeChangesPerHour);
         out.put("gate1_status", gate1Status);
+        if (normalMode != null) {                                              // CHG-265: declared normal mode only
+            out.put("normal_mode", normalMode);
+            if (normalModePct != null) out.put("normal_mode_pct", normalModePct.doubleValue()); else out.putNull("normal_mode_pct");
+        }
         putMetric(out, "sp_min", spMin);
         putMetric(out, "sp_max", spMax);
         putMetric(out, "sp_range", spRange);
@@ -235,6 +246,10 @@ public final class CplmShortFeatureResult implements Serializable {
             r.autoPct = root.path("auto_pct").asDouble(0);
             r.manualPct = root.path("manual_pct").asDouble(0);
             r.modeChangesPerHour = root.path("mode_changes_per_h").asDouble(0);
+            if (root.hasNonNull("normal_mode")) {                                  // CHG-265
+                r.normalMode = root.get("normal_mode").asText();
+                r.normalModePct = root.path("normal_mode_pct").isNumber() ? root.get("normal_mode_pct").asDouble() : null;
+            }
             r.spMin = root.path("sp_min").asDouble(0);
             r.spMax = root.path("sp_max").asDouble(0);
             r.spRange = root.path("sp_range").asDouble(0);
