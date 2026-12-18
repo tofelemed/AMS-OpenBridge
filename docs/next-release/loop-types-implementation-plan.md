@@ -288,6 +288,8 @@ signals arrive.
 
 ## 7. The lab test plant (built in phase 0, used by every phase)
 
+Built: [loop-types-test-plant.md](loop-types-test-plant.md) (how to run it, the tag list, scenarios with expected results).
+
 | Loop(s) | Scenario | Expected |
 |---|---|---|
 | Standalone | today's scenarios | results identical to today |
