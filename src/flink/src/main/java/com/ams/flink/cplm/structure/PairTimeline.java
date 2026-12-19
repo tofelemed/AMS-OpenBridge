@@ -30,6 +30,8 @@ public final class PairTimeline {
     public final double unexpectedMasterModeShare;
     /** The slave SP span the bands are a share of: the declared scale, else the observed slave SP/PV range; 0 = none. */
     public final double slaveSpan;
+    /** R02 H5 (CHG-391): the raw mode values (either loop) that are no vocabulary word - distinct, at most 8. */
+    public final List<String> unmappedModes = new ArrayList<>();
 
     private PairTimeline(List<CplmNormalizedSample> slave, List<CplmNormalizedSample> master, double declaredSpan) {
         this.slave = slave;
@@ -48,6 +50,8 @@ public final class PairTimeline {
             CplmNormalizedSample m = j >= 0 && s.eventTsMs - master.get(j).eventTsMs <= maxAgeMs ? master.get(j) : null;
             masterAt[i] = m;
             state[i] = CascadeState.of(s.mode, m == null ? null : m.mode);
+            unmapped(s.mode);
+            if (m != null) unmapped(m.mode);
             if (m != null && CascadeState.unexpectedMasterMode(s.mode, m.mode)) unexpected++;
         }
         for (CascadeState c : CascadeState.values()) shares.put(c, 0.0);
@@ -80,6 +84,11 @@ public final class PairTimeline {
             distinct.add(s);
         }
         return distinct;
+    }
+
+    private void unmapped(String mode) {
+        if (unmappedModes.size() >= 8 || unmappedModes.contains(mode)) return;
+        if (CompoundMode.MODE_NOT_IN_VOCABULARY.equals(CompoundMode.unknownReason(mode))) unmappedModes.add(mode);
     }
 
     public int size() {

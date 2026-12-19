@@ -72,4 +72,15 @@ public sealed class CascadePairEnvelopeTests
         var attached = StructureEnvelope.AttachSpeedRatios(Batch(Slave("RATIO")), new Dictionary<Guid, EnvelopeSpeedRatio> { [Sid] = Good });
         attached["FIC10402"].Single().SpeedRatio.Should().BeNull();
     }
+
+    [Fact]
+    public void The_model_states_are_sent_only_when_known_R02_M1()
+    {
+        var known = new EnvelopeSpeedRatio(5.0, "GOOD", "MODEL", null, 1_734_500_300_000, null, null, "validated", "CANDIDATE");
+        var batch = StructureEnvelope.AttachSpeedRatios(Batch(Slave()), new Dictionary<Guid, EnvelopeSpeedRatio> { [Sid] = known });
+        StructureEnvelope.StructureJson("cas", batch["FIC10402"]).Should().EndWith(
+            ""","outerEventId":null,"innerModelState":"VALIDATED","outerModelState":"CANDIDATE"}}]}""");
+        var unknown = known with { InnerModelState = null, OuterModelState = " " };
+        unknown.ToJsonObject().Keys.Should().NotContain(new[] { "innerModelState", "outerModelState" });
+    }
 }

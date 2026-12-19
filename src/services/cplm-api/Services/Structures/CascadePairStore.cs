@@ -54,7 +54,8 @@ public sealed class CascadePairStore
     internal const string LatestForStructuresSql = $"""
         SELECT DISTINCT ON (structure_id) structure_id AS StructureId, speed_ratio AS Value, speed_ratio_state AS State,
                speed_ratio_basis AS Basis, speed_ratio_reason AS Reason, computed_at_ms AS AtMs,
-               inner_event_id AS InnerEventId, outer_event_id AS OuterEventId
+               inner_event_id AS InnerEventId, outer_event_id AS OuterEventId,
+               inner_model_state AS InnerModelState, outer_model_state AS OuterModelState
         FROM analytics.cascade_response_pair WHERE structure_id = ANY(@ids)
         ORDER BY structure_id, {NewestOrder}
         """;
@@ -132,6 +133,8 @@ public sealed class CascadePairStore
         public long AtMs { get; set; }
         public Guid? InnerEventId { get; set; }
         public Guid? OuterEventId { get; set; }
+        public string? InnerModelState { get; set; }
+        public string? OuterModelState { get; set; }
     }
 
     /// <summary>
@@ -145,7 +148,8 @@ public sealed class CascadePairStore
         {
             var rows = await conn.QueryAsync<LatestRow>(LatestForStructuresSql, new { ids = structureIds.Distinct().ToArray() });
             return rows.ToDictionary(r => r.StructureId,
-                r => new EnvelopeSpeedRatio(r.Value, r.State, r.Basis, r.Reason, r.AtMs, r.InnerEventId, r.OuterEventId));
+                r => new EnvelopeSpeedRatio(r.Value, r.State, r.Basis, r.Reason, r.AtMs, r.InnerEventId, r.OuterEventId,
+                    r.InnerModelState, r.OuterModelState));                                       // R02 M1 (CHG-394)
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
         {

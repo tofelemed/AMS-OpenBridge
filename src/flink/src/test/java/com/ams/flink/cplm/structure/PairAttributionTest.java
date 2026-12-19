@@ -112,7 +112,8 @@ public class PairAttributionTest {
         assertNull(kept.cascade.ownDiagnosis);
 
         assertEquals("FINAL_ELEMENT_NONLINEARITY", PairAttribution.label(Cause.SLAVE_VALVE));
-        assertEquals("SLAVE_CAPACITY", PairAttribution.label(Cause.SLAVE_LIMITED_OR_NOT_FOLLOWING));
+        assertEquals("R02 M2: an observation, not a named capacity cause", "SLAVE_AT_LIMIT_OR_NOT_FOLLOWING",
+                PairAttribution.label(Cause.SLAVE_LIMITED_OR_NOT_FOLLOWING));
         assertEquals("PAIR_PROBLEM", PairAttribution.label(Cause.NOT_DECIDED));
     }
 

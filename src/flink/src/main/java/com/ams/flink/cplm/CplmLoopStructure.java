@@ -81,6 +81,15 @@ public class CplmLoopStructure implements Serializable {
         public String speedRatioState, speedRatioReason;
         public Long speedRatioAtMs;
         /**
+         * R02 M1 (CHG-394): the inner (slave) and outer (master) models' states behind that ratio (VALIDATED / CANDIDATE), as
+         * cplm-api sends them ({@code speedRatio.innerModelState / outerModelState}); null = not sent (model quality UNKNOWN:
+         * the ratio is then provisional). R02 L2 (CHG-398): a CASCADE's declared link transforms ({@code settings.linkBias},
+         * slave SP engineering unit; {@code settings.linkRateLimit}, EU/s on the working SP); null = not declared (the
+         * pending case: no transform). POJO evolution: fields added after Phase 6B, older savepoints restore them null.
+         */
+        public String speedRatioInnerModelState, speedRatioOuterModelState;
+        public Double linkBias, linkRateLimit;
+        /**
          * CHG-359 (loop types Phase 5): the structure's settings as cplm-api puts them on a RATIO / SPLIT_RANGE / OVERRIDE /
          * FEEDFORWARD membership ({@code settings}; contracts/loop-roles/v1.json {@code settings}): the ratio and the "very low
          * wild flow" limit (engineering unit), the split points (controller output % where valve A / B is closed and fully
