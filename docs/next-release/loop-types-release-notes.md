@@ -971,3 +971,32 @@ not yet re-frozen); this branch gives `4b43c66a...`. The only difference this ro
 (`corner_score_raw`, `corner_score_qualified`, `valid_turning_angles`) in all 10 verdicts and the G7 counts
 (`cycle_samples`, `completed_cycles`, `valid_cycles`) in one verdict are now null; their gate was NOT_EVALUATED in each of
 those windows (checked on a dump of the 10 verdicts), so the old 0 meant "not counted".
+
+## R02 fixes - follow-ups of workstreams D and E (CHG-399)
+
+Three small items workstreams E and D left open. Branch `feat/loop-types-r02f`. Loops without a loop class declaration, a
+multi-stage cascade or a required duty produce the same results as before. No SQL, no contract key, no new topic or state.
+
+| Item | What changed |
+|---|---|
+| System Response on a loop declared not supported (R02 18) | `SupportScope.g12Reason(loopStructure)`: the first declared reason that covers G12 (every reason does: voted / median / compensated PV, batch recipe, cascade with `cascadeLevels` > 2). `ResponseCapture.onSample` reads it from each sample's structure (nothing kept in state, so no savepoint change): no new event opens on such a loop, and an event open when the declaration arrives is censored **`LOOP_NOT_SUPPORTED:<reason>`** (e.g. `LOOP_NOT_SUPPORTED:MEASUREMENT_KIND_NOT_SUPPORTED:VOTED_2OO3`) and emitted as CENSORED - never estimated, never a holdout, so no model, no tuning advice. One rule for the live Response job and the response recalculation (both go through `ResponseCapture`), standalone, cascade and Phase 5 paths alike |
+| Evidence reconstruction and the bounded windows apply SupportScope | `EvidenceReconstruction` (fused tier G13 / G14 / G15) marks the fused result with the loop's reasons before writing the artifacts, as `FusionStep` does, so a reconstructed G15 decision record equals the live one (`EXCLUDED_NOT_SUPPORTED`). The reasons come from the run's `--structures-b64` segment when cplm-api listed the loop (the replay job now passes it to the reconstruction), else from the registry's current envelope. The short and long tiers are not marked live either and stay as they were. Found on the way: `WindowEvaluation` (on-demand evaluation, historical replay) read the reasons only from samples stamped with a structure, which a **standalone** declared loop (the usual voted-PV case) never has there; it now falls back to the registry's envelope when the run has no structure context |
+| Required duty in recalculation (R02 15.2 / D10) | cplm-api `StructureTimelineReader` reads `required_duty` with the registry row and `StructureTimeline.Build` puts it on each segment exactly as the live envelope does (`requiredDuty` after `normalMode`, only when declared and readable), so a recalculated / replayed / on-demand window of a structure member gets the same `normal_mode_detail` verdict and CASCADE_NOT_CLOSED judgement as live. Standalone loops already had it (they read the registry envelope). Engine: `StructureTimeline` kept the duty but dropped the loop class when it removed a membership that was not valid yet; it keeps both now |
+
+Limits (unchanged, as workstream E noted): the recalculation timeline uses the loop's current required duty and loop class
+for every segment (no history of either). Response recalculation warm-up samples carry no structure (an event opened there
+is censored at read-from; its t0 is before the range, so it is not sent).
+
+UI (follow-up): a censor reason word for `LOOP_NOT_SUPPORTED:<reason>` in the System Response event views (`evidence/verdictCopy.ts`).
+
+Tests (targeted, Docker Maven `-Dtest=<list>`, dotnet `--filter`):
+
+| Run | Result |
+|---|---|
+| Flink run 1 (`R02SupportFollowUpsTest` 8 new, `R02WorkstreamETest` 8, `EvidenceReconstructionTest` 3, `OnDemandEvaluationTest` 4, `FusionWarmupCopyTest` 3, `LoopTypesPhase4RecalcParityTest` 2, `CascadeResponseLiveTest` 4, `CaptureStateMachineTest` 6, `ResponseCaptureModesTest` 9) | 47 run, 0 failures; the forked VM then died (memory) inside `ResponseHealthGateTest`, a frozen-digest simulation (over 1 h here), so it, `TypeResponseTest` (also digest) and `StructureTimelineTest` did not run |
+| Flink run 2 (`StructureTimelineTest`) | 5 run, 0 failures |
+| Not run here (frozen digests, for the lead's merged-branch run) | `ResponseHealthGateTest`, `TypeResponseTest`: their loops declare nothing, the new code is one null check there |
+| cplm-api (`R02SupportFollowUpsTests` 3 new, `R02WorkstreamETests`, `StructureTimelineTests`) | 23 passed |
+
+Digests: none expected to change - no frozen fixture declares a loop class, a multi-stage cascade or a required duty, and
+`FusionStep` is untouched.

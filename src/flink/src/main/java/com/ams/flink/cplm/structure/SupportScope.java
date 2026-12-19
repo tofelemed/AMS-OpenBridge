@@ -53,6 +53,31 @@ public final class SupportScope {
         return out.isEmpty() ? null : out.toArray(new String[0]);
     }
 
+    /**
+     * CHG-399: the reasons for a bounded path's window (on-demand evaluation, historical replay, evidence reconstruction): the
+     * structure stamped on the window's newest sample when there is one, else - only when the run had no structure context at
+     * all - the registry's current envelope (as the live profile join stamps it; a standalone declared loop gets no segment).
+     */
+    public static String[] reasons(CplmLoopStructure stamped, boolean hadContext, String loopId,
+                                   com.ams.flink.cplm.CplmDynamicsParameterSetSupport.Lookup lookup) {
+        if (stamped != null || hadContext) return reasons(stamped);
+        return reasons(com.ams.flink.cplm.CplmLoopStructureParser.of(loopId, lookup));
+    }
+
+    /** The censor prefix of a System Response event on a loop whose G12 is not supported (CHG-399). */
+    public static final String RESPONSE_CENSOR = "LOOP_NOT_SUPPORTED:";
+
+    /**
+     * CHG-399 (R02 18): the reason the loop's G12 (System Response) is NOT_SUPPORTED - the first declared reason that covers
+     * G12 - or null (every loop without a declaration; checked without allocating, it runs on every Response sample). The
+     * Response job then captures nothing on the loop: no event, no model, no tuning advice.
+     */
+    public static String g12Reason(CplmLoopStructure s) {
+        if (s == null || (s.measurementKind == null && s.operationClass == null && !multiStage(s))) return null;
+        Map<String, String> g = gates(reasons(s));
+        return g == null ? null : g.get("G12");
+    }
+
     static boolean multiStage(CplmLoopStructure s) {
         if (s.memberships == null) return false;
         for (CplmLoopStructure.Membership m : s.memberships) {

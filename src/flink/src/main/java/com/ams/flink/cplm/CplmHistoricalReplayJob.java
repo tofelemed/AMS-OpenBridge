@@ -176,7 +176,8 @@ public final class CplmHistoricalReplayJob {
             samples.assignTimestampsAndWatermarks(watermarks)
                     .keyBy(sample -> sample.loopId)
                     .process(new com.ams.flink.cplm.replay.EvidenceReconstruction(target, analysisRunId, parameterUpdates, bundle)
-                            .withHealthRecords(CplmParameterUpdateReader.readDeviceIntervals(brokers)))   // CHG-306 (H2.5)
+                            .withHealthRecords(CplmParameterUpdateReader.readDeviceIntervals(brokers))    // CHG-306 (H2.5)
+                            .withStructures(com.ams.flink.cplm.structure.StructureTimeline.fromB64(params.get("structures-b64", null))))   // CHG-399
                     .name("cplm-evidence-reconstruction")
                     .uid("cplm-evidence-reconstruction")
                     .sinkTo(com.ams.flink.KafkaSinks.keyedByJsonField(brokers, evidenceTopic, com.ams.flink.cplm.evidence.EvidenceKafkaRecords.KEY_FIELD))

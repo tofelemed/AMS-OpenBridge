@@ -85,7 +85,9 @@ public final class WindowEvaluation {
         com.ams.flink.cplm.fusion.HealthLanes lanes = com.ams.flink.cplm.fusion.HealthFusion.choose(health, windowStart, windowEnd).applied;
         com.ams.flink.cplm.fusion.HealthVerdict.applyToPair(longD.cascade, lanes, longD.loopId, windowStart, windowEnd);
         CplmNormalizedSample newest = evaluationSamples.isEmpty() ? null : evaluationSamples.get(evaluationSamples.size() - 1);
-        longD.notSupported = com.ams.flink.cplm.structure.SupportScope.reasons(newest == null ? null : newest.loopStructure);
+        // CHG-399: a standalone declared loop has no structure context here: its declaration is read from the registry, as live
+        longD.notSupported = com.ams.flink.cplm.structure.SupportScope.reasons(newest == null ? null : newest.loopStructure,
+                pair != null, first == null ? null : first.loopId, lookup);
         CplmGateResult result = CplmGateFusionEngine.fuse(shortF, longD, hasStepTest, hasPeerLinks, profile, null, lanes);
         com.ams.flink.cplm.structure.SupportScope.apply(result, longD.notSupported);   // CHG-415, as FusionStep
         CplmGateFusionEngine.applyPersistence(result, new ArrayList<>(), profile);

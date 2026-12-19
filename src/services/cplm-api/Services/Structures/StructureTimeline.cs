@@ -13,7 +13,8 @@
 //     published (CascadePairRules.Changed), carrying that record's values;
 //   * settings (CHG-417): each membership gets its structure's valid known settings (StructureSettings.ForEnvelope: a CASCADE's
 //     link transforms and levels, the Phase 5 settings) from the structure's CURRENT parameters (no history: a documented
-//     limit, as normalMode); the loop's CURRENT declared measurement kind / operation class (CHG-415) rides the value too;
+//     limit, as normalMode); the loop's CURRENT declared measurement kind / operation class (CHG-415) and CURRENT required duty
+//     (CHG-399, cpm.loop_registry.required_duty, R02 D10) ride the value too, as on the live envelope;
 //   * a loop's periods are cut at every boundary (a structure starting or ending, a ratio publication), adjacent periods with
 //     the same JSON are merged, and the periods cover the whole range (no membership = the registry normalMode, empty list).
 // Listed: every run loop with a membership overlapping the range, and all members of those structures (the partners, which
@@ -89,7 +90,7 @@ public static class StructureTimeline
     public static IReadOnlyList<StructureSegment> Build(IEnumerable<string> runLoops, long fromMs, long toMs,
         IReadOnlyList<TimelineStructure> structures, IReadOnlyList<TimelineMember> members,
         IReadOnlyDictionary<string, string?> normalModes, IReadOnlyList<TimelinePairRecord> pairRecords,
-        IReadOnlyDictionary<string, string?>? loopClasses = null)
+        IReadOnlyDictionary<string, string?>? loopClasses = null, IReadOnlyDictionary<string, string?>? requiredDuties = null)
     {
         if (toMs <= fromMs) return Array.Empty<StructureSegment>();
         var listed = ListedLoops(runLoops, fromMs, toMs, structures, members);
@@ -116,14 +117,13 @@ public static class StructureTimeline
             }
             var starts = cuts.Where(c => c >= fromMs && c < toMs).ToList();
             var mode = modes.GetValueOrDefault(loop);
-            string? loopClass = null;
-            if (loopClasses is not null)
-                foreach (var (k, v) in loopClasses) if (string.Equals(k, loop, StringComparison.OrdinalIgnoreCase)) { loopClass = v; break; }
+            var loopClass = ValueOf(loopClasses, loop);
+            var requiredDuty = ValueOf(requiredDuties, loop);                 // CHG-399: so a recalculated window has the duty verdict
             StructureSegment? open = null;
             for (var i = 0; i < starts.Count; i++)
             {
                 var at = starts[i];
-                var json = StructureEnvelope.StructureJson(mode, MembershipsAt(loop, at, own, membersOf, ratios), null, loopClass);
+                var json = StructureEnvelope.StructureJson(mode, MembershipsAt(loop, at, own, membersOf, ratios), requiredDuty, loopClass);
                 if (open is not null && open.Structure == json) continue;
                 if (open is not null) segments.Add(open with { ToMs = at });
                 open = new StructureSegment(loop, at, null, json);
@@ -131,6 +131,14 @@ public static class StructureTimeline
             if (open is not null) segments.Add(open);
         }
         return segments;
+    }
+
+    /// <summary>The value of a per-loop registry fact, the loop id matched ignoring case; null = none (or no dictionary).</summary>
+    private static string? ValueOf(IReadOnlyDictionary<string, string?>? values, string loop)
+    {
+        if (values is null) return null;
+        foreach (var (k, v) in values) if (string.Equals(k, loop, StringComparison.OrdinalIgnoreCase)) return v;
+        return null;
     }
 
     /// <summary>The loop's memberships at one instant, as StructureEnvelope.ReadMembershipsAsync would have read them then.</summary>
