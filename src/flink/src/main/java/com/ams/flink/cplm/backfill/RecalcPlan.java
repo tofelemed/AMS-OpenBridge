@@ -141,6 +141,14 @@ public final class RecalcPlan implements Serializable {
     public final boolean gapGiven;
     /** CHG-239 (3.7): the run's loaded range in ms; 0 / 0 without {@link #gapGiven}. */
     public final long gapFromMs, gapToMs;
+    /**
+     * CHG-344 (loop types Phase 4, item 4.3), optional: {@code --structures-b64}, the structure each member loop (and its
+     * partners) had in each period ({@link com.ams.flink.cplm.structure.StructureTimeline}); absent = every loop's registry
+     * envelope as before. {@code --context-loops-b64}: the partners outside the run, in the {@code --loops-b64} shape -
+     * read and stamped like a run loop, never a target. Absent = none (a partner outside the run is read on the run's root).
+     */
+    public final com.ams.flink.cplm.structure.StructureTimeline structures;
+    public final List<Loop> contextLoops;
     /** loop|kind -> [from, to] mark ranges; null = every mark. */
     private final Map<String, List<long[]>> targets;
     private final String rootPrefixFallback;
@@ -150,6 +158,9 @@ public final class RecalcPlan implements Serializable {
         brokers = p.get("brokers", env.getOrDefault("KAFKA_BROKERS", "kafka:9092"));
         rootPrefixFallback = env.getOrDefault("LOOP_ROOT_PREFIX", "root.site1.cpm");
         loops = parseLoops(decode(p.getRequired("loops-b64"), "--loops-b64"));
+        structures = com.ams.flink.cplm.structure.StructureTimeline.fromB64(p.get("structures-b64", null));     // CHG-344
+        contextLoops = p.has("context-loops-b64") ? parseLoops(decode(p.get("context-loops-b64"), "--context-loops-b64"))
+                : Collections.<Loop>emptyList();
         readFromMs = Long.parseLong(p.getRequired("read-from-ms"));
         firstMarkMs = Long.parseLong(p.getRequired("first-mark-ms"));
         lastMarkMs = Long.parseLong(p.getRequired("last-mark-ms"));
@@ -335,7 +346,14 @@ public final class RecalcPlan implements Serializable {
 
     public String loopTypeOf(String loopId) {
         Loop l = loop(loopId);
+        if (l == null) l = contextLoop(loopId);                   // CHG-344: a partner outside the run
         return l == null ? null : l.loopType;
+    }
+
+    /** CHG-344: a partner outside the run ({@code --context-loops-b64}), or null. */
+    public Loop contextLoop(String loopId) {
+        for (Loop l : contextLoops) if (l.loopId.equals(loopId)) return l;
+        return null;
     }
 
     /**
@@ -345,6 +363,8 @@ public final class RecalcPlan implements Serializable {
     public String deviceOf(String loopId) {
         Loop own = loop(loopId);
         if (own != null) return own.device;
+        Loop context = contextLoop(loopId);                       // CHG-344: cplm-api names a partner's device
+        if (context != null) return context.device;
         for (Loop l : loops) {
             String suffix = "." + IotDbBoundedSource.safeNode(l.loopId);
             if (l.device.endsWith(suffix)) return IotDbBoundedSource.devicePathFor(l.device.substring(0, l.device.length() - suffix.length()), loopId);

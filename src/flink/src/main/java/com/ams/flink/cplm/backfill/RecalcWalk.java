@@ -71,6 +71,11 @@ public final class RecalcWalk {
         }
     }
 
+    /** CHG-344: a loop's structure at an instant ({@link com.ams.flink.cplm.structure.StructureTimeline#at}). */
+    public interface StructureAt {
+        CplmLoopStructure at(String loopId, long tMs);
+    }
+
     /** One loop's samples and context, as read. */
     public static final class Inputs {
         final String loopId;
@@ -117,6 +122,22 @@ public final class RecalcWalk {
             return this;
         }
 
+        /** CHG-344 (Phase 4, 4.3): a loop's structure at an instant; null = the per-loop function above (as before). */
+        StructureAt structureAt;
+        /** CHG-344: the cascade partners outside the configured peers -> their samples (stamped like live tuples). */
+        Map<String, List<CplmNormalizedSample>> partners = Collections.emptyMap();
+
+        /**
+         * CHG-344: the structure valid at each sample's time (own, peers' and partners' copies, as the live join stamped it
+         * then) and the partners' samples - each copied to this loop only while its structure names that partner, as the
+         * live fan-out copies them (CHG-271). With neither, the walk is exactly the one before Phase 4.
+         */
+        public Inputs withPartners(StructureAt at, Map<String, List<CplmNormalizedSample>> partners) {
+            this.structureAt = at;
+            this.partners = partners == null ? Collections.emptyMap() : partners;
+            return this;
+        }
+
         /** CHG-261: the structures to stamp (carried only, as live; nothing in the walk reads them). */
         public Inputs withLoopStructures(Function<String, CplmLoopStructure> structures) {
             this.loopStructures = structures == null ? id -> null : structures;
@@ -138,7 +159,8 @@ public final class RecalcWalk {
             s.peerOfLoopId = null;
             s.configuredPeers = in.configuredPeers;                     // the peer fan-out stamps the registry's list
             s.relationshipRevision = in.relationshipRevision;
-            s.loopStructure = ownStructure;                            // CHG-261: the live profile join stamps it
+            s.loopStructure = in.structureAt == null ? ownStructure     // CHG-261: the live profile join stamps it
+                    : in.structureAt.at(in.loopId, s.eventTsMs);         // CHG-344: the one valid at the sample's time
         }
         List<List<CplmNormalizedSample>> peers = new ArrayList<>();
         for (String peer : in.configuredPeers) {
@@ -146,11 +168,14 @@ public final class RecalcWalk {
             CplmLoopStructure peerStructure = in.loopStructures.apply(peer);
             for (CplmNormalizedSample s : memory(in.peers.get(peer), 0)) {
                 CplmNormalizedSample c = s.peerCopy(in.loopId);
-                c.loopStructure = peerStructure;                        // live: a peer copy carries the peer's structure
+                c.loopStructure = in.structureAt == null ? peerStructure // live: a peer copy carries the peer's structure
+                        : in.structureAt.at(peer, c.eventTsMs);
                 copies.add(c);
             }
             if (!copies.isEmpty()) peers.add(copies);
         }
+        List<CplmNormalizedSample> partnerCopies = partnerCopies(in);      // CHG-344
+        if (!partnerCopies.isEmpty()) peers.add(partnerCopies);
         // each live job resolves its own profile: the Long job's samples, the Condition job's, the fusion job's at the window end
         CplmLoopDynamicsProfile longProfile = in.profile.get();
         CplmLoopDynamicsProfile conditionProfile = in.profile.get();
@@ -203,6 +228,32 @@ public final class RecalcWalk {
             }
         }
         return own;
+    }
+
+    /**
+     * CHG-344 (Phase 4, item 4.3): the cascade partners' copies this loop's key would have held live - a partner sample at
+     * t is copied while the loop's structure at t names that partner (the live fan-out's routing, CHG-271), carrying the
+     * partner's own structure at t. Valid samples, time order, each (partner, timestamp) once; a partner that is also a
+     * configured peer is already copied as a peer (live sends one copy).
+     */
+    static List<CplmNormalizedSample> partnerCopies(Inputs in) {
+        List<CplmNormalizedSample> out = new ArrayList<>();
+        if (in.structureAt == null || in.partners.isEmpty()) return out;
+        for (Map.Entry<String, List<CplmNormalizedSample>> e : in.partners.entrySet()) {
+            String partner = e.getKey();
+            if (in.configuredPeers.contains(partner)) continue;
+            for (CplmNormalizedSample s : memory(e.getValue(), 0)) {
+                CplmLoopStructure mine = in.structureAt.at(in.loopId, s.eventTsMs);
+                String named = com.ams.flink.cplm.structure.PairEvaluator.partnerOf(
+                        com.ams.flink.cplm.structure.PairEvaluator.cascadeMembership(mine));
+                if (!partner.equals(named)) continue;
+                CplmNormalizedSample c = s.peerCopy(in.loopId);
+                c.loopStructure = in.structureAt.at(partner, s.eventTsMs);
+                out.add(c);
+            }
+        }
+        out.sort(Comparator.comparingLong(x -> x.eventTsMs));
+        return out;
     }
 
     /**

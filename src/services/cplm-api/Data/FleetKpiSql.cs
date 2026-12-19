@@ -37,7 +37,13 @@ public static class FleetKpiSql
                {a}.payload->'gates'->>'G3'                   AS {a}_g3_status,
                {a}.payload->'gates'->>'G4'                   AS {a}_g4_status,
                {a}.good_error_pct                            AS {a}_good_error_pct,
-               {a}.mae                                       AS {a}_mae
+               {a}.mae                                       AS {a}_mae,
+               -- CHG-340: the declared normal mode and the window's share in it (only loops that declare one carry them)
+               {a}.payload->>'normal_mode'                   AS {a}_normal_mode,
+               ({a}.payload->>'normal_mode_pct')::float8     AS {a}_normal_mode_pct,
+               -- CHG-341 / CHG-342: the cascade object of a cascade member, without its state timeline (not needed by a KPI)
+               CASE WHEN jsonb_typeof({a}.payload->'cascade') = 'object'
+                    THEN ({a}.payload->'cascade' - 'state_segments')::text END AS {a}_cascade
         """;
 
     public static readonly string Rows = $"""

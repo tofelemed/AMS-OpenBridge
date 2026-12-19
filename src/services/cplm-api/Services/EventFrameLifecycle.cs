@@ -9,6 +9,9 @@ public enum ResultClass
     Clear,
     /// <summary>The window could not be judged (EXCLUDED_*, INSUFFICIENT_DATA, no diagnosis).</summary>
     Unobservable,
+    /// <summary>CHG-343: EXCLUDED_COUNTED_ON_PARTNER - this loop's problem is counted on its cascade partner (one problem per
+    /// pair): an open episode of this loop closes (COUNTED_ON_PARTNER); never a standalone loop's verdict.</summary>
+    CountedOnPartner,
 }
 
 /// <summary>CHG-033: Escalate = an Extend whose severity band rose (LOW &lt; MEDIUM &lt; HIGH) - the material change an evidence capture is taken on.</summary>
@@ -37,7 +40,10 @@ public sealed record FrameState(
     string? CloseReason = null,
     /// <summary>CHG-034: a fault family seen instead of ours, not yet settled; it takes over after FamilyChangeWindows consecutive windows.</summary>
     string? CandidateFamily = null,
-    int CandidateWindows = 0);
+    int CandidateWindows = 0,
+    /// <summary>CHG-343: the cascade pair problem this episode is counted for (set from the verdicts that open / extend it);
+    /// null for every standalone episode.</summary>
+    PairStamp? Pair = null);
 
 /// <summary>What the lifecycle needs from one fused verdict.</summary>
 public sealed record GateVerdict(
@@ -56,7 +62,9 @@ public sealed record GateVerdict(
     string? CalculationVersion,
     string? DynamicsProfileVersion,
     /// <summary>CHG-033: the fused verdict's method runs (every gate); what a transition captures. Null on pre-v2.5 payloads.</summary>
-    IReadOnlyList<Guid>? MethodRunIds = null);
+    IReadOnlyList<Guid>? MethodRunIds = null,
+    /// <summary>CHG-343: set only when the verdict's cascade object has a pair problem counted on THIS loop.</summary>
+    PairStamp? Pair = null);
 
 public sealed record Transition(TransitionKind Kind, FrameState? Frame, string Reason, FrameState? Closed = null);
 
@@ -80,9 +88,13 @@ public static class EventFrameLifecycle
     /// support neither counts nor resets the candidate; only the episode's own family resets it.</summary>
     public const int FamilyChangeWindows = 3;
 
+    /// <summary>CHG-343: the close reason of an episode whose loop became the affected loop of a pair problem.</summary>
+    public const string CountedOnPartnerReason = "COUNTED_ON_PARTNER";
+
     public static ResultClass Classify(string? diagnosis)
     {
         if (string.IsNullOrWhiteSpace(diagnosis)) return ResultClass.Unobservable;
+        if (diagnosis == "EXCLUDED_COUNTED_ON_PARTNER") return ResultClass.CountedOnPartner;   // CHG-343
         if (diagnosis.StartsWith("EXCLUDED", StringComparison.Ordinal) || diagnosis == "INSUFFICIENT_DATA")
             return ResultClass.Unobservable;
         if (diagnosis is "INSUFFICIENT_EVIDENCE" or "NO_CALL") return ResultClass.Clear;
@@ -119,6 +131,10 @@ public static class EventFrameLifecycle
                     ResultRevision = v.ResultRevision,
                 }, "EVIDENCE_MISSING");
 
+            case ResultClass.CountedOnPartner:   // CHG-343: the problem now belongs to the partner's episode
+                if (open is null) return new Transition(TransitionKind.Ignore, null, "NO_OPEN_FRAME");
+                return new Transition(TransitionKind.Close, Close(open, v, CountedOnPartnerReason), CountedOnPartnerReason);
+
             case ResultClass.Clear:
             {
                 if (open is null) return new Transition(TransitionKind.Ignore, null, "NO_OPEN_FRAME");
@@ -150,10 +166,11 @@ public static class EventFrameLifecycle
                         return new Transition(TransitionKind.CloseAndOpen, Open(family, v), "FAMILY_CHANGED",
                             Closed: Close(open, v, "FAMILY_CHANGED"));
                     // the episode's own family alone may escalate or move its severity: a family not yet believed does neither
-                    var pending = Extend(open, v, peakEligible: false) with { CandidateFamily = family, CandidateWindows = held, Severity = open.Severity };
+                    var pending = Extend(open, v, peakEligible: false) with { CandidateFamily = family, CandidateWindows = held, Severity = open.Severity, Pair = open.Pair };
                     return new Transition(TransitionKind.Extend, pending, "FAMILY_CANDIDATE");
                 }
-                var extended = Extend(open, v, peakEligible: true) with { CandidateFamily = null, CandidateWindows = 0 };
+                // CHG-343: a verdict of the episode's own family that carries a pair problem stamps it; one without keeps the stamp
+                var extended = Extend(open, v, peakEligible: true) with { CandidateFamily = null, CandidateWindows = 0, Pair = v.Pair ?? open.Pair };
                 return new Transition(kind, extended, kind == TransitionKind.Escalate ? "ESCALATED" : "EXTENDED");
             }
         }
@@ -161,7 +178,7 @@ public static class EventFrameLifecycle
 
     private static FrameState Open(string family, GateVerdict v) => new(
         family, v.WindowEnd, null, v.Diagnosis!, v.Confidence, v.Diagnosis, v.Confidence, v.Severity, 1,
-        "OBSERVED", "OPEN", Math.Max(0, v.QualifiedSupportMs), v.WindowEnd, v.ResultRevision);
+        "OBSERVED", "OPEN", Math.Max(0, v.QualifiedSupportMs), v.WindowEnd, v.ResultRevision, Pair: v.Pair);
 
     private static FrameState Close(FrameState open, GateVerdict v, string reason) => open with
     {

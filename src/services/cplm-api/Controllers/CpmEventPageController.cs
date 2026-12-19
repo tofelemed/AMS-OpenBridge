@@ -61,7 +61,8 @@ public sealed class CpmEventPageController : ControllerBase
         await using var conn = await _dataSource.OpenConnectionAsync(ct);
         var counts = (IDictionary<string, object>)await conn.QueryFirstAsync(EventPageSql.Counts(), args);
         var total = Convert.ToInt32(counts[state]);
-        var events = (await conn.QueryAsync(EventPageSql.Page(state, order), args)).ToList();
+        // CHG-343: a cascade pair episode gets its `pair` object; every other row is served as before
+        var events = (await conn.QueryAsync(EventPageSql.Page(state, order), args)).Select(r => EventPairRows.Shape(r, Blank(loopId))).ToList();
 
         return Ok(new
         {
@@ -80,7 +81,7 @@ public sealed class CpmEventPageController : ControllerBase
     {
         await using var conn = await _dataSource.OpenConnectionAsync(ct);
         var row = await conn.QueryFirstOrDefaultAsync(EventPageSql.ById, new { id });
-        return row is null ? NotFound(new { error = "EVENT_NOT_FOUND", id }) : Ok(row);
+        return row is null ? NotFound(new { error = "EVENT_NOT_FOUND", id }) : Ok(EventPairRows.Shape(row, null));   // CHG-343
     }
 
     private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();

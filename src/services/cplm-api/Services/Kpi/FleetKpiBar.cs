@@ -17,8 +17,13 @@ public static class FleetKpiBar
         ("bar-not-assessable", "not-assessable", "Not assessable", "The fresh window could not be judged, and the loop is not in manual or at a limit"),
         ("bar-stale", "stale", "Stale", "The newest result is too old to count"),
         ("bar-never-evaluated", "never-evaluated", "Never evaluated", "No result yet"),
+        // CHG-342 (loop types Phase 4): drawn only when a loop in the scope has it
+        (CountedKey, FleetKpiCascade.CountedKey, "Counted on partner", "A cascade member whose problem is counted once, on its partner loop"),
         ("bar-review", "symptom", "Needs review", "A weak symptom, or no fault but a performance criterion is not met"),
     };
+
+    /// <summary>CHG-342: the bar state of a loop counted on its partner (EXCLUDED_COUNTED_ON_PARTNER).</summary>
+    public const string CountedKey = "bar-counted-on-partner";
 
     /// <summary>The one state of a loop. Order matters: age first, then findings, then the two operating conditions.</summary>
     public static string StateOf(KpiLoop l)
@@ -35,6 +40,7 @@ public static class FleetKpiBar
                 _ => "bar-review",
             };
         }
+        if (l.Outcome == KpiOutcome.CountedOnPartner) return CountedKey;   // CHG-342: never a standalone loop's state
         // Before Not assessable: the engine excludes a manual loop from judgement, so that is where these loops would otherwise sit
         if (l.InManualMode) return "bar-manual";
         if (l.Saturated) return "bar-saturated";
@@ -45,7 +51,8 @@ public static class FleetKpiBar
     public static IReadOnlyList<KpiFigure> Figures(IReadOnlyList<KpiLoop> loops, KpiThresholds t)
     {
         var counts = loops.GroupBy(StateOf).ToDictionary(g => g.Key, g => g.Count());
-        return States.Select(s => new KpiFigure(s.Key, s.Label, counts.GetValueOrDefault(s.Key), loops.Count, "monitored loops", s.Rule)).ToList();
+        return States.Where(s => s.Key != CountedKey || counts.GetValueOrDefault(s.Key) > 0)   // CHG-342: a new segment only when used
+            .Select(s => new KpiFigure(s.Key, s.Label, counts.GetValueOrDefault(s.Key), loops.Count, "monitored loops", s.Rule)).ToList();
     }
 
     /// <summary>A key GET loops accepts: every card and drill-down key, and every bar state.</summary>

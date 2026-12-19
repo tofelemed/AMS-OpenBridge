@@ -10,6 +10,7 @@ and `prod_decision.md` entries at release time.
 | 1 | Run `scripts/cpm-26-control-structures.sql` **before** swapping cplm-api (rollback: `cpm-26-control-structures.rollback.sql`) | Phase 1 |
 | 2 | Run `scripts/cpm-27-instruments.sql` **before** swapping cplm-api (rollback: `cpm-27-instruments.rollback.sql`); it prints cpm-27 OK with tables 5 of 5 and both link constraints | H1 |
 | 2b | Run `scripts/cpm-28-cascade-response.sql` **before** swapping cplm-api (rollback: `cpm-28-cascade-response.rollback.sql`); it creates `analytics.cascade_response_pair` (empty) | Phase 3 |
+| 2c | Run `scripts/cpm-30-loop-types-phase4.sql` **before** swapping cplm-api (rollback: `cpm-30-loop-types-phase4.rollback.sql`); it prints cpm-30 OK with 4 of 4, 5 of 5 and the affected index | Phase 4 |
 | 3 | Swap cplm-api and ingestion-service (PRM adapter); nothing subscribes to PRM until step 6 | Phase 1, H1 |
 | 4 | **Bulk re-publish evidence for all loops**, so typed links, `cplm.loop.structure` and the B3 value reach the engine at once | Phase 1 |
 | 5 | Swap the Flink jar: stop the Long and Fusion jobs **with a savepoint**, start them from it (no state change needs a fresh start) | Phase 2 |
@@ -42,7 +43,7 @@ and `prod_decision.md` entries at release time.
 | Standalone loops (P2) | Byte-identical results (verdicts, gates, hashes, run ids); proven by the frozen Long and Fusion digests and the parity test |
 | Cascade response (P3) | Confirmed cascade members only: the master's response is modelled against the slave set point (its own OP, path SLAVE_SP_TO_PV) and captured only while the cascade is closed (censor CASCADE_NOT_CLOSED when it opens); the slave is also captured in CAS / RCAS and a set-point step there is CASCADE_SP_STEP; every such event carries a `cascade` object with both loops' modes at start and end |
 | Speed ratio (P3) | From the two response models (outer / inner effective time); NOT_RESOLVABLE when a model is faster than 3 sample intervals (lower bound recorded); stored per pair in `analytics.cascade_response_pair` (RESPONSE retention, newest per structure kept) and put on both members' structure envelope; the Long job uses it when resolved, else the Phase 2 integral-time proxy with the model state shown |
-| Recalculation (P3) | Response recalculation of a cascade master gives no outer events and no pair record (no partner history until Phase 4.3); slave events are recalculated with the partner mode UNKNOWN |
+| Recalculation (P3) | Response recalculation of a cascade master gives no outer events and no pair record (no partner history until Phase 4.3); slave events are recalculated with the partner mode UNKNOWN. **Superseded by Phase 4 (CHG-346)**: the partner's samples are replayed |
 | Standalone loops (P3) | Byte-identical System Response output (events, ids, run ids, hashes, models, evidence), live and replay; proven by frozen digests recorded on the Phase 2 code |
 
 ## Changes so far
@@ -348,3 +349,76 @@ run was killed by the out-of-memory killer while in them.
 - Envelope round trip: a pair record changes both members' `cplm.loop.structure` `speedRatio`, and the next Long window's
   pair assessment shows `speed_ratio_basis: MODEL`
 - Load: Response job state per cascade member (`PartnerTrack` <= 64 samples) and the extra peer copy per member sample
+
+## Phase 4: KPIs, events, recalculation, replay (CHG-340..354)
+
+Design: [loop-types-phase4-design.md](loop-types-phase4-design.md) (API shapes for Phase 6B in its section 6). Branch
+`feat/loop-types-p4` (from a94e7eab). Images: cplm-api, Flink jar. SQL: `78_cplm_loop_types_phase4.sql` /
+`scripts/cpm-30-loop-types-phase4.sql` (+ rollback; also in `migration/schema/03-traverse_cplm.sql`). No new Kafka
+topic, Flink job, operator uid or consumer group; no Flink state change. No UI change (Phase 6B).
+
+| CHG | What | Services |
+|---|---|---|
+| CHG-340 | KPI "in normal mode" by the loop's own declared normal mode (AUT rule kept for loops without one); role exclusions WAITING_FOR_SLAVE / BYPASSED / NOT_CONTROLLING as own "not assessable" reasons; KPI rule version 3 | cplm-api |
+| CHG-341 | New KPI "Cascade open": once per cascade (slave row), closed share of known time < 0.95 (`Cpm:Kpi:CascadeClosedMin`); daily columns; drill-down with the closed-of-known value | cplm-api, SQL 78 / cpm-30 |
+| CHG-342 | One problem per pair in every KPI count: a loop marked EXCLUDED_COUNTED_ON_PARTNER is assessed, counted on the partner (bar segment, figure, `assessed.countedOnPartner`) | cplm-api |
+| CHG-343 | Pair events: cause loop, affected loops, partner, structure on the event frame; one frame per pair problem (close reason COUNTED_ON_PARTNER); a loop's list also shows pair frames where it is affected | cplm-api, SQL 78 / cpm-30 |
+| CHG-344 | Recalculation (backfill) stamps each sample with the structure valid at its time and adds the partner's historian samples as the live fan-out did - recalculated windows equal live ones | Flink jar |
+| CHG-345 | Structure periods (max(valid_from, confirmed_at) .. valid_to; speed-ratio cuts) sent with every recalculation (`--structures-b64`, `--context-loops-b64`) and on-demand request (`structures`, `context_loops`) | cplm-api |
+| CHG-346 | System Response recalculation with the partner's samples: masters get their outer events back, slaves the partner's mode | Flink jar |
+| CHG-347 | On-demand evaluation (Window Inspector) and historical replay / rebuild judge a cascade member with the partner's samples and the structure of the time | Flink jar |
+| CHG-348 | Pair record `state_segments` (runs of closed / open / unknown, at most 288) | Flink jar |
+| CHG-349 | `GET /api/v1/cpm/loops/{loopId}/windows/cascade` (structure valid then, partner's window, state segments) | cplm-api |
+| CHG-350 | Role, partner, cascade state and cause in the gate matrix and exports | cplm-api |
+| CHG-351..354 | Reserved for lab fixes | - |
+
+### Phase 4 at the plant
+
+| Step | Detail |
+|---|---|
+| SQL | `cpm-30-loop-types-phase4.sql` **before** the cplm-api swap (online, idempotent, `lock_timeout` 10 s, index built CONCURRENTLY); prints `cpm-30 OK \| kpi_daily cascade columns: 4 of 4 \| event_frames pair columns: 5 of 5 \| affected index: idx_cplm_event_frames_affected`. cplm-api re-creates the event-frame columns at start-up but not the KPI daily columns. Rollback: roll cplm-api back first, then `cpm-30-loop-types-phase4.rollback.sql` |
+| Swap | cplm-api and the Flink jar. Long / Fusion: stop with savepoint, start from it (no state change). Response: fresh as always. Backfill / replay / on-demand jobs pick up the new jar at their next submission |
+| After | The KPI daily job re-stores the kept days once (rule version 3: up to 14 days x 2 window kinds) on its next pass - expect one longer pass. Run one gap backfill over a confirmed cascade and compare a recalculated window with the live one (`GET loops/{id}/windows/cascade` for both loops) |
+| Check | `GET fleet/kpis` shows `cascade-open` only when the scope has a measured cascade; standalone KPI counts unchanged (compare a scope with no cascade before / after the swap); events of a cascade pair appear once with `pair.thisLoopRole` |
+| Rollback | previous cplm-api and jar (Long / Fusion from the pre-swap savepoint), then the rollback SQL. Stored results keep `state_segments` on their pair records (ignored by the old code) |
+
+### Behaviour to record in prod_decision.md (Phase 4)
+
+| Item | Decision |
+|---|---|
+| Normal mode KPI | a loop with a declared normal mode is "in normal mode" by that mode (slave CAS, master AUT); others keep the AUT rule |
+| Cascade open KPI | counted once per cascade on the slave row; open = closed < 95 % of the known time (unknown time left out); setting `Cpm:Kpi:CascadeClosedMin` |
+| One problem per pair | the engine's attribution is the only source; the other loop is assessed and shown "counted on partner", never counted twice |
+| Pair events | one frame per pair problem, on the counted loop; cause loop and affected loops stored; the affected loop's list shows it too |
+| Structure in recalculation | in force from max(valid_from, confirmed_at) to valid_to (retired without valid_to: retired_at); members, normal mode and engineering scales as they are now (no history) |
+| Partner data in recalculation | the partner's historian samples, while the loop's structure named that partner (Long) / while the partner's structure named the loop (Response) - as live |
+| On-demand / replay | pair context only when cplm-api sends structures; the result is not claimed equal to live (own window grid) |
+| Evidence reconstruction | not extended (stored results already carry the pair record) |
+| Standalone loops | KPIs, events, recalculated rows and response events unchanged |
+
+### Tests run on the build machine (Phase 4), 19 Dec 2026
+
+Targeted only. Flink: Docker `maven:3.9-eclipse-temurin-11`, `-Dtest=<list>`, `-Xmx900m`, under the shared Maven lock;
+cplm-api: dotnet `--filter`.
+
+| Run | Classes | Result |
+|---|---|---|
+| Flink, new Phase 4 tests | `LoopTypesPhase4RecalcParityTest` 2 (cascade pair, structure confirmed 18 h into the data: every 12 h / 24 h recalculated row equals the live row through all live operators - state, gates, cause, pair record and state segments - but for the lineage; a recalculation that takes the structure from the range start differs; a standalone loop gets no pair inputs), `LoopTypesPhase4ResponseParityTest` 2 (master outer events and slave events of the response recalculation with the partner equal the live Response job's, but for lineage and emitted_at_ms; without the partner the master's events differ; standalone replay unchanged by the new overload), `StructureTimelineTest` 5 (periods, registry fallback with validFrom, bad input, pair context copies / record / state segments round trip), `OnDemandPairTest` 2 (request `structures` / `context_loops`, partner read from the context device, pair record with segments; no structures = the old result) | 11 run, 0 failures (first run: 2 test-code faults - a `StringBuilder.append(JsonNode)` overload and the by-design `emitted_at_ms` - fixed, re-run green) |
+| Flink, frozen digests and regression | `LongMarkCalculatorTest` 2, `FusionStepTest` 2, `LoopTypesPhase2ParityTest` 4, `LoopTypesPhase3ParityTest` 2 (digests `74fbb103...`, `33d38123...`, `45ce19af...` unchanged), `H2WatchParityTest` 3, `PairEvaluatorTest` 9, `CascadeFusionTest` 8, `CascadeResponseLiveTest` 4, `OnDemandEvaluationTest` 4, `EvaluationRequestTest` 6, `CplmHistoricalReplayJobTest` 5 | 49 run, 0 failures |
+| cplm-api | `LoopTypesP4KpiTests`, `LoopTypesP4EventTests`, `StructureTimelineTests` | 37 / 37 passed; regression over the touched areas: 73 / 73 passed in classes without a database |
+
+Not run here (each takes over an hour on the loaded build machine; they cover standalone loops, which the new code leaves
+on the old path when no structure is listed): `CplmBackfillRecalcJobTest`, `RecalcPeerReuseTest`, `RecalcResponseTest`,
+`RecalcResponseWindowTest`, `RecalcEvidenceTest`.
+
+### Pending the lab (Phase 4)
+
+| Test | Expect |
+|---|---|
+| `cpm-30`: apply, re-apply, rollback, apply (as postgres) | `cpm-30 OK`, 4 of 4, 5 of 5, affected index |
+| cplm-api DB tests `LoopTypesP4DbTests` (2) and the DB-bound KPI / event classes (`FleetKpiDailyTests`, `FleetKpiEndpointTests`, `KpiConsistencyTests`; 62 tests that need `CPLM_TEST_DB`) | pass on the lab database (port 5436) |
+| Gap backfill over a confirmed lab cascade | recalculated windows of both members equal the live rows (compare `GET loops/{id}/windows/cascade` before / after); master response events recalculated with path SLAVE_SP_TO_PV |
+| Window Inspector / historical replay of a cascade member | pair record with `state_segments`; the partner read from its own device |
+| KPI pages over a scope with a cascade | `cascade-open` figure and drill-down; counted-on-partner loop assessed, not "not assessable"; standalone scope unchanged |
+| Loop Events | a pair problem appears once, found from both loops, `thisLoopRole` CAUSE / AFFECTED |
+| KPI daily re-store | one longer daily pass after the swap (rule version 3), no error |

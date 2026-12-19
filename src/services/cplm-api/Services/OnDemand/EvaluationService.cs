@@ -20,14 +20,19 @@ public sealed class EvaluationService
     private readonly EvaluationOptions _options;
     private readonly IotDbWriteOptions _iotdb;
     private readonly ILogger<EvaluationService> _logger;
+    private readonly Func<string, EvaluationWindow, Func<string, string>, CancellationToken, Task<Structures.StructureTimelineInputs>>? _structures;
 
     public EvaluationService([FromKeyedServices("cplm")] NpgsqlDataSource db, IEvaluationRequestPublisher publisher,
         IOptions<EvaluationOptions> options, IOptions<IotDbWriteOptions> iotdb, ILogger<EvaluationService> logger)
-        : this(new EvaluationRunStore(db), publisher, options.Value, iotdb.Value, logger) { }
+        : this(new EvaluationRunStore(db), publisher, options.Value, iotdb.Value, logger,
+            (loopId, w, device, ct) => Structures.StructureTimelineReader.ReadAsync(db, new[] { loopId }, w.FromMs, w.ToMs, device, ct)) { }
 
+    /// <param name="structures">CHG-345: the structure timeline of a loop over a window (null = none: tests without a database).</param>
     public EvaluationService(EvaluationRunStore runs, IEvaluationRequestPublisher publisher, EvaluationOptions options,
-        IotDbWriteOptions iotdb, ILogger<EvaluationService> logger)
+        IotDbWriteOptions iotdb, ILogger<EvaluationService> logger,
+        Func<string, EvaluationWindow, Func<string, string>, CancellationToken, Task<Structures.StructureTimelineInputs>>? structures = null)
     {
+        _structures = structures;
         _runs = runs;
         _publisher = publisher;
         _options = options;
@@ -69,9 +74,11 @@ public sealed class EvaluationService
         {
             // the bundle the live run of this window carried, so the evaluation has the live run's identity (3C.1)
             var bundle = await _runs.LiveBundleAsync(loop.LoopId, window.ToMs, ct);
+            // CHG-345: a cascade member's structure over [from, to) and its partner as context (none for a standalone loop)
+            var structures = _structures is null ? null : await _structures(loop.LoopId, window, DeviceOf, ct);
             request = new EvaluationRequest(id, loop.LoopId, loop.Site ?? "", string.IsNullOrWhiteSpace(loop.LoopType) ? null : loop.LoopType,
                 window, device, loop.StepTestApproved, loop.Links.Count > 0, bundle?.Hash, bundle?.PropertiesB64,
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), structures);
             await _publisher.PublishAsync(request, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

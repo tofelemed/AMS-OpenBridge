@@ -56,7 +56,7 @@ public sealed partial class CplmRecomputeService
     /// </summary>
     internal static string BackfillArgs(BackfillRecalcSegment segment, Guid analysisRunId, string brokers, string? historianPrefix, int parallelism,
         BackfillEvidenceClock evidence, IReadOnlyList<string>? fuseWindowKinds = null, bool evidenceEnabled = true, int seriesCache = 4,
-        long? gapFromMs = null, long? gapToMs = null)
+        long? gapFromMs = null, long? gapToMs = null, Structures.StructureTimelineInputs? structures = null)
     {
         var args = new List<string>
         {
@@ -91,6 +91,8 @@ public sealed partial class CplmRecomputeService
         // change has none recorded and sends none (the job then replays everything, as before).
         if (gapFromMs is { } gf && gapToMs is { } gt) args.AddRange(new[] { "--gap-from-ms", Num(gf), "--gap-to-ms", Num(gt) });
         args.AddRange(new[] { "--parallelism", parallelism.ToString(CultureInfo.InvariantCulture), "--brokers", brokers });
+        // CHG-345: the cascade members' structure over the part's range and the partners to read; left out for standalone loops
+        args.AddRange(StructureArgs(structures));
         return string.Join(' ', args);
     }
 

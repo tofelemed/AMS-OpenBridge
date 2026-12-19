@@ -107,6 +107,20 @@ public final class LivePathRig implements AutoCloseable {
         }
     }
 
+    /**
+     * CHG-344 test support: a control record (registry envelope, gate-config record) arriving mid-stream - every control
+     * stream sees it before the next tuple, as when the registry confirms a structure while the data flows.
+     */
+    public void control(String record) throws Exception {
+        longProfiles.processBroadcastElement(record, 0L);
+        fanout.processBroadcastElement(record, 0L);
+        conditionProfiles.processBroadcastElement(record, 0L);
+        fusionProfiles.processBroadcastElement(record, 0L);
+        requireAcks(longProfiles);
+        requireAcks(conditionProfiles);
+        requireAcks(fusionProfiles);
+    }
+
     /** One live tuple (the samples topic's JSON) through the Long and Condition jobs, the clock moved to its time. */
     public void tuple(String json) throws Exception {
         CplmNormalizedSample s = CplmNormalizedSample.fromJson(json);

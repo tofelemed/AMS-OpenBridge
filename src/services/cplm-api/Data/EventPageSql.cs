@@ -15,14 +15,15 @@ public static class EventPageSql
     public static readonly string[] Filters =
         { "all", "open", "unobservable", "unacknowledged", "acknowledged", "shelved", "shelfExpired", "closed" };
 
+    /// <summary>CHG-343: the pair columns ride at the end under pair_* aliases; EventPairRows.Shape folds them into `pair`.</summary>
     public const string Columns = """
         e.id, e.loop_id, e.window_kind, e.family, e.opened_at, e.closed_at,
         e.peak_diagnosis, e.peak_confidence, e.last_diagnosis, e.last_confidence,
         e.severity, e.window_count, e.ack_state, e.acked_by, e.acked_at,
         e.shelve_until, e.note, e.calculation_version, e.dynamics_profile_version,
         e.availability_state, e.condition_state, e.result_revision, e.qualified_support_ms, e.close_reason,
-        e.shelf_state, e.shelved_by, e.shelved_at, e.shelve_reason, e.support_until
-        """;
+        e.shelf_state, e.shelved_by, e.shelved_at, e.shelve_reason, e.support_until,
+        """ + EventPairRows.Columns;
 
     private const string Closed = "(e.condition_state = 'CLOSED' OR e.closed_at IS NOT NULL)";
     private const string Shelf = "(CASE WHEN e.shelf_state = 'NONE' AND e.ack_state = 'SHELVED' THEN 'SHELVED' ELSE e.shelf_state END)";
@@ -42,9 +43,10 @@ public static class EventPageSql
         _ => "TRUE",
     };
 
-    /// <summary>Loop, plant scope and free text — the part every tab count shares.</summary>
-    public const string Scope = """
-        (@loopId::text IS NULL OR lower(e.loop_id) = lower(@loopId))
+    /// <summary>Loop, plant scope and free text — the part every tab count shares. CHG-343: a loop's episodes include the
+    /// cascade pair episodes it is the affected loop of (one row per pair problem, on the loop it is counted on).</summary>
+    public static readonly string Scope = $"""
+        (@loopId::text IS NULL OR lower(e.loop_id) = lower(@loopId) OR {EventPairRows.AffectedBy("e.")})
         AND (@site::text IS NULL OR r.site = @site)
         AND (@area::text IS NULL OR r.area = @area)
         AND (@unit::text IS NULL OR r.unit = @unit)

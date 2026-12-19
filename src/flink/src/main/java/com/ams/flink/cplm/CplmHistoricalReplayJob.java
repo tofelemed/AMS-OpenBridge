@@ -194,7 +194,12 @@ public final class CplmHistoricalReplayJob {
                 .keyBy(sample -> sample.loopId)
                 .window(TumblingEventTimeWindows.of(Time.hours(24), Time.milliseconds(windowOffsetMs)))
                 .process(new HistoricalWindowFunction(replayId, hasStepTest, hasPeerLinks, parameterUpdates, bundle)
-                        .withHealthRecords(CplmParameterUpdateReader.readDeviceIntervals(brokers)))   // CHG-306 (H2.5)
+                        .withHealthRecords(CplmParameterUpdateReader.readDeviceIntervals(brokers))    // CHG-306 (H2.5)
+                        .withPairs("iotdb".equalsIgnoreCase(sourceKind) ? com.ams.flink.cplm.replay.ReplayPairSource.fromArgs(   // CHG-347
+                                params.get("structures-b64", null), params.get("context-loops-b64", null),
+                                historianDevice(params, System.getenv(), loopId),
+                                new com.ams.flink.cplm.ondemand.EvaluationSources.IotDbHistorian(iotdbHost, iotdbPort, iotdbUser, iotdbPassword))
+                                : null))
                 .name("cplm-historical-native-formula")
                 .uid("cplm-historical-native-formula")
                 // CHG-232: the quality flag is the window function's (only over assumed rows), not every historian run's
@@ -378,6 +383,14 @@ public final class CplmHistoricalReplayJob {
             return this;
         }
 
+        /** CHG-347 (Phase 4, 4.4): the cascade context source; null = none (the windows as before Phase 4). */
+        private com.ams.flink.cplm.replay.ReplayPairSource pairs;
+
+        HistoricalWindowFunction withPairs(com.ams.flink.cplm.replay.ReplayPairSource pairs) {
+            this.pairs = pairs;
+            return this;
+        }
+
         HistoricalWindowFunction(String replayId, boolean hasStepTest, boolean hasPeerLinks) {
             this(replayId, hasStepTest, hasPeerLinks, new ArrayList<>(), null);
         }
@@ -401,7 +414,7 @@ public final class CplmHistoricalReplayJob {
                 String loopId,
                 Context context,
                 Iterable<CplmNormalizedSample> elements,
-                Collector<CplmGateResult> out) {
+                Collector<CplmGateResult> out) throws Exception {
             List<CplmNormalizedSample> samples = new ArrayList<>();
             for (CplmNormalizedSample sample : elements) {
                 if (sample != null
@@ -413,7 +426,8 @@ public final class CplmHistoricalReplayJob {
             if (!samples.isEmpty()) {
                 CplmGateResult result = WindowEvaluation.evaluate(samples, context.window().getStart(), context.window().getEnd(),
                         "24h", hasStepTest, hasPeerLinks, lookup, bundle,
-                        com.ams.flink.cplm.health.HealthHistory.timeline(loopId, lookup, devices)).fused;   // CHG-306
+                        com.ams.flink.cplm.health.HealthHistory.timeline(loopId, lookup, devices),   // CHG-306
+                        pairs == null ? null : pairs.context(loopId, context.window().getStart(), context.window().getEnd(), lookup)).fused;
                 stampQualityAssumption(result, samples);                 // CHG-232: only over rows without a stored quality
                 out.collect(result);
             }

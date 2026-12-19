@@ -1,5 +1,7 @@
 // KPI Phase 1 — the shapes behind the Overview KPIs (kpi_calculation_logic/KPI-LOGIC.md). One loop → one KpiLoop; every tile
 // count is a count of KpiLoop flags and every drill-down row is the same KpiLoop, so a count always equals its list.
+using System.Text.Json.Serialization;
+
 namespace Traverse.CplmApi.Services.Kpi;
 
 /// <summary>The thresholds of KPI-LOGIC.md section 6 (configurable: Cpm:Kpi:*; recorded in prod_decision.md).</summary>
@@ -10,7 +12,8 @@ public sealed record KpiThresholds(
     double G0CompletenessMin = 0.95,     // engine G0 default coverage minimum (reason text only)
     double G0BadQualityMax = 0.50,       // engine G0 default bad-quality maximum (reason text only)
     string WindowKind = "12h",           // CHG-089: 12 h by default, 24 h on request (?windowKind=) - the two fused windows
-    double ManualModeMin = 0.50)         // CHG-089: "in manual mode" = MANUAL ≥ half the window (user decision 2026-10-12)
+    double ManualModeMin = 0.50,         // CHG-089: "in manual mode" = MANUAL ≥ half the window (user decision 2026-10-12)
+    double CascadeClosedMin = 0.95)      // CHG-341: SME "95 % target, as for normal mode": closed < 95 % of the known time = open
 {
     /// <summary>CHG-089: the fused windows a KPI may be counted on (the engine's fusion.firesOn).</summary>
     public static readonly string[] Windows = { "12h", "24h" };
@@ -67,6 +70,49 @@ public sealed record KpiLoopRow
     public DateTimeOffset? ResultAt { get; init; }
     /// <summary>CHG-226: from when the engine's buffer covers again (coverage_from_ms of the newest row) while it refills; else null.</summary>
     public DateTimeOffset? UpdatingSince { get; init; }
+    /// <summary>CHG-340: the loop's declared normal mode (AUT / CAS / RCAS / MAN) and the window's share in it (0..1, null = not
+    /// measured), only for a loop that declares one. Left out of the stored daily inputs when null, so a standalone loop's
+    /// stored row is unchanged.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NormalMode { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? NormalModePct { get; init; }
+    /// <summary>CHG-342: the window's cascade object (cascade members only; null = not a cascade member, key left out).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KpiCascade? Cascade { get; init; }
+}
+
+/// <summary>CHG-341 / CHG-342: what the KPIs read from a fused verdict's `cascade` object (the engine's pair attribution, verbatim).
+/// Shares are fractions 0..1 of the window's samples.</summary>
+public sealed record KpiCascade
+{
+    public string? StructureId { get; init; }
+    public string? Role { get; init; }
+    public string? PartnerLoopId { get; init; }
+    public string? MasterLoopId { get; init; }
+    public string? SlaveLoopId { get; init; }
+    public string? DominantState { get; init; }
+    public double? ClosedShare { get; init; }
+    public double? UnknownShare { get; init; }
+    public bool? ProblemExists { get; init; }
+    public string? Cause { get; init; }
+    public string? CauseLoopId { get; init; }
+    public string? AffectedLoopId { get; init; }
+    public string? CountedOnLoopId { get; init; }
+    public string? OwnDiagnosis { get; init; }
+    public string? OwnExclusion { get; init; }
+
+    /// <summary>CLOSED / (1 - UNKNOWN): the closed share of the time the state was known; null when nothing was known.</summary>
+    [JsonIgnore]
+    public double? ClosedOfKnown => ClosedShare is { } c && Known > 0 ? c / Known : null;
+
+    /// <summary>1 - UNKNOWN: the share of the window in which the cascade state was known.</summary>
+    [JsonIgnore]
+    public double Known => 1.0 - (UnknownShare ?? 0.0);
+
+    /// <summary>1 - CLOSED - UNKNOWN (never below 0); null when CLOSED is unknown.</summary>
+    [JsonIgnore]
+    public double? OpenShare => ClosedShare is { } c ? Math.Max(0.0, 1.0 - c - (UnknownShare ?? 0.0)) : null;
 }
 
 /// <summary>Where a loop stands now — exactly one per monitored loop (they sum to the monitored count).</summary>
@@ -74,8 +120,10 @@ public enum KpiState { Assessed, NotAssessable, Stale, NeverEvaluated }
 
 /// <summary>What an assessed verdict says — exactly one per assessed loop.</summary>
 /// <remarks>NoFaultLimited: no fault identified, but out of normal mode, at an OP limit, below the good-error floor (G3)
-/// or with strong actuator activity (G4) — not "acceptable" (CHG-093).</remarks>
-public enum KpiOutcome { None, Acceptable, NoFaultLimited, Finding, SymptomOnly, Unrecognised }
+/// or with strong actuator activity (G4) — not "acceptable" (CHG-093).
+/// CHG-342: CountedOnPartner = EXCLUDED_COUNTED_ON_PARTNER, the affected loop of a pair problem the engine counted on its
+/// partner (one problem per pair): assessed, but never a finding, symptom or acceptable loop.</remarks>
+public enum KpiOutcome { None, Acceptable, NoFaultLimited, Finding, SymptomOnly, Unrecognised, CountedOnPartner }
 
 /// <summary>The classification of one loop, with every flag a tile counts.</summary>
 public sealed record KpiLoop(
@@ -95,7 +143,12 @@ public sealed record KpiLoop(
     bool InManualMode = false,
     // CHG-093 (SME review 2 #12): why a no-fault loop is not performing acceptably — OUT_OF_MODE, SATURATED,
     // G3_BELOW_FLOOR, G3_NOT_EVALUATED, G4_STRONG; empty when acceptable
-    IReadOnlyList<string>? LimitedBy = null);
+    IReadOnlyList<string>? LimitedBy = null,
+    // CHG-341: the loop's own cascade measurement (fresh, cascade object, some known time) and whether it was open (closed of the
+    // known time below CascadeClosedMin); CascadeCounted = this row is its cascade's one representative in the list (FleetKpiCascade)
+    bool CascadeMeasured = false,
+    bool CascadeOpen = false,
+    bool CascadeCounted = false);
 
 /// <summary>A KPI as the Overview shows it: count over a stated denominator, with its rule.</summary>
 public sealed record KpiFigure(string Key, string Label, int Count, int Denominator, string DenominatorLabel, string Rule);

@@ -77,9 +77,12 @@ public sealed class CpmEventsController : ControllerBase
                    -- v2.5 (1F): availability vs condition, support union, revision, close reason
                    availability_state, condition_state, result_revision, qualified_support_ms, close_reason,
                    -- CHG-032: the shelf is its own lifecycle, independent of the ack
-                   shelf_state, shelved_by, shelved_at, shelve_reason
-            FROM analytics.cplm_event_frames
-            WHERE (@loopId::text IS NULL OR lower(loop_id) = lower(@loopId))
+                   shelf_state, shelved_by, shelved_at, shelve_reason,
+                   -- CHG-343: the cascade pair problem (folded into `pair` by EventPairRows.Shape)
+                   {Traverse.CplmApi.Data.EventPairRows.Columns}
+            FROM analytics.cplm_event_frames e
+            -- CHG-343: a loop's episodes include the pair episodes it is the affected loop of
+            WHERE (@loopId::text IS NULL OR lower(loop_id) = lower(@loopId) OR {Traverse.CplmApi.Data.EventPairRows.AffectedBy("e.")})
               AND (NOT @openOnly OR closed_at IS NULL)
               AND (@from::timestamptz IS NULL OR opened_at >= @from::timestamptz)
               -- An active shelf is deliberately hidden until it expires; an expired
@@ -89,7 +92,7 @@ public sealed class CpmEventsController : ControllerBase
             LIMIT @limit
             """, new { loopId, openOnly, includeShelved, from, limit });
 
-        var events = rows.ToList();
+        var events = rows.Select(r => Traverse.CplmApi.Data.EventPairRows.Shape(r, string.IsNullOrWhiteSpace(loopId) ? null : loopId)).ToList();
         // `sort` echoes back so a caller can tell which order it actually got —
         // a truncated list means something different in each order.
         return Ok(new

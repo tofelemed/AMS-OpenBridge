@@ -58,6 +58,11 @@ public final class BoundedResponseReplay {
      * are the live ones with the partner's mode unknown on their stamp.
      */
     private com.ams.flink.cplm.response.cascade.CascadeResponseContext cascadeContext;
+    /**
+     * CHG-346 (loop types Phase 4, item 4.3): the partner's recent samples, as live keeps them from the partner fan-out;
+     * null until {@link #onPartner} is called (then a master's outer events and a slave's partner modes come back as live).
+     */
+    private com.ams.flink.cplm.response.cascade.PartnerTrack partnerTrack;
     /** Samples the capture ignored (a duplicate or late time) and captures reset after a poisoned state - live counts these too. */
     public long droppedSamples, captureResets;
     /** CHG-239 (3.7): closed events evaluated (G12 fits run). */
@@ -80,6 +85,15 @@ public final class BoundedResponseReplay {
         return this;
     }
 
+    /**
+     * CHG-346: one sample of the cascade partner, delivered before the own samples at or after its time (the live operator
+     * adds every partner copy to its track and judges nothing on it).
+     */
+    public void onPartner(CplmNormalizedSample partner) {
+        if (partnerTrack == null) partnerTrack = new com.ams.flink.cplm.response.cascade.PartnerTrack();
+        partnerTrack.add(partner);
+    }
+
     /** One sample, its {@code resolvedProfile} set as the live profile join sets it; the events it closed (usually none). */
     public List<Event> onSample(CplmNormalizedSample s) {
         ResponseCapture c = live.captureFor(s, capture);
@@ -93,7 +107,7 @@ public final class BoundedResponseReplay {
                 closedNow = com.ams.flink.cplm.response.cascade.CascadeResponseStep.unstamped(c.onSample(s, vpUsable));
             } else {
                 if (cascadeContext == null) cascadeContext = new com.ams.flink.cplm.response.cascade.CascadeResponseContext();
-                closedNow = com.ams.flink.cplm.response.cascade.CascadeResponseStep.onSample(c, s, vpUsable, null, cascadeContext, cfg);
+                closedNow = com.ams.flink.cplm.response.cascade.CascadeResponseStep.onSample(c, s, vpUsable, partnerTrack, cascadeContext, cfg);
                 if (cascadeContext.signature == null) cascadeContext = null;
             }
         } catch (IllegalArgumentException | IllegalStateException poisoned) {

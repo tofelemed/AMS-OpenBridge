@@ -53,7 +53,7 @@ public static class GateMatrixProjection
             });
         }
 
-        return new Dictionary<string, object?>
+        Dictionary<string, object?> matrix = new Dictionary<string, object?>
         {
             ["loopId"] = row.loop_id,
             ["windowKind"] = row.window_kind,
@@ -109,6 +109,9 @@ public static class GateMatrixProjection
                 computedAt = row.created_at
             }
         };
+        // CHG-350 (loop types Phase 4): cascade role / partner and the declared normal mode, only when the payload has them
+        GateMatrixCascade.AddTo(matrix, payload);
+        return matrix;
     }
 
     /// <summary>
@@ -185,7 +188,7 @@ public static class GateMatrixProjection
                 .Where(kv => SummaryMetrics.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value),
             ["computedAt"] = metaType.GetProperty("computedAt")!.GetValue(meta),
             ["jarSha256"] = metaType.GetProperty("jarSha256")!.GetValue(meta),
-        };
+        }.WithCascadeOf((Dictionary<string, object?>)full);   // CHG-350: the same keys as the full matrix, only when it has them
     }
 
     // ── fusion v2 ─────────────────────────────────────────────────────────

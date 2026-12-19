@@ -67,12 +67,19 @@ public final class OnDemandEvaluator {
     public static Outcome evaluate(EvaluationRequest r, List<CplmNormalizedSample> samples, CplmDynamicsParameterSetSupport.Lookup lookup,
                                    int maxCycles, String device, long nowMs,
                                    com.ams.flink.cplm.health.HealthTimeline health) throws Exception {
+        return evaluate(r, samples, lookup, maxCycles, device, nowMs, health, null);
+    }
+
+    /** CHG-347 (Phase 4, item 4.4): with the cascade context (null = none, evaluated exactly as before Phase 4). */
+    public static Outcome evaluate(EvaluationRequest r, List<CplmNormalizedSample> samples, CplmDynamicsParameterSetSupport.Lookup lookup,
+                                   int maxCycles, String device, long nowMs, com.ams.flink.cplm.health.HealthTimeline health,
+                                   com.ams.flink.cplm.structure.PairContext pair) throws Exception {
         BoundedBundle bundle = BoundedBundle.fromArgs(r.bundleHash, r.bundlePropertiesB64);
         List<CplmNormalizedSample> support = new ArrayList<>();
         for (CplmNormalizedSample s : samples) if (s != null && s.eventTsMs >= r.fromMs && s.eventTsMs < r.toMs) support.add(s);
         support.sort((a, b) -> Long.compare(a.eventTsMs, b.eventTsMs));
         WindowEvaluation ev = WindowEvaluation.evaluate(support, r.fromMs, r.toMs, r.windowKind,
-                r.hasStepTest, r.hasPeerLinks, lookup, bundle, health);
+                r.hasStepTest, r.hasPeerLinks, lookup, bundle, health, pair);
         String result = CplmHistoricalReplayJob.withLineage(ev.fused, r.analysisRunId, "iotdb:" + device,
                 PURPOSE, r.analysisRunId, true, CALCULATION_SOURCE);
 

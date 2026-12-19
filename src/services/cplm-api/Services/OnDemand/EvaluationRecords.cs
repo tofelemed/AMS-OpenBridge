@@ -11,11 +11,26 @@ namespace Traverse.CplmApi.Services.OnDemand;
 /// </summary>
 public sealed record EvaluationRequest(
     Guid AnalysisRunId, string LoopId, string Site, string? LoopType, EvaluationWindow Window, string? IotDbDevice,
-    bool HasStepTest, bool HasPeerLinks, string? BundleHash, string? BundlePropertiesB64, long RequestedAtMs)
+    bool HasStepTest, bool HasPeerLinks, string? BundleHash, string? BundlePropertiesB64, long RequestedAtMs,
+    Structures.StructureTimelineInputs? Structures = null)
 {
     public const string Schema = "cplm.evaluation.request.v1";
 
-    public string ToJson() => new JsonObject
+    /// <summary>CHG-345: a cascade member's request ends with "structures" [{loop_id, from_ms, to_ms, structure}] and, when a
+    /// partner must be read as context, "context_loops" [{loop_id, site, loop_type, iotdb_device, grid_seconds, asset_uuid}]
+    /// (JSON arrays, the shapes of --structures-b64 / --context-loops-b64); every other request is exactly as before.</summary>
+    public string ToJson()
+    {
+        var json = Base();
+        if (Structures is { IsEmpty: false } st)
+        {
+            json["structures"] = JsonNode.Parse(Traverse.CplmApi.Services.Structures.StructureTimeline.SegmentsJson(st.Segments));
+            if (st.ContextLoops.Count > 0) json["context_loops"] = JsonNode.Parse(Traverse.CplmApi.Services.Structures.StructureTimeline.ContextLoopsJson(st.ContextLoops));
+        }
+        return json.ToJsonString();
+    }
+
+    private JsonObject Base() => new JsonObject
     {
         ["schema"] = Schema,
         ["analysis_run_id"] = AnalysisRunId.ToString(),
@@ -32,7 +47,7 @@ public sealed record EvaluationRequest(
         ["bundle_hash"] = BundleHash,
         ["bundle_properties_b64"] = BundlePropertiesB64,
         ["requested_at_ms"] = RequestedAtMs,
-    }.ToJsonString();
+    };
 }
 
 /// <summary>CHG-102 5c — one record of the job's status topic (schema cplm.evaluation.status.v1, keyed by analysis_run_id).</summary>

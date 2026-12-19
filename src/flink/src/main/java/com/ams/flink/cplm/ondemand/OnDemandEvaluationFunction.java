@@ -153,7 +153,8 @@ public final class OnDemandEvaluationFunction extends KeyedProcessFunction<Strin
         try {
             java.util.Map<String, List<com.ams.flink.cplm.health.HealthInterval>> d = devices;
             o = OnDemandEvaluator.evaluate(r, samples, params, settings.maxCycles, device, clock.nowMs(),
-                    d == null ? null : com.ams.flink.cplm.health.HealthHistory.timeline(r.loopId, params, d));
+                    d == null ? null : com.ams.flink.cplm.health.HealthHistory.timeline(r.loopId, params, d),
+                    OnDemandPairs.context(r, params, historian, settings));          // CHG-347: null for a standalone loop
         } catch (Exception e) {
             fail(out, r, "EVALUATION_FAILED: " + message(e), samples.size(), t0);
             return;

@@ -38,6 +38,33 @@ public static class FleetKpiDailySql
             @saturated, @manualModeMeasured, @inManualMode, @limitedBy, @inputs::jsonb, @ruleVersion, @computedAt)
         """;
 
+    /// <summary>CHG-341 (78_ / cpm-30): the same row with the loop's cascade measurement - its own (cascade_measured, cascade_open)
+    /// and the structure and role it was measured for, so a stored day picks each cascade's one counting row per scope on read
+    /// (FleetKpiCascade.Mark). NULL for a loop outside a cascade. Used once the four columns exist (<see cref="CascadeColumns"/>).</summary>
+    public const string InsertRowCascade = """
+        INSERT INTO analytics.cplm_kpi_daily (day, window_kind, loop_id, as_of, site, area, unit, state, reason, outcome, band,
+            family, diagnosis, window_end, age_seconds, fresh, normal_mode_measured, in_normal_mode, saturation_measured,
+            saturated, manual_mode_measured, in_manual_mode, limited_by, inputs, rule_version, computed_at,
+            cascade_measured, cascade_open, cascade_structure_id, cascade_role)
+        VALUES (@day::date, @windowKind, @loopId, @asOf, @site, @area, @unit, @state, @reason, @outcome, @band,
+            @family, @diagnosis, @windowEnd, @ageSeconds, @fresh, @normalModeMeasured, @inNormalMode, @saturationMeasured,
+            @saturated, @manualModeMeasured, @inManualMode, @limitedBy, @inputs::jsonb, @ruleVersion, @computedAt,
+            @cascadeMeasured, @cascadeOpen, @cascadeStructureId::uuid, @cascadeRole)
+        """;
+
+    /// <summary>CHG-341: how many of the four cascade columns exist (4 = 78_ / cpm-30 applied). Until then the job stores and reads
+    /// the day as before (a stored day then counts no cascade).</summary>
+    public const string CascadeColumns = """
+        SELECT count(*)::int FROM information_schema.columns
+        WHERE table_schema = 'analytics' AND table_name = 'cplm_kpi_daily'
+          AND column_name IN ('cascade_measured', 'cascade_open', 'cascade_structure_id', 'cascade_role')
+        """;
+
+    /// <summary>CHG-341: the cascade columns a stored-day read adds once they exist.</summary>
+    public const string CascadeSelect =
+        ",\n       d.cascade_measured AS CascadeMeasured, d.cascade_open AS CascadeOpen," +
+        "\n       d.cascade_structure_id::text AS CascadeStructureId, d.cascade_role AS CascadeRole";
+
     public const string UpsertRun = """
         INSERT INTO analytics.cplm_kpi_daily_run (day, window_kind, as_of, rule_version, loops, thresholds, computed_at)
         VALUES (@day::date, @windowKind, @asOf, @ruleVersion, @loops, @thresholds::jsonb, @computedAt)
@@ -52,21 +79,39 @@ public static class FleetKpiDailySql
         """;
 
     /// <summary>The classification columns only (no inputs): enough for FleetKpiClassifier.Figures over many days.</summary>
-    public const string Flags = """
+    public const string Flags = FlagsSelect + FlagsFrom;
+
+    /// <summary>CHG-341: <see cref="Flags"/> with the cascade columns.</summary>
+    public const string FlagsWithCascade = FlagsSelect + CascadeSelect + FlagsFrom;
+
+    private const string FlagsSelect = """
         SELECT d.day::text AS Day, d.loop_id AS LoopId, d.state, d.reason, d.outcome, d.band, d.family, d.age_seconds AS AgeSeconds,
                d.fresh, d.normal_mode_measured AS NormalModeMeasured, d.in_normal_mode AS InNormalMode,
                d.saturation_measured AS SaturationMeasured, d.saturated, d.manual_mode_measured AS ManualModeMeasured,
                d.in_manual_mode AS InManualMode
+        """;
+
+    private const string FlagsFrom = """
+
         FROM analytics.cplm_kpi_daily d
         WHERE d.window_kind = @windowKind AND d.day >= @from::date AND d.day <= @to::date
         """ + Scope;
 
     /// <summary>One stored day in full: the drill-down rows (inputs = the KpiLoopRow the classifier saw).</summary>
-    public const string Day = """
+    public const string Day = DaySelect + DayFrom;
+
+    /// <summary>CHG-341: <see cref="Day"/> with the cascade columns.</summary>
+    public const string DayWithCascade = DaySelect + CascadeSelect + DayFrom;
+
+    private const string DaySelect = """
         SELECT d.day::text AS Day, d.loop_id AS LoopId, d.state, d.reason, d.outcome, d.band, d.family, d.age_seconds AS AgeSeconds,
                d.fresh, d.normal_mode_measured AS NormalModeMeasured, d.in_normal_mode AS InNormalMode,
                d.saturation_measured AS SaturationMeasured, d.saturated, d.manual_mode_measured AS ManualModeMeasured,
                d.in_manual_mode AS InManualMode, d.limited_by AS LimitedBy, d.inputs::text AS Inputs
+        """;
+
+    private const string DayFrom = """
+
         FROM analytics.cplm_kpi_daily d
         WHERE d.window_kind = @windowKind AND d.day = @day::date
         """ + Scope + "\nORDER BY d.loop_id";
