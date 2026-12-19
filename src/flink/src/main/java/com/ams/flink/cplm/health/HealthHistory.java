@@ -110,12 +110,17 @@ public final class HealthHistory {
                 List<String> flags = new ArrayList<>(), affected = new ArrayList<>();
                 for (JsonNode f : d.path("flags")) flags.add(f.asText());
                 for (JsonNode v : d.path("affected_variable_ids")) affected.add(v.asText());
-                h.diagnostics.add(new HealthInterval.DiagnosticFlags(flags, affected, d.path("measurement_impact").asText("UNKNOWN")));
+                h.diagnostics.add(new HealthInterval.DiagnosticFlags(flags, affected, d.path("measurement_impact").asText("UNKNOWN"))
+                        .withText(d.path("native_code").asText(""), d.path("native_category").asText(""), d.path("message").asText("")));
             }
             h.noComm = i.path("no_comm").asBoolean(false);
             h.noCommSinceMs = i.path("no_comm_since_ms").isNumber() ? i.path("no_comm_since_ms").asLong() : null;
             h.changeOnly = i.path("change_only").asBoolean(false);
             h.producerId = i.path("producer_id").asText("");
+            h.observedAtMs = i.path("observed_at_ms").asLong(0);              // CHG-412
+            h.receivedAtMs = i.path("received_at_ms").asLong(0);
+            h.sourceId = i.path("source_id").asText("");
+            h.mappingVersion = i.path("mapping_version").asText("");
             return h.deviceId.isEmpty() ? null : h;
         } catch (Exception e) {
             return null;

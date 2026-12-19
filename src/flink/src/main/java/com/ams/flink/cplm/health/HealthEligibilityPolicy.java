@@ -16,13 +16,29 @@ public final class HealthEligibilityPolicy {
         /** For descriptive analyses (G3 style) where it differs; otherwise equal to eligibility. */
         public final String descriptive;
         public final String reason;
+        /**
+         * CHG-413 (R02 12.3 "multiple active conditions", H10): every condition that reaches the signal, worst first -
+         * {@link #reason} is only the worst; a second condition (an M beside an F, an S beside a C) is kept, never erased.
+         */
+        public final java.util.List<String> conditions;
 
         Result(String eligibility, String descriptive, String reason) {
+            this(eligibility, descriptive, reason, java.util.Collections.singletonList(reason));
+        }
+
+        Result(String eligibility, String descriptive, String reason, java.util.List<String> conditions) {
             this.eligibility = eligibility;
             this.descriptive = descriptive;
             this.reason = reason;
+            java.util.List<String> c = new java.util.ArrayList<>();
+            for (String x : conditions) if (x != null && !NOT_CONDITIONS.contains(x) && !c.contains(x)) c.add(x);
+            this.conditions = c;
         }
     }
+
+    /** Reasons that are not an active condition on the signal (nothing active, or a flag on another variable). */
+    static final java.util.Set<String> NOT_CONDITIONS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "NO_ACTIVE_DIAGNOSTIC", "FLAG_ON_INDEPENDENT_VARIABLE", "NO_BINDING"));
 
     private HealthEligibilityPolicy() {
     }
@@ -52,18 +68,24 @@ public final class HealthEligibilityPolicy {
         // CHG-300 (H2.1 fault 2): every diagnostic on its own, the worst wins - a whole-device failure is never cancelled
         // by a second diagnostic naming another variable. Flags of the state that no diagnostic carries hit the whole device.
         java.util.Set<String> carried = new java.util.HashSet<>();
-        Result worst = null;
+        java.util.List<Result> all = new java.util.ArrayList<>();
         for (HealthInterval.DiagnosticFlags d : i.diagnostics) {
             carried.addAll(d.flags);
-            worst = worse(worst, row(d.flags, d.affectedVariableIds, d.measurementImpact, true, signalId, variableId));
+            all.add(row(d.flags, d.affectedVariableIds, d.measurementImpact, true, signalId, variableId));
         }
         java.util.List<String> loose = new java.util.ArrayList<>();
         for (String f : i.activeFlags) if (!carried.contains(f)) loose.add(f);
         if (!loose.isEmpty()) {
-            worst = worse(worst, row(loose, java.util.Collections.emptyList(), i.measurementImpact, true, signalId, variableId));
+            all.add(row(loose, java.util.Collections.emptyList(), i.measurementImpact, true, signalId, variableId));
         }
-        if (!i.stateComplete) worst = worse(worst, new Result("LIMITED", "LIMITED", "STATE_INCOMPLETE"));
-        return worst;
+        if (!i.stateComplete) all.add(new Result("LIMITED", "LIMITED", "STATE_INCOMPLETE"));
+        Result worst = null;
+        for (Result r : all) worst = worse(worst, r);
+        // CHG-413: the worst decides the eligibility; every condition stays listed, worst first
+        all.sort((a, b) -> Integer.compare(rank(b), rank(a)));
+        java.util.List<String> conditions = new java.util.ArrayList<>();
+        for (Result r : all) conditions.addAll(r.conditions);
+        return new Result(worst.eligibility, worst.descriptive, worst.reason, conditions);
     }
 
     /**

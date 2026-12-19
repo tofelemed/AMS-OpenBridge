@@ -29,6 +29,15 @@ import java.util.Set;
  *       time as cplm-api's PrmStateRule orders them (a row older than the last real state changes nothing), and a
  *       comm-loss row (an incomplete snapshot) keeps the last real state with the "No comm" mark - it is never F and
  *       never hides a real state that follows it.</li>
+ *   <li>CHG-412 (R02 14.1, 15; H8): freshness is judged at EVENT time - an interval is VERIFIED when its verification
+ *       was within the freshness window at the interval's own start, and it turns STALE at {@code verified + window}
+ *       (that boundary, never the time the record happened to be processed). A record replayed or redelivered long after
+ *       it was verified therefore reads fresh for the span it really was fresh and STALE from its real expiry, at once -
+ *       never "stale because the replay runs today". A message that brings no newer verification (a retained or
+ *       re-delivered copy) never refreshes freshness. A repeated identical state with a newer verification keeps the
+ *       interval fresh (an unchanged value is not unobserved, T31). The live timer only decides WHEN silence is noticed
+ *       (wall clock); the boundary it writes is event time. Change-only producers (PRM) have no heartbeat: their
+ *       freshness is not verified (D12 pending) and their intervals say so ({@code change_only}).</li>
  * </ul>
  */
 public final class DeviceStateMachine implements Serializable {
@@ -101,6 +110,10 @@ public final class DeviceStateMachine implements Serializable {
         }
 
         HealthInterval next = build(o, nowMs);
+        // CHG-412 (T30): a copy that brings no newer verification (retained / redelivered) never refreshes freshness
+        if (current != null && o.verifiedAtMs > 0 && o.verifiedAtMs <= current.verifiedAtMs && sameStateIgnoringCollection(current, next)) {
+            return Collections.emptyList();
+        }
         if (!o.stateComplete && current != null) {
             // an incomplete state cannot clear anything: keep what was known, admit the impact is unknown
             next.activeFlags = new ArrayList<>(current.activeFlags);
@@ -118,7 +131,7 @@ public final class DeviceStateMachine implements Serializable {
             current.stateComplete = next.stateComplete;
             return Collections.emptyList();
         }
-        List<Transition> out = new ArrayList<>(2);
+        List<Transition> out = new ArrayList<>(3);
         if (current != null) {
             HealthInterval closed = current.copy();
             closed.toMs = Math.max(next.fromMs, closed.fromMs);
@@ -127,7 +140,28 @@ public final class DeviceStateMachine implements Serializable {
         }
         current = next;
         out.add(new Transition("OPEN", next.copy()));
+        out.addAll(expireIfDue(nowMs));                                     // CHG-412: an old record expires at its own boundary
         return out;
+    }
+
+    /** CHG-412: a VERIFIED interval whose verification already aged out closes at {@code verified + window} (event time). */
+    private List<Transition> expireIfDue(long nowMs) {
+        if (current == null || current.changeOnly || !"VERIFIED".equals(current.collectionState)) return Collections.emptyList();
+        if (current.verifiedAtMs <= 0 || nowMs - current.verifiedAtMs <= freshnessWindowMs()) return Collections.emptyList();
+        return boundaryTo("FRESHNESS_EXPIRED", "STALE", Math.max(staleFromMs(), current.fromMs));
+    }
+
+    /** CHG-412: the first instant the current verification is older than the window (age > window: R02 14.1 example). */
+    private long staleFromMs() {
+        return current.verifiedAtMs + freshnessWindowMs() + 1;
+    }
+
+    /** The same state apart from its collection state (VERIFIED / STALE): a refresh, not a change. */
+    static boolean sameStateIgnoringCollection(HealthInterval a, HealthInterval b) {
+        return a.activeFlags.equals(b.activeFlags)
+                && a.diagnosticIds.equals(b.diagnosticIds)
+                && a.affectedVariableIds.equals(b.affectedVariableIds)
+                && a.noComm == b.noComm;
     }
 
     /** The eligibility-relevant state: flags, collection, impact, health-state id, diagnostics, affected variables. */
@@ -189,8 +223,7 @@ public final class DeviceStateMachine implements Serializable {
         if (current == null || !"VERIFIED".equals(current.collectionState)) return Collections.emptyList();
         if (current.changeOnly) return Collections.emptyList();             // CHG-300: PRM sends changes only, no heartbeat
         if (nowMs - current.verifiedAtMs <= freshnessWindowMs()) return Collections.emptyList();
-        long boundary = current.verifiedAtMs + freshnessWindowMs();
-        return boundaryTo("FRESHNESS_EXPIRED", "STALE", Math.max(boundary, current.fromMs));
+        return boundaryTo("FRESHNESS_EXPIRED", "STALE", Math.max(staleFromMs(), current.fromMs));
     }
 
     /**
@@ -239,17 +272,24 @@ public final class DeviceStateMachine implements Serializable {
         i.fromObservationId = o.observationId;
         i.producerId = o.producerId == null ? "" : o.producerId;
         i.changeOnly = changeOnlyProducers.contains(i.producerId);
+        i.observedAtMs = o.observedAtMs;                                    // CHG-412: observation and receipt kept apart
+        i.receivedAtMs = o.receivedAtMs;
+        i.sourceId = o.sourceId == null ? "" : o.sourceId;
+        i.mappingVersion = o.mappingVersion == null ? "" : o.mappingVersion;
         Set<String> affected = new LinkedHashSet<>();
         for (HealthObservation.Diagnostic d : o.diagnostics) {
             i.diagnosticIds.add(d.diagnosticId);
             affected.addAll(d.affectedVariableIds);
             // CHG-300 (fault 2): each diagnostic keeps its own flags and variables (no flags = the state's flags)
             i.diagnostics.add(new HealthInterval.DiagnosticFlags(d.flags.isEmpty() ? i.activeFlags : d.flags,
-                    d.affectedVariableIds, d.measurementImpact == null || "UNKNOWN".equals(d.measurementImpact) ? i.measurementImpact : d.measurementImpact));
+                    d.affectedVariableIds, d.measurementImpact == null || "UNKNOWN".equals(d.measurementImpact) ? i.measurementImpact : d.measurementImpact)
+                    .withText(d.nativeCode, d.nativeCategory, d.message));       // CHG-411: the exact diagnostic kept
         }
         i.affectedVariableIds = new ArrayList<>(affected);
-        // freshness at apply time: a snapshot verified long before it was applied is stale, not a clear (NR-038)
-        boolean verifiedFresh = o.verifiedAtMs > 0 && nowMs - o.verifiedAtMs <= freshnessWindowMs();
+        // CHG-412 (H8): freshness at the interval's EVENT time - was the verification within the window when the state
+        // began? (NR-038 still holds: a snapshot verified long before its own observed time is stale, not a clear.) The
+        // expiry after that is written at verified + window by expireIfDue / onTimer, never at the processing time.
+        boolean verifiedFresh = o.verifiedAtMs > 0 && i.fromMs - o.verifiedAtMs <= freshnessWindowMs();
         String collection = o.collectionState == null ? "UNKNOWN" : o.collectionState;
         if ("VERIFIED".equals(collection) && !verifiedFresh && !i.changeOnly) collection = "STALE";
         if (o.verifiedAtMs <= 0 && !i.changeOnly) collection = "UNKNOWN";

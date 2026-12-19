@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
+ * CHG-410: in WATCH, the used PV's unusable / simulated time is excluded all the same ({@link HealthLanes#mandatory}).
+ *
  * CHG-302 / CHG-304 (H2.3, H2.4): which health a window is fused with - one rule for the live fusion job and every
  * bounded path (recalculation, replay, on-demand, evidence rebuild):
  * <ul>
@@ -45,7 +47,11 @@ public final class HealthFusion {
         if (t == null || !t.isH2()) return new Choice(HealthLanes.of(t == null ? new HashMap<>() : t.legacy()), null, false);
         HealthLanes w = HealthLanes.windowed(t, windowStartMs, windowEndMs);
         boolean enforce = t.enforcedAt(windowEndMs);
-        return new Choice(enforce ? w : HealthLanes.none(), w.configured() ? w : null, enforce);
+        if (enforce) return new Choice(w, w.configured() ? w : null, true);
+        // CHG-410 (R02 12.3): watch-only validates NEW policy; it never suspends the exclusion of unusable (F / BAD) or
+        // simulated (C) data on the PV the calculation uses - that part is applied in WATCH too
+        HealthLanes mandatory = HealthLanes.mandatory(w);
+        return new Choice(mandatory != null ? mandatory : HealthLanes.none(), w.configured() ? w : null, false);
     }
 
     /** The live step: the published outcome, and the HEALTH_EFFECT record when health changes (or would change) it. */

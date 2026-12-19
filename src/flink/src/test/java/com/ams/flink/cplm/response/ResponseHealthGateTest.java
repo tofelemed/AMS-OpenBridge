@@ -131,7 +131,7 @@ public class ResponseHealthGateTest {
             JsonNode n = M.readTree(j);
             if (n.path("health_exclusions").size() == 0) continue;
             censored++;
-            assertEquals("PV_TRANSMITTER_FUNCTION_CHECK:TT-1", n.path("health_exclusions").get(0).asText());
+            assertEquals("PV_FUNCTION_CHECK:TT-1", n.path("health_exclusions").get(0).asText());
             assertTrue("censored HEALTH_INELIGIBLE", j.contains("HEALTH_INELIGIBLE"));
             assertFalse("no model learned", "ACCEPTED".equals(n.path("model_state").asText()));
             assertFalse("no watch note under ENFORCE", n.has("health_watch_note"));
@@ -144,16 +144,21 @@ public class ResponseHealthGateTest {
         assertEquals(decisions(l.results), decisions(replay(pvFault(true, "C", FAULT_FROM, FAULT_TO))));
     }
 
+    /** A positioner fault is H2 policy: under WATCH only a note says the event would have been excluded. */
     @Test
     public void watchOnlyNotesWhatWouldBeExcluded() throws Exception {
-        LoopTypesPhase3ParityTest.Live l = live(pvFault(false, "F", FAULT_FROM, FAULT_TO));
+        LoopBindings lb = pvVp(false);
+        List<LoopHealthContextRecord> vpFault = list(lane(lb, 0, interval("TT-1", "OK", T0, null), T0),
+                lane(lb, 1, interval("ZV-1", "OK", T0, FAULT_FROM), T0), lane(lb, 1, interval("ZV-1", "F", FAULT_FROM, FAULT_TO), FAULT_FROM),
+                lane(lb, 1, interval("ZV-1", "OK", FAULT_TO, null), FAULT_TO));
+        LoopTypesPhase3ParityTest.Live l = live(vpFault);
         int noted = 0;
         for (String j : l.results) {
             JsonNode n = M.readTree(j);
             assertEquals(0, n.path("health_exclusions").size());
             if (n.has("health_watch_note")) {
                 noted++;
-                assertEquals("WOULD_EXCLUDE:PV_TRANSMITTER_FAILED:TT-1", n.path("health_watch_note").asText());
+                assertEquals("WOULD_EXCLUDE:POSITIONER_INVALID:ZV-1", n.path("health_watch_note").asText());
             }
         }
         assertEquals(1, noted);
@@ -161,10 +166,39 @@ public class ResponseHealthGateTest {
         assertEquals(LoopTypesPhase3ParityTest.LIVE_EVIDENCE_SHA256, LoopTypesPhase3ParityTest.digest(l.evidence));
     }
 
+    /**
+     * R02 12.3 (CHG-410, H4/H10): an F or a function check on the used PV keeps its event from teaching a model in WATCH
+     * too - watching validates new policy, it never lets unusable or simulated data teach a model.
+     */
     @Test
-    public void aShortFaultChangesNothingEvenEnforced() throws Exception {
+    public void watchOnlyStillCensorsAnEventOverAnUnusablePv() throws Exception {
+        LoopTypesPhase3ParityTest.Live base = live(new ArrayList<>());
+        for (String state : new String[]{"F", "C"}) {
+            LoopTypesPhase3ParityTest.Live l = live(pvFault(false, state, FAULT_FROM, FAULT_TO));
+            int censored = 0;
+            for (String j : l.results) {
+                JsonNode n = M.readTree(j);
+                if (n.path("health_exclusions").size() == 0) continue;
+                censored++;
+                assertEquals(("F".equals(state) ? "PV_MEASUREMENT_INVALID:" : "PV_FUNCTION_CHECK:") + "TT-1",
+                        n.path("health_exclusions").get(0).asText());
+                assertFalse("no model learned", "ACCEPTED".equals(n.path("model_state").asText()));
+            }
+            assertEquals(state, 1, censored);
+            assertEquals(LoopTypesPhase3ParityTest.digest(base.results.subList(0, 1)), LoopTypesPhase3ParityTest.digest(l.results.subList(0, 1)));
+            assertEquals(decisions(l.results), decisions(replay(pvFault(false, state, FAULT_FROM, FAULT_TO))));
+        }
+    }
+
+    /** CHG-414 (H10): no share rule - ten seconds of F on the used PV censor the event that holds them, and only it. */
+    @Test
+    public void aShortFaultOnThePvCensorsOnlyTheEventThatHoldsIt() throws Exception {
+        LoopTypesPhase3ParityTest.Live base = live(new ArrayList<>());
         LoopTypesPhase3ParityTest.Live l = live(pvFault(true, "F", FAULT_FROM, FAULT_FROM + 10_000L));
-        assertEquals(LoopTypesPhase3ParityTest.LIVE_RESULTS_SHA256, LoopTypesPhase3ParityTest.digest(l.results));
+        int censored = 0;
+        for (String j : l.results) if (M.readTree(j).path("health_exclusions").size() > 0) censored++;
+        assertEquals(1, censored);
+        assertEquals(LoopTypesPhase3ParityTest.digest(base.results.subList(0, 1)), LoopTypesPhase3ParityTest.digest(l.results.subList(0, 1)));
     }
 
     @Test
@@ -178,7 +212,7 @@ public class ResponseHealthGateTest {
         ResponseHealthGate.Decision d = ResponseHealthGate.judge(positioner, from, to);
         assertNotNull(d);
         assertTrue(d.enforced);
-        assertEquals("POSITIONER_FAILED:ZV-1", d.reason);
+        assertEquals("POSITIONER_INVALID:ZV-1", d.reason);
 
         HealthTimeline partner = HealthTimeline.of(list(lane(lb, 0, interval("TT-1", "OK", T0, null), T0),
                 lane(lb, 1, interval("ZV-1", "OK", T0, null), T0), lane(lb, 2, interval("TT-9", "F", T0, null), T0)));
@@ -187,7 +221,7 @@ public class ResponseHealthGateTest {
 
         HealthTimeline both = HealthTimeline.of(list(lane(lb, 0, interval("TT-1", "C", T0, null), T0),
                 lane(lb, 1, interval("ZV-1", "F", T0, null), T0)));
-        assertEquals("the PV transmitter is named first", "PV_TRANSMITTER_FUNCTION_CHECK:TT-1",
+        assertEquals("the PV is named first", "PV_FUNCTION_CHECK:TT-1",
                 ResponseHealthGate.judge(both, from, to).reason);
     }
 }

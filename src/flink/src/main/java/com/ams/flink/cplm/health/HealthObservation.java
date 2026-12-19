@@ -26,6 +26,9 @@ public final class HealthObservation implements Serializable {
         public List<String> affectedVariableIds = new ArrayList<>();
         public String measurementImpact = "UNKNOWN";
         public long firstObservedAtMs;
+        /** CHG-411: the source's category word and diagnostic text (PRM: ne107_category, fault_description). */
+        public String nativeCategory = "";
+        public String message = "";
     }
 
     public String tenantId = "";
@@ -56,6 +59,9 @@ public final class HealthObservation implements Serializable {
     /** STATE_EVENT only. */
     public String changeKind;
     public String correctsObservationId;
+    /** CHG-412: the source's mapping version (contract-v1 {@code mapping_version}); the broker's retained mark. */
+    public String mappingVersion = "";
+    public boolean retained;
 
     public boolean isAvailability() {
         return "SOURCE_AVAILABILITY".equals(messageKind);
@@ -88,6 +94,8 @@ public final class HealthObservation implements Serializable {
             h.receivedAtMs = ts(gw.path("received_at").asText(null));
             if (h.receivedAtMs == 0) h.receivedAtMs = h.publishedAtMs;
             h.scanIntervalS = o.path("scan_interval_s").asDouble(0);
+            h.mappingVersion = o.path("mapping_version").asText("");
+            h.retained = gw.path("mqtt_retained").asBoolean(false);
             for (JsonNode f : gw.path("flags")) h.gatewayFlags.add(f.asText());
             if (h.isAvailability()) {
                 h.availabilityState = o.path("state").asText("UNKNOWN");
@@ -107,6 +115,8 @@ public final class HealthObservation implements Serializable {
                 for (JsonNode v : d.path("affected_variable_ids")) x.affectedVariableIds.add(v.asText());
                 x.measurementImpact = d.path("measurement_impact").asText("UNKNOWN");
                 x.firstObservedAtMs = ts(d.path("first_observed_at").asText(null));
+                x.nativeCategory = d.path("native_category").asText("");
+                x.message = d.path("message").asText("");
                 h.diagnostics.add(x);
             }
             h.changeKind = o.path("change_kind").asText(null);

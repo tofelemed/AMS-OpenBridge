@@ -789,3 +789,31 @@ Tests after the merge (targeted, Docker Maven `-Dtest=<list>`, dotnet `--filter`
 | Flink: recalculation (`CplmBackfillRecalcJobTest` 9, `RecalcResponseTest` 4, `RecalcResponseWindowTest` 6) | 19 run, 0 failures |
 | cplm-api (16 classes: role defaults, structures, readiness, Phase 5 rules / envelope, member-signal roles, gate matrix, Phase 4 KPI / events / timeline, heatmap, departure, repairs) | 182 passed; 1 needs the lab database (`HeatmapLoopTypesTests.The_heatmap_sql_runs_on_the_lab_database`, no `CPLM_TEST_DB` on the build machine) |
 | ingestion-service (`MemberSignal`, `LoopJoiner`, `LoopParameterMapper`, `DataSourceValidation`) | 54 passed (MemberSignal alone 14) |
+
+## R02 fixes - workstream C (CHG-410..414)
+
+Instrument health after SME review R02 (items H4, H8, H10, 12.4 and the health-record L-items). Loops without linked
+devices produce the same results as before (frozen digests unchanged).
+
+| CHG | Item | What changed |
+|---|---|---|
+| CHG-410 | H4 (#34, T25, T27) | NE107 C (function check or simulation) on the PV a calculation uses now removes that time like F/bad: the window is excluded (`EXCLUDED_INSTRUMENT_HEALTH`), the response event is censored (`PV_FUNCTION_CHECK:<device>`), no tuning or model learning. This applies in WATCH mode too: WATCH only holds back the new policy (positioner, LIMITED, pair causes), it no longer lets unusable or simulated PV data through (R02 12.3). A function check on a function the loop does not use leaves the signal eligible. The DCS simulation bit is not available (D11), so every health result says `simulation_coverage: NOT_VERIFIED` instead of assuming no simulation |
+| CHG-411 | H10 (exact diagnostic) | The device interval keeps the PRM code, category and fault text (`describe()` = `code (category): text`); reasons say "not usable", never "failed transmitter" |
+| CHG-412 | H8 (#40, T30-T32) + L-items | Freshness is judged at the event time (the observation valid then), not at today's wall clock, so a replay or recalculation never turns history stale. Observation time (PRM `ts_start`, corrected) and receipt time (gateway) are stored apart, with source id and mapping version. A retained or replayed copy of a state never refreshes freshness. An unchanged state with confirmed observations is not stale. A late event of a replaced device stays in the old device's interval. PRM is change-only and has no heartbeat, sequence or boot id (D12), so health lanes carry `freshness_basis: CHANGE_ONLY`; the instrument API adds `LastObservedAt`, `FreshnessBasis` and `ObservationAgeSeconds` (age only for the live screen) |
+| CHG-413 | H10 (#33, T26) | All active conditions on a device are kept (`conditions`, worst first); none erases another. M alone on a usable PV stays advisory and never hides an independent bad |
+| CHG-414 | H10 + R02 12.4 | F/bad or C on a required signal removes that interval (any time, no 50 % share rule). New `HealthMask` (excluded spans with condition, reason, device, diagnostics; eligible / unknown time; `usableAt(t)`), exposed as `PairHealthInput.measurementMask(loop, start, end)` / `positionerMask(...)` and `HealthLanes.mask(lane, start, end)`; `measurement()` / `positioner()` now honour the asked span and report VALID only with no bad time. The window's PV intervals travel in `health_lanes.window.pv_mask` |
+
+Behaviour changes for loops with linked devices (intended): WATCH with PV F/C now excludes; a short PV fault now
+excludes its window or censors its response event (before: below 50 % it was a note); C excludes; any positioner F
+blocks under ENFORCE. The Long job has no health stream, so a window holding any masked PV time is excluded as a whole
+and the exact intervals are in `pv_mask` for KPIs that count time.
+
+No SQL, no contract keys. Pending plant data: D11 (DCS simulation bit) and D12 (PRM heartbeat / boot id).
+
+Tests (targeted, Docker Maven `-Dtest=<list>`, dotnet `--filter`):
+
+| Run | Result |
+|---|---|
+| Flink round 1 (`R02InstrumentHealthTest` 7, `R02TemporalHealthTest` 2, `DeviceStateMachineTest` 12, `HealthEligibilityPolicyTest` 13, `H2FusionEffectsTest` 8, `H2StructureHealthTest` 5, `H2TimelineTest` 10, `H2DeviceStateTest` 7, `H2StateCompatibilityTest` 3, `FusionHealthLanesTest` 5, `GateArtifactsTest` 16, `LiveEvidenceEmissionTest` 2, frozen digests `FusionStepTest` 2, `LoopTypesPhase2ParityTest` 4, `LoopTypesPhase3ParityTest` 2, `LoopTypesPhase4RecalcParityTest` 2, `LoopTypesPhase4ResponseParityTest` 2, `H2WatchParityTest` 4) | 106 run, 1 failure (`H2WatchParityTest.aSwitchStepInsideTheScenario...`: its scenario used a failed PV, which WATCH now excludes by design; the scenario now uses PV OK + positioner F, so the test again checks only the mode switch. The coordinator reruns it on the merged branch); every frozen digest unchanged |
+| Flink round 2 (`ResponseHealthGateTest`) | RESULT_PENDING |
+| cplm-api (`InstrumentFreshnessViewTests` 3, `PrmStateRuleTests` 9) | 12 passed |

@@ -51,6 +51,16 @@ public final class HealthInterval implements Serializable {
     public String producerId = "";
     /** CHG-300 (H1 hook 2): a change-only producer (PRM): no freshness expiry, ordered by observed time. */
     public boolean changeOnly;
+    /**
+     * CHG-412 (R02 14, H8): the record this interval rests on, with observation time and receipt time kept apart - the
+     * observation time is when the source saw the state (PRM: corrected ts_start), the receipt time when the gateway got
+     * the message. Freshness is judged from the observation / verification time, never from receipt. 0 / "" = unknown.
+     */
+    public long observedAtMs;
+    public long receivedAtMs;
+    public String sourceId = "";
+    /** The source's mapping version (PRM adapter: prm-1), so a later mapping change is traceable. */
+    public String mappingVersion = "";
 
     /** One diagnostic's own evidence (Flink POJO). */
     public static final class DiagnosticFlags implements Serializable {
@@ -58,6 +68,10 @@ public final class HealthInterval implements Serializable {
         public List<String> flags = new ArrayList<>();
         public List<String> affectedVariableIds = new ArrayList<>();
         public String measurementImpact = "UNKNOWN";
+        /** CHG-411 (R02 12.3): the exact source diagnostic - code, category and text - kept, never reduced to the letter. */
+        public String nativeCode = "";
+        public String nativeCategory = "";
+        public String message = "";
 
         public DiagnosticFlags() {}
 
@@ -65,6 +79,25 @@ public final class HealthInterval implements Serializable {
             this.flags = new ArrayList<>(flags);
             this.affectedVariableIds = new ArrayList<>(affected);
             this.measurementImpact = impact == null ? "UNKNOWN" : impact;
+        }
+
+        public DiagnosticFlags withText(String code, String category, String text) {
+            this.nativeCode = code == null ? "" : code;
+            this.nativeCategory = category == null ? "" : category;
+            this.message = text == null ? "" : text;
+            return this;
+        }
+
+        DiagnosticFlags copy() {
+            return new DiagnosticFlags(flags, affectedVariableIds, measurementImpact).withText(nativeCode, nativeCategory, message);
+        }
+
+        /** "code (category): text", the parts that are known. */
+        public String describe() {
+            StringBuilder b = new StringBuilder(nativeCode);
+            if (!nativeCategory.isEmpty()) b.append(b.length() > 0 ? " " : "").append("(").append(nativeCategory).append(")");
+            if (!message.isEmpty()) b.append(b.length() > 0 ? ": " : "").append(message);
+            return b.toString();
         }
     }
 
@@ -76,8 +109,9 @@ public final class HealthInterval implements Serializable {
         c.affectedVariableIds = new ArrayList<>(affectedVariableIds); c.diagnosticIds = new ArrayList<>(diagnosticIds);
         c.fromObservationId = fromObservationId; c.stateComplete = stateComplete; c.verifiedAtMs = verifiedAtMs;
         c.producerEpoch = producerEpoch; c.revision = revision;
-        for (DiagnosticFlags d : diagnostics) c.diagnostics.add(new DiagnosticFlags(d.flags, d.affectedVariableIds, d.measurementImpact));
+        for (DiagnosticFlags d : diagnostics) c.diagnostics.add(d.copy());
         c.noComm = noComm; c.noCommSinceMs = noCommSinceMs; c.producerId = producerId; c.changeOnly = changeOnly;
+        c.observedAtMs = observedAtMs; c.receivedAtMs = receivedAtMs; c.sourceId = sourceId; c.mappingVersion = mappingVersion;
         return c;
     }
 
@@ -114,6 +148,10 @@ public final class HealthInterval implements Serializable {
                 ArrayNode xa = x.putArray("affected_variable_ids");
                 for (String v : dg.affectedVariableIds) xa.add(v);
                 x.put("measurement_impact", dg.measurementImpact);
+                // CHG-411: written only when known (an interval of a pre-R02 kind renders as before)
+                if (!dg.nativeCode.isEmpty()) x.put("native_code", dg.nativeCode);
+                if (!dg.nativeCategory.isEmpty()) x.put("native_category", dg.nativeCategory);
+                if (!dg.message.isEmpty()) x.put("message", dg.message);
             }
         }
         if (noComm) {
@@ -122,6 +160,11 @@ public final class HealthInterval implements Serializable {
         }
         if (changeOnly) n.put("change_only", true);
         if (producerId != null && !producerId.isEmpty()) n.put("producer_id", producerId);
+        // CHG-412: observation time and receipt time apart; source and mapping version (written only when known)
+        if (observedAtMs > 0) n.put("observed_at_ms", observedAtMs);
+        if (receivedAtMs > 0) n.put("received_at_ms", receivedAtMs);
+        if (sourceId != null && !sourceId.isEmpty()) n.put("source_id", sourceId);
+        if (mappingVersion != null && !mappingVersion.isEmpty()) n.put("mapping_version", mappingVersion);
         return n;
     }
 }

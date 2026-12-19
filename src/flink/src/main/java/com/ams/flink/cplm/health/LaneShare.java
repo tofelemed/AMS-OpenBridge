@@ -33,6 +33,12 @@ public final class LaneShare implements Serializable {
     public double unlinked;
     /** The reason of the worst state seen in the window (F_AFFECTS_SIGNAL, S_DEGRADED, ...). */
     public String worstReason = "";
+    /** CHG-413: every condition active on the lane at some time in the window (none erases another). */
+    public java.util.List<String> conditions = new java.util.ArrayList<>();
+    /** CHG-411: the source diagnostics seen in the window, as written. */
+    public java.util.List<String> diagnostics = new java.util.ArrayList<>();
+    /** CHG-412: CHANGE_ONLY (PRM: no heartbeat, freshness not verified), OBSERVATION_AGE, NOT_REPORTED; "" = unknown. */
+    public String freshnessBasis = "";
 
     public LaneShare() {}
 
@@ -61,6 +67,14 @@ public final class LaneShare implements Serializable {
                 && ("PRIMARY".equals(linkKind) || "VALVE_POSITIONER".equals(linkKind));
     }
 
+    /** Adds a record's conditions, diagnostics and freshness basis (first seen kept, a weaker basis never hides CHANGE_ONLY). */
+    void collect(LoopHealthContextRecord r) {
+        for (String c : r.conditions) if (!conditions.contains(c)) conditions.add(c);
+        for (String d : r.diagnostics) if (!diagnostics.contains(d)) diagnostics.add(d);
+        if (r.freshnessBasis != null && !r.freshnessBasis.isEmpty()
+                && (freshnessBasis.isEmpty() || "CHANGE_ONLY".equals(r.freshnessBasis))) freshnessBasis = r.freshnessBasis;
+    }
+
     public ObjectNode toJson(ObjectNode n) {
         n.put("signal_role", signalRole);
         n.put("link_kind", linkKind);
@@ -75,6 +89,16 @@ public final class LaneShare implements Serializable {
         n.put("healthy_share", round(healthy));
         n.put("unlinked_share", round(unlinked));
         n.put("worst_reason", worstReason);
+        // CHG-411..413: written only when known (a lane read from pre-R02 records renders as before)
+        if (!conditions.isEmpty()) {
+            org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.node.ArrayNode c = n.putArray("conditions");
+            for (String x : conditions) c.add(x);
+        }
+        if (!diagnostics.isEmpty()) {
+            org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.node.ArrayNode d = n.putArray("diagnostics");
+            for (String x : diagnostics) d.add(x);
+        }
+        if (!freshnessBasis.isEmpty()) n.put("freshness_basis", freshnessBasis);
         return n;
     }
 

@@ -63,7 +63,7 @@ public sealed class InstrumentCatalogueStore
         string.IsNullOrWhiteSpace(filter) || string.Equals(filter.Trim(), value, StringComparison.OrdinalIgnoreCase);
 
     private static InstrumentListItem Item(InstrumentRecord d, bool inLast, DeviceState? s, IEnumerable<InstrumentLinkView> links) =>
-        new(d, inLast, InstrumentReadSql.View(s), links.Select(l => new InstrumentLinkRef(l.LinkId, l.LoopId, l.SignalRole, l.LinkKind)).ToList());
+        new(d, inLast, InstrumentReadSql.View(s, DateTime.UtcNow), links.Select(l => new InstrumentLinkRef(l.LinkId, l.LoopId, l.SignalRole, l.LinkKind)).ToList());
 
     /// <summary>One device: its state, open links and every link it ever had (null when not in the list).</summary>
     public async Task<InstrumentDetail?> GetAsync(string tag, CancellationToken ct)
