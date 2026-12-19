@@ -4,6 +4,7 @@
  * Split out of AddLoopWizard.tsx so the wizard stays readable and the rules are unit-tested on their own.
  */
 import type { CpmActivateRequest, CpmLoop, CpmTagMapEntry } from '../../../../api/cpmApi';
+import { MEMBER_SIGNAL_ROLES, type MemberSignalRole } from '../../../../api/cpm/structures';
 import { isValidPvUnit } from '../../../../utils/escapeHtml';
 import { SIGNAL_ROLES, deriveSignalPath, isResolvablePath, type PlantLocation, type SignalRole } from '../../plantLocation';
 import { applicabilityOf, type OptionalInputForm } from '../../OptionalInputFields';
@@ -24,6 +25,18 @@ export interface WizardState {
   pvUnit: string;
   /** CHG-059: '' = derived; else EXPECTED | NOT_INSTALLED | NOT_APPLICABLE. */
   vpApplicability: string; peerApplicability: string;
+  /** CHG-383 (loop types Phase 5): the extra signals of a ratio / split range / override / feedforward member (UNS paths). */
+  memberSignals?: Partial<Record<MemberSignalRole, string>>;
+}
+
+/** CHG-383: the member signals of a stored loop's tag map (any casing of the role key). */
+export function memberSignalsOfTags(tags: Record<string, string | undefined> | undefined): Partial<Record<MemberSignalRole, string>> {
+  const out: Partial<Record<MemberSignalRole, string>> = {};
+  for (const [k, v] of Object.entries(tags ?? {})) {
+    const role = k.toUpperCase() as MemberSignalRole;
+    if (MEMBER_SIGNAL_ROLES.includes(role) && typeof v === 'string' && v.trim()) out[role] = v.trim();
+  }
+  return out;
 }
 
 /** v2.5 (2G.1): an EXPLICIT stored model prefills the selects; a preset leaves them blank (so a preset is never re-sent as explicit). */
@@ -51,7 +64,7 @@ export function initialForm(editLoop?: CpmLoop): WizardState {
     pv: '', sp: '', op: '', mode: '', vp: '',
     thresholdProfileId: '', enableMonitoring: true,
     pvMin: '', pvMax: '', opMin: '', opMax: '', pvUnit: '', vpApplicability: 'EXPECTED', peerApplicability: '',
-    model: emptyModelForm(),
+    model: emptyModelForm(), memberSignals: {},
   };
   return {
     loopId: editLoop.loopId, displayName: editLoop.displayName, site: editLoop.site,
@@ -68,6 +81,7 @@ export function initialForm(editLoop?: CpmLoop): WizardState {
     vpApplicability: vpApplicabilityOf(editLoop) === 'NOT_INSTALLED' ? 'NOT_INSTALLED' : vpApplicabilityOf(editLoop) === 'EXPECTED' ? 'EXPECTED' : 'NOT_APPLICABLE',
     peerApplicability: editLoop.engineering?.peerApplicability ?? '',
     model: modelFormOf(editLoop.model),
+    memberSignals: memberSignalsOfTags(editLoop.tags),
   };
 }
 
@@ -200,6 +214,14 @@ export function activateRequestOf(form: WizardState, editLoop: CpmLoop | undefin
   for (const [role, path] of Object.entries(editLoop?.tags ?? {}))
     if (CARRIED_ROLES.has(role.toUpperCase()) && typeof path === 'string' && path.trim())
       tags.push({ signalRole: role.toUpperCase(), unsPath: path.trim() });
+  // CHG-383 (loop types Phase 5): the member signals. The form's value wins (an emptied field removes the tag); a role the form
+  // never held is sent back as stored, so an edit never drops a member signal.
+  const storedSignals = memberSignalsOfTags(editLoop?.tags);
+  for (const role of MEMBER_SIGNAL_ROLES) {
+    const typed = form.memberSignals?.[role];
+    const path = (typed !== undefined ? typed : storedSignals[role] ?? '').trim();
+    if (path) tags.push({ signalRole: role, unsPath: path });
+  }
   return {
     loopId: form.loopId.trim(),
     displayName: form.displayName.trim(),

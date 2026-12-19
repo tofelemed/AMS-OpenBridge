@@ -50,12 +50,16 @@ describe('structure words', () => {
     expect(labels).toContain('Waiting for confirmation (1)');
   });
 
-  it('lets a second person or an Administrator decide; only a cascade is confirmed now', () => {
+  it('lets a second person or an Administrator decide; a Phase 5 kind once it is ready (CHG-382)', () => {
     const waiting = { ...cascade, status: 'PROPOSED' as const };
     expect(confirmBlock(waiting, { username: 'eng1', role: 'Engineer' }, true)).toBe('Another person must confirm it');
     expect(confirmBlock(waiting, { username: 'eng2', role: 'Engineer' }, true)).toBeNull();
     expect(confirmBlock(waiting, { username: 'eng1', role: 'Admin' }, true)).toBeNull();
-    expect(confirmBlock(ratio, { username: 'eng2', role: 'Engineer' }, true)).toMatch(/later version/);
+    expect(confirmBlock(ratio, { username: 'eng2', role: 'Engineer' }, true)).toBeNull();
+    const notReady = { ready: false, items: [{ key: 'ratio', label: 'Ratio', state: 'MISSING' as const, detail: 'Enter the ratio.' }] };
+    expect(confirmBlock(ratio, { username: 'eng2', role: 'Engineer' }, true, notReady)).toBe('Not ready: 1 missing');
+    expect(confirmBlock(ratio, { username: 'eng2', role: 'Engineer' }, true, { ready: true, items: [] })).toBeNull();
+    expect(confirmBlock(cascade, { username: 'eng2', role: 'Engineer' }, true, notReady)).toBeNull();
     expect(rejectBlock(ratio, { username: 'eng2', role: 'Engineer' }, true)).toBeNull();
     expect(rejectBlock(ratio, { username: 'eng2', role: 'Viewer' }, false)).toMatch(/permission/);
   });
@@ -85,7 +89,9 @@ describe('structure form', () => {
   it('turns a stored two-loop structure back into a draft, from either loop', () => {
     expect(draftOf(cascade)).toMatchObject({ kind: 'CASCADE', side: 0, loopA: 'TIC10101', loopB: 'FIC10102', slaveDrives: 'VALVE' });
     expect(draftOf(cascade, 'FIC10102')).toMatchObject({ side: 1, loopA: 'FIC10102', loopB: 'TIC10101' });
-    expect(draftOf(split)).toBeNull();
+    // CHG-381: a split range (controller + both valve loops) is a draft too; a shape with two loops in one role is not
+    expect(draftOf(split)).toMatchObject({ kind: 'SPLIT_RANGE', side: 0, loopA: 'PIC30320', loopB: 'PV30320A', loopC: 'PV30320B' });
+    expect(draftOf({ ...ratio, members: [...ratio.members, { loopId: 'FIC10402', role: 'WILD_FLOW' }] })).toBeNull();
   });
 });
 

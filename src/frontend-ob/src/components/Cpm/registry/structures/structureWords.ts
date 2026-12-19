@@ -4,7 +4,7 @@
  * loop's memberships (the Structure column, built from ONE read of every structure, never a read per row), the Loop structure
  * filter and its counts, a structure's title ("TIC10101 → TIC10102") and who may decide on it.
  */
-import type { ControlStructure, MemberRole, NormalMode, OutputDrives, StructureKind } from '../../../../api/cpm/structures';
+import type { ControlStructure, MemberRole, NormalMode, OutputDrives, StructureKind, StructureReadiness } from '../../../../api/cpm/structures';
 
 export const KINDS: StructureKind[] = ['CASCADE', 'RATIO', 'SPLIT_RANGE', 'OVERRIDE', 'FEEDFORWARD'];
 
@@ -17,7 +17,7 @@ export const kindWord = (k: string): string => KIND_WORD[k as StructureKind] ?? 
 export const PAIR: Record<StructureKind, [MemberRole, MemberRole]> = {
   CASCADE: ['MASTER', 'SLAVE'],
   RATIO: ['RATIO_SLAVE', 'WILD_FLOW'],
-  SPLIT_RANGE: ['VALVE_A', 'VALVE_B'],
+  SPLIT_RANGE: ['MASTER', 'VALVE_A'],
   OVERRIDE: ['CANDIDATE', 'CANDIDATE'],
   FEEDFORWARD: ['SLAVE', 'FF_INPUT'],
 };
@@ -30,6 +30,8 @@ const ROLE_FORM: Record<MemberRole, string> = {
 /** A role as the form names it ("Master (outer loop)"); a feedforward's slave is the loop it corrects. */
 export function roleWord(kind: string, role: string): string {
   if (kind === 'FEEDFORWARD' && role === 'SLAVE') return 'Corrected loop';
+  // CHG-381 (Phase 5): a split range's MASTER is its controller (one output, two valves), not a cascade's outer loop
+  if (kind === 'SPLIT_RANGE' && role === 'MASTER') return 'Controller';
   return ROLE_FORM[role as MemberRole] ?? role;
 }
 
@@ -70,17 +72,21 @@ export function isOpen(s: Pick<ControlStructure, 'status' | 'validTo'>, now: num
 
 const byRole = (s: ControlStructure, role: MemberRole) => s.members.filter(m => m.role === role).map(m => m.loopId);
 
+const inputsTo = (inputs: string[], target: string | undefined) =>
+  inputs.length ? `${inputs.join(', ')} → ${target ?? '?'}` : target ?? '?';
+
 /** The structure's title: "TIC10101 → TIC10102" for a cascade (master → slave), the inputs → the corrected loop for the others. */
 export function structureTitle(s: Pick<ControlStructure, 'kind' | 'members'>): string {
   const st = s as ControlStructure;
   switch (s.kind) {
     case 'CASCADE': return `${byRole(st, 'MASTER')[0] ?? '?'} → ${byRole(st, 'SLAVE')[0] ?? '?'}`;
-    case 'RATIO': return `${byRole(st, 'WILD_FLOW').join(', ')} → ${byRole(st, 'RATIO_SLAVE')[0] ?? '?'}`;
-    case 'FEEDFORWARD': return `${byRole(st, 'FF_INPUT').join(', ')} → ${byRole(st, 'SLAVE')[0] ?? '?'}`;
+    // CHG-381 (Phase 5): the wild flow / feedforward input may be a signal of the loop, not a loop of its own
+    case 'RATIO': return inputsTo(byRole(st, 'WILD_FLOW'), byRole(st, 'RATIO_SLAVE')[0]);
+    case 'FEEDFORWARD': return inputsTo(byRole(st, 'FF_INPUT'), byRole(st, 'SLAVE')[0]);
     case 'SPLIT_RANGE': {
       const head = byRole(st, 'MASTER')[0];
       const valves = [...byRole(st, 'VALVE_A'), ...byRole(st, 'VALVE_B')].join(' / ');
-      return head ? `${head} · ${valves}` : valves;
+      return head && valves ? `${head} · ${valves}` : head ?? valves;
     }
     default: return s.members.map(m => m.loopId).join(' / ');
   }
@@ -147,12 +153,25 @@ export function isMine(s: Pick<ControlStructure, 'createdBy' | 'updatedBy'>, v: 
   return !!me && [s.createdBy, s.updatedBy].some(a => a?.toLowerCase() === me);
 }
 
-/** Why Confirm is unavailable, or null when the viewer may confirm (server rule: ControlStructureRules.EnsureCanDecide). */
-export function confirmBlock(s: ControlStructure, v: Viewer | null | undefined, canManage: boolean): string | null {
+/**
+ * CHG-382: "Not ready: 2 missing" when a structure cannot be confirmed yet, null when it can or it is not known. The missing
+ * sentences themselves are shown once, in the readiness list beside the button (and in the list's tooltip).
+ */
+export function notReadyText(r: Pick<StructureReadiness, 'ready' | 'items'> | null | undefined): string | null {
+  if (!r || r.ready) return null;
+  const n = r.items.filter(i => i.state === 'MISSING' && !i.optional).length;
+  return `Not ready: ${n || 'something'} missing`;
+}
+
+/**
+ * Why Confirm is unavailable, or null when the viewer may confirm (server rules: ControlStructureRules.EnsureCanDecide and,
+ * CHG-382 (Phase 5), EnsureReady: a structure whose signals or settings are missing is refused; a cascade is always ready).
+ */
+export function confirmBlock(s: ControlStructure, v: Viewer | null | undefined, canManage: boolean,
+  readiness?: Pick<StructureReadiness, 'ready' | 'items'> | null): string | null {
   if (!canManage) return 'Needs the cpm.manage permission';
   if (isMine(s, v) && !isElevated(v)) return 'Another person must confirm it';
-  if (s.kind !== 'CASCADE') return `${KIND_WORD[s.kind]} can be confirmed in a later version`;
-  return null;
+  return s.kind === 'CASCADE' ? null : notReadyText(readiness);
 }
 
 export function rejectBlock(s: ControlStructure, v: Viewer | null | undefined, canManage: boolean): string | null {

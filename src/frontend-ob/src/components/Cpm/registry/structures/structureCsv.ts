@@ -4,6 +4,9 @@
  * first_loop (a cascade's master; the kind's first role), second_loop (the slave; the other role), and optional slave_output
  * (valve / vfd), valid_from (YYYY-MM-DD), note. Each row is New, Unchanged (the same loops are already in that structure) or
  * Refused with the reason (an unknown or retired loop, a loop twice, a slave that already has a master).
+ * CHG-381 (loop types Phase 6B round 2b): a row is still two loops: the kind's first role and its second (a split range: the
+ * controller and valve A; ratio: the ratio loop and the wild flow loop). A third member (valve B, a third competing loop) and the
+ * settings are added with Change on the structure's page.
  */
 import type { CpmLoop } from '../../../../api/cpmApi';
 import type { ControlStructure, StructureKind } from '../../../../api/cpm/structures';

@@ -10,6 +10,9 @@
  * the same window, the engine's state runs). The block gains the closed-time words (the one rule, cascadeClosure), the
  * partner's finding beside its signals link, and a Cascade row of state runs over time above the device rows. A cplm-api
  * without the endpoint keeps round 1's reading (the window's full row).
+ * CHG-388 (round 2b): a confirmed ratio / split range / override / feedforward member gains a Structure block with the
+ * window's figures from the engine's `structure` object (the window's full row; StructureFigures, the block the Explorer
+ * uses); nothing when the row carries no such object.
  */
 import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
@@ -19,6 +22,8 @@ import { KvRow } from '../shared';
 import { useWindowAt } from '../evidence/useWindowAt';
 import { CascadeShares, QueryGuard } from './PairParts';
 import { CascadeStateChip } from '../looptypes/LoopTypeParts';
+import { StructureFigures } from '../looptypes/StructureParts';
+import { kindWord } from '../registry/structures/structureWords';
 import { diagnosisLabel } from '../vocabulary';
 import { cascadeRunRow, useCascadeWindow } from './useCascadeWindow';
 import { WindowStateBands } from './StateBands';
@@ -28,8 +33,11 @@ import './pairEvidence.css';
 interface Props { loopId: string; kind: string; windowStart: string | null; windowEnd: string | null }
 
 const Inner: React.FC<Props> = ({ loopId, kind, windowStart, windowEnd }) => {
-  const { cascade, partnerId } = useLoopMembership(loopId);
+  const { cascade, typed, partnerId } = useLoopMembership(loopId);
   const pairKind = !!cascade && PAIR_KINDS.includes(kind) && !!windowEnd;
+  // CHG-388: a Phase 5 member's window figures ride on the window's full row
+  const typedAt = useWindowAt(typed && PAIR_KINDS.includes(kind) && windowEnd ? loopId : undefined, kind, windowEnd);
+  const typedRow = typedAt.row;
   const cw = useCascadeWindow(loopId, kind, windowEnd, pairKind);
   // round 1's read, only when this cplm-api has no cascade window endpoint
   const at = useWindowAt(pairKind && cw.isError ? loopId : undefined, kind, windowEnd);
@@ -50,6 +58,12 @@ const Inner: React.FC<Props> = ({ loopId, kind, windowStart, windowEnd }) => {
           <span className="cpm-kv__label">Cascade</span>
           <CascadeStateChip closure={{ shares, closedShare: pairRecord?.closed_share, dominantState: pairRecord?.dominant_state }} />
           <CascadeShares shares={shares} />
+        </div>
+      )}
+      {typed && typedRow?.structure && (
+        <div className="pe-panel-block" data-testid="window-structure">
+          <span className="cpm-kv__label">{kindWord(typed.kind)}</span>
+          <StructureFigures structure={typedRow.structure} />
         </div>
       )}
       {cascade && partnerId && range && (

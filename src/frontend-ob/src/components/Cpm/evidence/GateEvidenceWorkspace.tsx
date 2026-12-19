@@ -55,7 +55,7 @@ import { useAuthStore } from '../../../store/authStore';
 import { inputContextOf, vpAbsent } from '../optionalInputs';
 import { effectiveInputFlags } from '../inputLimits';
 import { useLoopMembership } from '../../../hooks/useLoopRelations';
-import { roleCheckOf, type RoleCheck } from '../pairEvidence/pairWords';
+import { roleCheckOf, roleContextOf, type RoleCheck } from '../pairEvidence/pairWords';
 
 const DEFAULT_KIND = '12h';   // CHG-089
 const TABS: Array<TabOption<WorkbenchTab>> = [
@@ -183,13 +183,13 @@ export const GateEvidenceWorkspace: React.FC = () => {
   }), [run.data, currentOption, catalogue.data, inputFlags, analysisRunParam]);
 
   // CHG-335 (loop types): the checks that do not apply to a cascade member's role say so in words (head and rail tooltips)
-  const role = useLoopMembership(loopId).cascade?.role ?? null;
+  const { role, kind: structureKind } = roleContextOf(useLoopMembership(loopId));   // CHG-388: a Phase 5 member's role and kind too
   const disqualifiers = fusedRow.row?.familyDisqualifiers ?? currentOption?.flags?.familyDisqualifiers;
   const roleChecks = useMemo(() => Object.fromEntries(chips.flatMap(c => {
-    const rc = roleCheckOf(c.gate, c.status, { reason: c.reason, disqualifiers, role });
+    const rc = roleCheckOf(c.gate, c.status, { reason: c.reason, disqualifiers, role, kind: structureKind });
     return rc ? [[c.gate, rc] as [string, RoleCheck]] : [];
-  })), [chips, disqualifiers, role]);
-  const headRoleCheck = selection ? roleCheckOf(selection.gate, status, { reason, disqualifiers, role }) : null;
+  })), [chips, disqualifiers, role, structureKind]);
+  const headRoleCheck = selection ? roleCheckOf(selection.gate, status, { reason, disqualifiers, role, kind: structureKind }) : null;
 
   const reconstructReason = !run.data ? undefined
     : !canReconstruct ? 'Reconstructing evidence needs the cpm.analysis.create permission'

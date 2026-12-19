@@ -14,6 +14,8 @@ import { shortPath } from '../signalPath';
 import { diffSettings, locationText, modelSummary, rangeText } from './changeSummary';
 import { PipelineHelp } from './PipelineHelp';
 import type { WizardState } from './wizardForm';
+import { MEMBER_SIGNAL_ROLES } from '../../../../api/cpm/structures';
+import { memberSignalWord } from '../../looptypes/structureTypeWords';
 import { Part } from './editorParts';
 import type { ReviewExtra } from './useLoopTypesEdit';
 import './wizard.css';
@@ -40,6 +42,12 @@ const AllSettings: React.FC<{ form: WizardState; isNew: boolean }> = ({ form, is
           {form[role].trim()
             ? <span className="cpm-mono" title={form[role].trim()}>{shortPath(form[role].trim(), loc)}</span>
             : <span className="cpm-copy">not mapped</span>}
+        </Row>
+      ))}
+      {/* CHG-383: the structure signals the loop has (none for most loops) */}
+      {MEMBER_SIGNAL_ROLES.filter(r => form.memberSignals?.[r]?.trim()).map(r => (
+        <Row key={r} label={memberSignalWord(r)}>
+          <span className="cpm-mono" title={form.memberSignals![r]!.trim()}>{shortPath(form.memberSignals![r]!.trim(), loc)}</span>
         </Row>
       ))}
       <Row label="PV range">{rangeText(form.pvMin, form.pvMax, form.pvUnit)}{!form.pvMin.trim() && !form.pvMax.trim() ? ' (PV band stays ±0.5 EU)' : ''}</Row>

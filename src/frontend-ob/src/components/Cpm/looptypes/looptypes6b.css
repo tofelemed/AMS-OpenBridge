@@ -42,3 +42,6 @@
 @media (max-width: 600px) {
   .lt6-band__row { grid-template-columns: minmax(0, 1fr); gap: var(--traverse-space-1); }
 }
+
+/* CHG-385 (round 2b): a Phase 5 member's result figures (the app's cpm-kv rows) */
+.lt6-figures { display: grid; gap: var(--traverse-space-1); min-width: 0; }

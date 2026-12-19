@@ -12,7 +12,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const nav = vi.hoisted(() => vi.fn());
 const state = vi.hoisted(() => ({
-  membership: { memberships: [] as unknown[], cascade: null as unknown, partnerId: null as string | null },
+  membership: { memberships: [] as unknown[], cascade: null as unknown, typed: null as unknown, partnerId: null as string | null },
   latest: undefined as unknown,
   windows: [] as unknown[],
   summaries: vi.fn(),
@@ -49,7 +49,7 @@ const show = (loopId = 'TIC1') => render(
 );
 
 beforeEach(() => {
-  state.membership = { memberships: [], cascade: null, partnerId: null };
+  state.membership = { memberships: [], cascade: null, typed: null, partnerId: null };
   state.latest = undefined;
   state.windows = [];
   state.summaries.mockReset();
@@ -118,6 +118,53 @@ describe('PairView', () => {
     expect(screen.getByText('Cascade with FIC2 waits for confirmation. It is not used yet.')).toBeTruthy();
     expect(screen.queryAllByTestId('pair-member')).toHaveLength(0);
     expect(state.summaries).not.toHaveBeenCalled();
+  });
+});
+
+describe('PairView, Phase 5 kinds (CHG-385)', () => {
+  const typedOf = (kind: string, members: Array<[string, string]>) => {
+    const structure = { structureId: kind, kind, status: 'CONFIRMED', members: members.map(([loopId, role]) => ({ loopId, role })) };
+    return { structure, kind, role: members[0][1], waiting: false, partners: members.slice(1).map(([loopId, role]) => ({ loopId, role })) };
+  };
+
+  it('a split-range controller shows its members, the valve sides and each valve, without a cascade band', () => {
+    const m = typedOf('SPLIT_RANGE', [['TIC1', 'MASTER'], ['FIC2', 'VALVE_B']]);
+    state.membership = { memberships: [m], cascade: null, typed: m, partnerId: null };
+    state.latest = {
+      windowEnd: '2026-12-19T10:00:00Z',
+      structure: {
+        kind: 'SPLIT_RANGE', signal_state: 'OK', side_a_share: 0.41, side_b_share: 0.52, at_split_share: 0.07, crossings_per_hour: 8,
+        flags: ['SPLIT_POINT_CYCLING', 'VALVE_B_STUCK'], dominant_side: null,
+        valves: [{ valve: 'A', position_source: 'OWN_VP', state: 'VP_FOLLOWS', travel_pp: 31.5 }, { valve: 'B', position_source: 'VP_B', state: 'STUCK' }],
+      },
+    };
+    show();
+    expect(screen.getByRole('region', { name: 'Split range' })).toBeTruthy();
+    const cards = screen.getAllByTestId('pair-member');
+    expect(cards[0].textContent).toContain('Controller');
+    expect(cards[1].textContent).toContain('Valve B');
+    const figures = screen.getByTestId('structure-figures').textContent ?? '';
+    expect(figures).toContain('Valve A 41 % · valve B 52 % · at the split 7 %');
+    expect(figures).toContain('8.0 per hour');
+    expect(figures).toContain('Stuck');
+    expect(figures).toContain('Not judged: both valves worked');
+    expect(figures).not.toContain('Notes');   // each fact once: the valve and crossing flags are rows already
+    expect(state.summaries).not.toHaveBeenCalled();
+  });
+
+  it('an override candidate not selected reads as not judged, never a fault; without a result only the members show', () => {
+    const m = typedOf('OVERRIDE', [['TIC1', 'CANDIDATE'], ['PIC3', 'CANDIDATE']]);
+    state.membership = { memberships: [m], cascade: null, typed: m, partnerId: null };
+    state.latest = { structure: { kind: 'OVERRIDE', signal_state: 'OK', own_exclusion: 'NOT_SELECTED', selected_share: 0.2, selector: 'LOW' } };
+    show();
+    const figures = screen.getByTestId('structure-figures').textContent ?? '';
+    expect(figures).toContain('Not selected: judged while selected');
+    expect(figures).toContain('The lower output');
+    cleanup();
+    state.latest = { windowEnd: '2026-12-19T10:00:00Z' };
+    show();
+    expect(screen.getAllByTestId('pair-member')).toHaveLength(2);
+    expect(screen.queryByTestId('structure-figures')).toBeNull();
   });
 });
 

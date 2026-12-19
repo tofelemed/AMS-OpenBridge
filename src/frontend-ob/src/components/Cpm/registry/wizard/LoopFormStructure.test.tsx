@@ -25,7 +25,10 @@ vi.mock('../../../../hooks/useLoopTypes', () => {
   const q = (data: unknown) => ({ data, isLoading: false, isError: false, isSuccess: true, error: null, refetch: () => undefined });
   const m = (fn?: (...a: unknown[]) => unknown) => () => ({ mutate: fn ?? (() => undefined), mutateAsync: (a: unknown) => Promise.resolve(fn?.(a)), isPending: false });
   return {
-    LT_KEYS: { normalMode: (id: string) => ['nm', id] },
+    LT_KEYS: { normalMode: (id: string) => ['nm', id], readiness: (id: string) => ['rd', id] },
+    // CHG-381..383 (Phase 5): readiness and the member-signal catalogue (not asked for a cascade)
+    useDraftReadiness: () => ({ ...q(undefined), isSuccess: false }), useStructureReadiness: () => ({ ...q(undefined), isSuccess: false }),
+    useMemberSignals: () => ({ ...q(undefined), isSuccess: false }),
     useStructures: () => q([]), useNormalMode: () => q({ loopId: 'TIC20601', normalMode: null }),
     useInstruments: () => q([]), useLoopLinks: () => q([]),
     useLoopSuggestions: () => q([{ signalRole: 'PV', kind: 'PRIMARY', tagKey: 'TT20601', tagName: 'TT20601', deviceTypeCode: 'Temperature Transmitter', twinValve: false }]),

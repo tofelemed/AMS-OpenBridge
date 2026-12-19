@@ -1,5 +1,5 @@
 /**
- * CHG-377 (loop types Phase 6B round 2a): the Performance list's loop types - the role filter (?role=single|master|slave, in the
+ * CHG-377 (loop types Phase 6B round 2a): the Performance list's loop types - the role filter (?role=single|master|slave|ratio|split|override|ff (CHG-386), in the
  * address like the other shareable filters), each row's role / normal mode / counted-on facts, and the rows the role keeps.
  * One shared read (the structure list, Phase 6A useStructures); the rest rides the heatmap rows. The filter shows only where a
  * loop in the list is in a confirmed cascade, or the address already asks for a role.
@@ -21,6 +21,7 @@ export function usePerfLoopTypes(rows: CpmHeatmapLoop[], params: URLSearchParams
     if (v) p.set('role', v); else p.delete('role');
     p.delete('page');
   }), [write]);
-  const showFilter = !!role || counts.master + counts.slave > 0;
+  // CHG-386: also where a loop is a judged ratio / split-range / override / feedforward member
+  const showFilter = !!role || counts.master + counts.slave + counts.ratio + counts.split + counts.override + counts.ff > 0;
   return { role, setRole, counts, filtered, loopTypeOf, showFilter };
 }

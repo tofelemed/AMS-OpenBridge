@@ -6,6 +6,8 @@
  * inputs: valve position and interacting loops; the VP warning stays on screen where it is true.
  * CHG-322 (loop types, owner-approved sample loop-types-loop-form.html): an Instrument field under PV and a Valve positioner
  * under VP, or under OP when no valve position is mapped (editing a registered loop only; a new loop links after it is saved).
+ * CHG-383 (loop types Phase 6B round 2b): "Structure signals" after the paths, for a loop that carries extra signals for its
+ * ratio, split range, override or feedforward (StructureSignalsPart).
  */
 import React from 'react';
 import { Toggletip } from '../../../../ui/Toggletip';
@@ -17,6 +19,9 @@ import type { FieldCheck, WizardState } from './wizardForm';
 import { SignalPathField } from './SignalPathField';
 import { Part } from './editorParts';
 import { InstrumentField, type InstrumentRole } from './InstrumentField';
+import type { MemberSignalRole } from '../../../../api/cpm/structures';
+import type { MemberSignalSpec } from './memberSignals';
+import { StructureSignalsPart } from './StructureSignalsPart';
 
 type RangeKey = 'pvMin' | 'pvMax' | 'opMin' | 'opMax' | 'pvUnit';
 
@@ -39,13 +44,15 @@ interface SignalsTabProps {
   onForm: (change: (f: WizardState) => WizardState) => void;
   /** CHG-322: the devices of a registered loop's signals; absent while adding a loop. */
   instruments?: { loopId: string; admin: boolean; onLinked: (role: InstrumentRole, tag: string, day: string) => void; onGoStructure: () => void };
+  /** CHG-383: the extra signals this loop carries for its ratio / split range / override / feedforward, with their checks. */
+  structureSignals?: { signals: MemberSignalSpec[]; checks: Partial<Record<MemberSignalRole, FieldCheck>> };
 }
 
 /** Which signal carries a device field: PV its instrument, VP the valve positioner, OP the positioner when no VP is mapped. */
 const deviceRole = (k: SignalRole, vpMapped: boolean): InstrumentRole | null =>
   k === 'pv' ? 'PV' : k === 'vp' && vpMapped ? 'VP' : k === 'op' && !vpMapped ? 'OP' : null;
 
-export const SignalsTab: React.FC<SignalsTabProps> = ({ form, original, paths, ranges, set, onForm, instruments }) => {
+export const SignalsTab: React.FC<SignalsTabProps> = ({ form, original, paths, ranges, set, onForm, instruments, structureSignals }) => {
   const loc = { site: form.site, area: form.area, unit: form.unit };
   const errors = (keys: RangeKey[]) => keys.filter(k => ranges[k]).map(k => <span key={k} className="cpm-field__error">{ranges[k]}</span>);
   return (
@@ -74,6 +81,7 @@ export const SignalsTab: React.FC<SignalsTabProps> = ({ form, original, paths, r
           })}
         </div>
       </Part>
+      {structureSignals && <StructureSignalsPart form={form} signals={structureSignals.signals} checks={structureSignals.checks} onForm={onForm} />}
       <Part title="Ranges"
         help={(
           <Toggletip variant="how-to" label="Ranges">

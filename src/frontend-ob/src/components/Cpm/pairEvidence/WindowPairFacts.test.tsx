@@ -9,13 +9,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const state = vi.hoisted(() => ({
   cascade: null as null | { kind: string; role: string; partners: Array<{ loopId: string; role: string }> },
+  typed: null as null | { kind: string; role: string; partners: Array<{ loopId: string; role: string }> },
   links: [] as Array<{ signalRole: string; validTo?: string | null }>,
   row: undefined as unknown,
   summaries: [] as unknown[],
   cw: null as unknown,
 }));
 vi.mock('../../../hooks/useLoopRelations', () => ({
-  useLoopMembership: () => ({ memberships: [], cascade: state.cascade, partnerId: state.cascade?.partners[0]?.loopId ?? null }),
+  useLoopMembership: () => ({ memberships: [], cascade: state.cascade, typed: state.typed, partnerId: state.cascade?.partners[0]?.loopId ?? null }),
   useLoopDevices: () => ({ bySignal: new Map([['PV', [{ link: { linkId: 'l1', tagKey: 'FT2' }, device: { tagName: 'FT-2' }, health: null }]]]) }),
   useDeviceHealthHistories: (tags: string[]) => tags.map(tag => ({
     tag, isLoading: false, isError: false, rows: [{ observationId: 'o', observedAt: '2026-12-01T00:00:00Z', receivedAt: '2026-12-01T00:00:00Z', state: 'F', commLoss: false }],
@@ -37,7 +38,7 @@ vi.mock('../../../hooks/useCpm', () => ({
 import { WindowPairFacts } from './WindowPairFacts';
 import { ReplayPairLanes, partnerOption } from './ReplayPairLanes';
 
-afterEach(() => { cleanup(); state.cascade = null; state.links = []; state.row = undefined; state.summaries = []; state.cw = null; });
+afterEach(() => { cleanup(); state.cascade = null; state.typed = null; state.links = []; state.row = undefined; state.summaries = []; state.cw = null; });
 
 const wrap = (node: React.ReactNode) => render(
   <QueryClientProvider client={new QueryClient()}><MemoryRouter>{node}</MemoryRouter></QueryClientProvider>);
@@ -60,6 +61,19 @@ describe('WindowPairFacts', () => {
     expect(partner.getAttribute('href')).toMatch(/^\/trend\?loop=FIC2&from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-01T12%3A00%3A00.000Z$/);
     expect(screen.getByText('PV · FT-2')).toBeTruthy();
     expect(screen.getByText('F Failure')).toBeTruthy();
+  });
+
+  it('CHG-388: a feedforward member shows the window figures from the row\'s structure object, nothing without it', () => {
+    state.typed = { kind: 'FEEDFORWARD', role: 'SLAVE', partners: [{ loopId: 'FIC9', role: 'FF_INPUT' }] };
+    state.row = { structure: { kind: 'FEEDFORWARD', signal_state: 'OK', ff_explained_share: 0.45, feedback_effort_factor: 0.6 } };
+    wrap(<WindowPairFacts loopId="TIC5" kind="12h" windowStart={START} windowEnd={END} />);
+    const block = screen.getByTestId('window-structure');
+    expect(block.textContent).toContain('Feedforward');
+    expect(block.textContent).toContain('45 %');
+    cleanup();
+    state.row = {};
+    wrap(<WindowPairFacts loopId="TIC5" kind="12h" windowStart={START} windowEnd={END} />);
+    expect(screen.queryByTestId('window-structure')).toBeNull();
   });
 
   it('never reads a cascade for a short window: no shares row', () => {

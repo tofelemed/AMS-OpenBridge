@@ -10,6 +10,7 @@
  */
 import { HYPOTHESIS_LABEL, OBSERVATION_LABEL } from '../../api/cpm/verdict';
 import { reasonLabel } from './kpi/fleetKpiView';
+import { NOT_SELECTED_WORD, PHASE5_MASK_WORD, structureFlagWord, structureReasonWord } from './looptypes/structureTypeWords';
 
 /** Abbreviations that stay upper case when a code is humanised. */
 const ACRONYMS = new Set(['op', 'pv', 'sp', 'vp', 'acf', 'fft', 'pid', 'vfd', 'eu', 'sse', 'dcs', 'opc', 'id', 'ne107', 'cpa', 'pem', 'psd']);
@@ -111,6 +112,9 @@ export function codeLabel(code: string | null | undefined): string {
   const c = (code ?? '').trim();
   if (!c) return '—';
   for (const d of DICTIONARIES) if (d[c]) return d[c];
+  // CHG-387 (loop types Phase 6B round 2b): the Phase 5 notes, masks and reasons (SELECTED:<loop>, VALVE_B_STUCK, ...)
+  const p5 = PHASE5_MASK_WORD[c] ?? (structureFlagWord(c) !== c ? structureFlagWord(c) : null) ?? (structureReasonWord(c) !== c ? structureReasonWord(c) : null);
+  if (p5) return p5;
   if (FAMILY[c]) return FAMILY[c];
   if (/^(HIGH|MEDIUM|LOW|CRITICAL)$/.test(c)) return humanise(c);
   if (METHOD[bareMethod(c)]) return METHOD[bareMethod(c)];
@@ -181,6 +185,9 @@ export function exclusionLabel(code: string | null | undefined): string {
   if (c === 'EXCLUDED_MODE') return 'Excluded: loop not in automatic';
   // CHG-379 (loop types Phase 4 CHG-342): judged, the pair's problem counted once on the partner - not an exclusion in words
   if (c === 'EXCLUDED_COUNTED_ON_PARTNER') return 'Counted on the partner loop';
+  // CHG-387 (loop types Phase 6B round 2b, Phase 5 OverrideRules): an override candidate the selector did not take is never a
+  // fault and never "Excluded" in words: it is judged while it is selected
+  if (c === 'EXCLUDED_NOT_SELECTED') return NOT_SELECTED_WORD;
   const reason = EXCLUSION_REASON[c];
   if (reason) return `Excluded: ${reasonLabel(reason)}`;
   return c.startsWith('EXCLUDED_') ? `Excluded: ${c.slice('EXCLUDED_'.length).toLowerCase().replace(/_/g, ' ')}` : 'Excluded';

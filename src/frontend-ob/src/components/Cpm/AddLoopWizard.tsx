@@ -15,8 +15,10 @@
  * CHG-321/324 (loop types Phase 6A, owner decision 4 of 18 Dec): a Structure tab between Classification and Signals (normal
  * mode + this loop's structures; a new structure is saved right after the loop); the Signals tab of an edit gains each signal's
  * device (Administrators link); the review lists those changes and the line after saving says whether a structure waits.
+ * CHG-381..383 (loop types Phase 6B round 2b): any structure kind with its settings and readiness; the Signals tab's "Structure
+ * signals" (the extra signals a ratio, split range, override or feedforward needs), checked like the paths, saved as tags.
  */
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useAuthStore } from '../../store/authStore';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import { Dialog } from '../../ui/Dialog';
@@ -37,6 +39,8 @@ import { StructureTab } from './registry/wizard/StructureTab';
 import { SavedStructureNote } from './registry/wizard/SavedStructureNote';
 import { useLoopTypesEdit } from './registry/wizard/useLoopTypesEdit';
 import { isElevated } from './registry/structures/structureWords';
+import { memberSignalChecks, useStructureSignals } from './registry/wizard/memberSignals';
+import { memberSignalWord } from './looptypes/structureTypeWords';
 
 const TABS = [
   { value: 'identity', label: 'Identity' },
@@ -102,8 +106,14 @@ export const AddLoopWizard: React.FC<{
   const classificationProblem = modelIssue ? 'Loop model: complete or clear the explicit classification' : null;
   const ranges = rangeChecks(form);
   const paths = signalChecks(form, original);
+  // CHG-383 (loop types Phase 5): the extra signals this loop carries for its structures (never required)
+  const storedSignals = useMemo(() => original?.memberSignals ?? {}, [original]);
+  const structureSignals = useStructureSignals(editLoop?.loopId ?? form.loopId, lt.tab.draft, storedSignals);
+  const memberChecks = memberSignalChecks(form.memberSignals, original?.memberSignals);
+  const memberProblem = firstProblem(Object.fromEntries(structureSignals.map(s => [s.registryRole, memberChecks[s.registryRole]?.error])),
+    Object.fromEntries(structureSignals.map(s => [s.registryRole, memberSignalWord(s.registryRole)])));
   const signalProblem = firstProblem(Object.fromEntries(PATH_FIELDS.map(([k]) => [k, paths[k].error])), PATH_LABELS)
-    ?? firstProblem(ranges, RANGE_LABELS);
+    ?? firstProblem(ranges, RANGE_LABELS) ?? memberProblem;
   const stepProblem = step === 0 ? identityProblem : step === 1 ? classificationProblem
     : step === STRUCTURE ? lt.problem : step === SIGNALS ? signalProblem : null;
 
@@ -158,7 +168,8 @@ export const AddLoopWizard: React.FC<{
             )}
             {step === SIGNALS && (
               <SignalsTab form={form} original={original} paths={paths} ranges={ranges} set={set} onForm={setForm}
-                instruments={editLoop ? { loopId: editLoop.loopId, admin: elevated && canManage, onLinked: lt.onLinked, onGoStructure: () => setStep(STRUCTURE) } : undefined} />
+                instruments={editLoop ? { loopId: editLoop.loopId, admin: elevated && canManage, onLinked: lt.onLinked, onGoStructure: () => setStep(STRUCTURE) } : undefined}
+                structureSignals={{ signals: structureSignals, checks: memberChecks }} />
             )}
             {step === REVIEW && (
               <ReviewStep form={form} original={original} extra={lt.reviewRows}

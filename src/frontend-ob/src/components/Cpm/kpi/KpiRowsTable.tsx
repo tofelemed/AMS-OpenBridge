@@ -10,6 +10,8 @@
  * CHG-226: a loop kept at its last stored result says so in its Window cell, "Last stored result · 23 Nov · 10:15"; when the
  * window time is the same minute, the label takes its place, so the time is said once.
  * CHG-379 (loop types Phase 6B round 2a): a "Cascade" column after Loop, only when a row is a cascade member (KpiPairCell).
+ * CHG-387 (round 2b): a "Structure" column after it, only when a row is a ratio / split range / override / feedforward member
+ * (KpiStructureCell; the membership from the page's shared structure list).
  */
 import React from 'react';
 import { Link as RouterLink } from 'react-router-dom';
@@ -19,6 +21,7 @@ import { fmtWhen } from '../blocks/whenText';
 import { ageText } from '../verdictAge';
 import { lastStoredText, storedAtShownTime } from '../storedResult';
 import { KpiPairCell, hasPairRows } from './KpiPairCell';
+import { KpiStructureCell, hasTypedRows, type TypedOf } from './KpiStructureCell';
 import { commonLimit, commonMeasure, contextText, decidingNumber, decidingText, decidingValue, proofLinks, verdictText } from './kpiProof';
 
 /** KPIs whose rule fixes every row's verdict: the KPI's own name already says it. */
@@ -60,7 +63,7 @@ const WindowCell: React.FC<{ r: FleetKpiRow }> = ({ r }) => {
   return time ? <><span className="cpm-kpi-table__when">{time}</span>{age}{label}</> : <>{label}{age}</>;
 };
 
-export const KpiRowsTable: React.FC<{ rows: FleetKpiRow[]; kpi: FleetKpiKey }> = ({ rows, kpi }) => {
+export const KpiRowsTable: React.FC<{ rows: FleetKpiRow[]; kpi: FleetKpiKey; typedOf?: TypedOf }> = ({ rows, kpi, typedOf }) => {
   const measure = commonMeasure(rows);
   const limit = measure ? commonLimit(rows) : null;
   const measuredHead = measure ? (limit ? `${measure} · ${limit}` : measure) : 'Measured';
@@ -69,6 +72,7 @@ export const KpiRowsTable: React.FC<{ rows: FleetKpiRow[]; kpi: FleetKpiKey }> =
   const context = rows.map(r => contextText(r, r.rowKey ?? kpi));
   const showContext = context.some(Boolean);
   const showPair = hasPairRows(rows);
+  const showTyped = hasTypedRows(rows, typedOf);
   const measured = (r: FleetKpiRow) => (!measure ? decidingText(r) : limit ? decidingNumber(r) ?? decidingValue(r) : decidingValue(r));
   return (
     <table className="cpm-table cpm-kpi-table" aria-label="Loops behind this KPI">
@@ -76,6 +80,7 @@ export const KpiRowsTable: React.FC<{ rows: FleetKpiRow[]; kpi: FleetKpiKey }> =
         <tr>
           <th scope="col">Loop</th>
           {showPair && <th scope="col">Cascade</th>}
+          {showTyped && <th scope="col">Structure</th>}
           {showMeasured && <th scope="col">{measuredHead}</th>}
           {showVerdict && <th scope="col">Verdict</th>}
           <th scope="col">Window</th>
@@ -88,6 +93,7 @@ export const KpiRowsTable: React.FC<{ rows: FleetKpiRow[]; kpi: FleetKpiKey }> =
           <tr key={r.loopId}>
             <td data-label="Loop"><strong>{r.loopId}</strong></td>
             {showPair && <td data-label="Cascade"><KpiPairCell pair={r.pair} closure={kpi !== 'cascade-open'} /></td>}
+            {showTyped && <td data-label="Structure"><KpiStructureCell membership={typedOf?.(r.loopId)} structure={r.structure} /></td>}
             {showMeasured && (
               <td data-label={measuredHead}>
                 <span className={`cpm-kpi-table__measured${measure ? ' cpm-kpi-table__when' : ''}`}>{measured(r)}</span>

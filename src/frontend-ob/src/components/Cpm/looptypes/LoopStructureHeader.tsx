@@ -6,6 +6,8 @@
  * newest result: the engine judges a cascade per window, every 15 minutes; the tooltip names the window.
  * CHG-376 (round 2a): the state reads through the one closed-time rule (cascadeClosure): "Cascade closed" only at >= 95 % of the
  * known time, else "Mostly closed (83 %)" - the KPI's number - so the header no longer says closed while the cause says not.
+ * CHG-384 (round 2b): a confirmed ratio / split range / override / feedforward member also reads the newest 12 h result, and
+ * its `structure` object gives one state chip beside the badge ("Selected 82 %", "Valve B: stuck"); none when absent.
  */
 import React, { useContext } from 'react';
 import { QueryClientContext, useQuery } from '@tanstack/react-query';
@@ -14,6 +16,7 @@ import { getLatestGates } from '../../../api/cpm/gates';
 import { useLoopMembership } from '../../../hooks/useLoopRelations';
 import { fmtInstantBare } from '../context/LoopContextBar';
 import { CascadeStateChip, PartnerLink, RoleBadge } from './LoopTypeParts';
+import { StructureStateChip } from './StructureParts';
 
 /** The newest 12 h result: the same key, read and retry rule as useCpm's useLatestGates, so the pages share one cached read. */
 function useNewestResult(loopId: string, enabled: boolean) {
@@ -26,10 +29,11 @@ function useNewestResult(loopId: string, enabled: boolean) {
 }
 
 const Header: React.FC<{ loopId: string; onLoop: (loopId: string) => void }> = ({ loopId, onLoop }) => {
-  const { memberships, cascade } = useLoopMembership(loopId);
-  const latest = useNewestResult(loopId, !!cascade);
+  const { memberships, cascade, typed } = useLoopMembership(loopId);
+  const latest = useNewestResult(loopId, !!cascade || !!typed);
   if (!memberships.length) return null;
   const c = latest.data?.cascade;
+  const when = latest.data?.windowEnd ? `window ending ${fmtInstantBare(latest.data.windowEnd)}` : null;
   return (
     <span className="lt6-structure" data-testid="loop-structure">
       {memberships.map(m => (
@@ -40,8 +44,9 @@ const Header: React.FC<{ loopId: string; onLoop: (loopId: string) => void }> = (
       ))}
       {cascade && c && (
         <CascadeStateChip closure={{ shares: c.state_shares, closedShare: c.closed_share, dominantState: c.dominant_state }}
-          when={latest.data?.windowEnd ? `window ending ${fmtInstantBare(latest.data.windowEnd)}` : null} />
+          when={when} />
       )}
+      {typed && <StructureStateChip structure={latest.data?.structure} when={when} />}
     </span>
   );
 };

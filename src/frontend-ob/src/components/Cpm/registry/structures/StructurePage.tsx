@@ -8,13 +8,16 @@
  * Confirmed: Change and End structure (owner Q6: an Engineer may end it alone). Reject, End and Change open the centred
  * dialogs. The loops with their role, normal mode (read for these few loops only) and what their output sets; the period; the
  * note; the history, newest first. The structure comes from the list's one shared read (no read per page).
+ * CHG-382 (loop types Phase 6B round 2b): a ratio, split range, override or feedforward shows "Ready to confirm" (each item:
+ * where it comes from, or what is missing with a link to that loop's signals) and its settings; Confirm says "Not ready: …"
+ * until it is ready (cplm-api refuses it with 409 and the same sentences).
  */
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQueries } from '@tanstack/react-query';
 import { getNormalMode, type StructureHistoryRow } from '../../../../api/cpm/structures';
 import { useCpmLoops } from '../../../../hooks/useCpm';
-import { LT_KEYS, useDecideStructure, useStructureHistory, useStructures } from '../../../../hooks/useLoopTypes';
+import { LT_KEYS, useDecideStructure, useStructureHistory, useStructureReadiness, useStructures } from '../../../../hooks/useLoopTypes';
 import { useAuthStore } from '../../../../store/authStore';
 import { reasonOf } from '../../ActionReceipt';
 import ReasonedButton from '../../ReasonedButton';
@@ -25,6 +28,9 @@ import { fmtDay, fmtWhen } from '../looptypes/ltTime';
 import { listPageHref, loopPageHref, structurePageHref } from '../registryUrl';
 import { StructureFormDialog } from './StructureFormDialog';
 import { StructureReasonDialog } from './StructureReasonDialog';
+import { ReadinessList } from './ReadinessList';
+import { storedSettings } from './structureSettings';
+import { settingValue, settingWord } from '../../looptypes/structureTypeWords';
 import { STATUS_PILL } from './StructuresTab';
 import {
   confirmBlock, isElevated, isMine, kindWord, normalModeWord, outputWord, rejectBlock, roleShort, statusOf, structureTitle,
@@ -60,6 +66,9 @@ export const StructurePage: React.FC = () => {
   const decide = useDecideStructure();
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<'change' | 'end' | 'reject' | null>(null);
+  // CHG-382 (Phase 5): can it be confirmed? Asked for a ratio, split range, override or feedforward in use or waiting.
+  const asksReady = !!s && s.kind !== 'CASCADE' && s.status !== 'RETIRED';
+  const readiness = useStructureReadiness(s?.structureId, asksReady);
   const modes = useQueries({
     queries: (s?.members ?? []).map(m => ({ queryKey: LT_KEYS.normalMode(m.loopId), queryFn: () => getNormalMode(m.loopId), staleTime: 30_000 })),
   });
@@ -77,7 +86,8 @@ export const StructurePage: React.FC = () => {
   const status = statusOf(s);
   const slave = s.members.find(m => m.role === 'SLAVE')?.loopId;
   const proposer = history.data?.find(h => h.action === 'PROPOSE')?.actor ?? s.createdBy;
-  const confirmWhy = confirmBlock(s, viewer, canManage);
+  const confirmWhy = confirmBlock(s, viewer, canManage, readiness.data);
+  const settings = storedSettings(s.kind, s.parameters);
   const rejectWhy = rejectBlock(s, viewer, canManage);
   const confirm = () => {
     setError(null);
@@ -126,6 +136,17 @@ export const StructurePage: React.FC = () => {
           </tbody>
         </table>
       </Section>
+      {asksReady && (
+        <Section title={status === 'WAIT' ? 'Ready to confirm' : 'Signals and settings'} wide>
+          <ReadinessList readiness={readiness.data} loading={readiness.isLoading} inUse={status === 'OK'}
+            error={readiness.isError ? 'Whether it can be confirmed could not be read.' : null} linkable />
+        </Section>
+      )}
+      {settings.length > 0 && (
+        <Section title="Settings">
+          {settings.map(([k, v]) => <Kv key={k} label={settingWord(k)}>{settingValue(k, v)}</Kv>)}
+        </Section>
+      )}
       <Section title="Period">
         <Kv label="Valid">{fmtDay(s.validFrom)} – {s.validTo ? fmtDay(s.validTo) : 'open'}</Kv>
         {s.name && <Kv label="Name">{s.name}</Kv>}

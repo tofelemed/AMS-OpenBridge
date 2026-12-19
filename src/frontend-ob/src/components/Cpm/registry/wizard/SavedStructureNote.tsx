@@ -17,7 +17,8 @@ export const SavedStructureNote: React.FC<{ after: { result: StructureResult | n
         ? <div className="lt-info"><LtPill>Saved</LtPill><span>The {kindWord(s.kind).toLowerCase()} {structureTitle(s)} is confirmed.</span></div>
         : (
           <div className="lt-info lt-info--warn">
-            <LtPill tone="warn" glyph="!">Sent for confirmation</LtPill>
+            {/* CHG-381: an Administrator's structure that was not ready is saved to wait (cplm-api: "Saved as proposed: …") */}
+            <LtPill tone="warn" glyph="!">{after.result?.message?.startsWith('Saved as proposed') ? 'Saved, waiting' : 'Sent for confirmation'}</LtPill>
             <span>{after.result?.message ?? `The ${kindWord(s.kind).toLowerCase()} ${structureTitle(s)} is used once a second person confirms it in Structures.`}</span>
           </div>
         ))}

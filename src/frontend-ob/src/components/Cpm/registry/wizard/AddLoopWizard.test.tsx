@@ -22,7 +22,10 @@ vi.mock('../../../../hooks/useLoopTypes', () => {
   const q = (data: unknown) => ({ data, isLoading: false, isError: false, isSuccess: true, error: null, refetch: () => undefined });
   const m = () => ({ mutate: () => undefined, mutateAsync: () => Promise.resolve({}), isPending: false });
   return {
-    LT_KEYS: { normalMode: (id: string) => ['nm', id] },
+    LT_KEYS: { normalMode: (id: string) => ['nm', id], readiness: (id: string) => ['rd', id] },
+    // CHG-381..383 (Phase 5): readiness and the member-signal catalogue (not asked for a cascade)
+    useDraftReadiness: () => ({ ...q(undefined), isSuccess: false }), useStructureReadiness: () => ({ ...q(undefined), isSuccess: false }),
+    useMemberSignals: () => ({ ...q(undefined), isSuccess: false }),
     useStructures: () => q([]), useStructureHistory: () => q([]), useNormalMode: () => q({ normalMode: null }),
     useInstruments: () => q([]), useCoverage: () => q(undefined), useLoopLinks: () => q([]), useLoopSuggestions: () => q([]), useDeviceOptions: () => q([]),
     useInstrument: () => ({ one: q(undefined), health: q([]), history: q([]) }),

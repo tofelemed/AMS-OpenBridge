@@ -3,25 +3,28 @@
  * device fields add to Add / Edit loop. The normal mode and a new structure are kept in the form and saved right after the loop
  * (the structure needs the loop registered); devices are linked at once by Confirm and listed in the review. The review rows and
  * the line after saving: an Engineer's cascade "Sent for confirmation", an Administrator's "Saved" and confirmed.
+ * CHG-381 (loop types Phase 6B round 2b): any kind; an Administrator's ratio, split range, override or feedforward is confirmed on
+ * save only when it is ready (the draft's readiness), otherwise it is saved to wait and the review says so.
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { NormalMode, StructureResult } from '../../../../api/cpm/structures';
 import { useCreateStructure, useNormalMode, useSetNormalMode, useStructures } from '../../../../hooks/useLoopTypes';
 import { reasonOf } from '../../ActionReceipt';
 import { fmtDay } from '../looptypes/ltTime';
-import { draftProblem, requestOf, rolesOf, type StructureDraft } from '../structures/structureDraft';
+import { draftProblem, membersOf, requestOf, rolesOf, type StructureDraft } from '../structures/structureDraft';
+import { useDraftReadinessOf } from '../structures/useDraftReadinessOf';
 import { kindWord, membershipsByLoop, normalModeWord, roleInLine } from '../structures/structureWords';
 import type { InstrumentRole } from './InstrumentField';
 
 export interface ReviewExtra { key: string; label: string; before: string; after: string; effect: string }
 
-/** "Cascade master of LIC20601" / "Split range valve A with PV30320B". */
+/** "Cascade master of LIC20601" / "Split range controller with PV30320A, PV30320B" / "Ratio ratio loop" (no partner loop). */
 export function draftWords(d: StructureDraft): string {
   const [ra] = rolesOf(d);
   const role = roleInLine(d.kind, ra);
-  return d.kind === 'CASCADE'
-    ? `Cascade ${role} ${ra === 'MASTER' ? 'of' : 'under'} ${d.loopB || '…'}`
-    : `${kindWord(d.kind)} ${role} with ${d.loopB || '…'}`;
+  if (d.kind === 'CASCADE') return `Cascade ${role} ${ra === 'MASTER' ? 'of' : 'under'} ${d.loopB || '…'}`;
+  const others = membersOf({ ...d, loopA: d.loopA || '…' }).slice(1).map(m => m.loopId);
+  return `${kindWord(d.kind)} ${role}${others.length ? ` with ${others.join(', ')}` : ''}`;
 }
 
 export function useLoopTypesEdit(editLoopId: string | undefined, elevated: boolean) {
@@ -39,7 +42,11 @@ export function useLoopTypesEdit(editLoopId: string | undefined, elevated: boole
   useEffect(() => { if (normalMode === null && stored.data) setNormalMode(stored.data.normalMode ?? ''); }, [stored.data, normalMode]);
   const mode = normalMode ?? storedMode;
   const modeChanged = mode !== storedMode;
-  const confirmsAtOnce = elevated && draft?.kind === 'CASCADE';
+  // CHG-381 (Phase 5): an Administrator's structure is confirmed on save when it is ready (a cascade always is). Readiness is asked
+  // only for a registered loop (a new loop is not in the registry until it is saved).
+  const ready = useDraftReadinessOf(draft, !!editLoopId);
+  const known = draft?.kind === 'CASCADE' || !!ready.readiness;
+  const confirmsAtOnce = elevated && !!draft && (draft.kind === 'CASCADE' || ready.readiness?.ready === true);
 
   const problem = draft ? draftProblem(draft) : null;
 
@@ -47,7 +54,9 @@ export function useLoopTypesEdit(editLoopId: string | undefined, elevated: boole
     ...(modeChanged ? [{ key: 'normal-mode', label: 'Normal mode', before: normalModeWord(storedMode), after: normalModeWord(mode), effect: '' }] : []),
     ...(draft ? [{
       key: 'structure', label: 'Structure', before: single ? 'Single loop' : 'As before', after: `${draftWords(draft)}, from ${fmtDay(draft.day)}`,
-      effect: confirmsAtOnce ? 'Confirmed on save' : 'Waits for a second person to confirm',
+      effect: confirmsAtOnce ? 'Confirmed on save'
+        : elevated && !known ? 'Confirmed on save when it is ready'
+          : elevated ? 'Saved to wait: not ready to confirm' : 'Waits for a second person to confirm',
     }] : []),
     ...linked.map(l => ({ key: `dev-${l.role}-${l.tag}`, label: `${l.role} instrument`, before: 'None', after: `${l.tag}, from ${fmtDay(l.day)}`, effect: 'Linked' })),
   ];
@@ -66,10 +75,14 @@ export function useLoopTypesEdit(editLoopId: string | undefined, elevated: boole
   }
 
   return {
-    tab: { normalMode: mode, onNormalMode: setNormalMode, draft, onDraft: setDraft },
+    // CHG-381: the draft's readiness rides with the tab (its line under the fields; the same cached answer as the save words)
+    tab: { normalMode: mode, onNormalMode: setNormalMode, draft, onDraft: setDraft, readiness: ready },
     problem: problem ? `Structure: ${problem}` : null,
     /** Under Update loop: an Engineer's new structure is not used yet. */
-    saveNote: draft && !confirmsAtOnce ? `The ${kindWord(draft.kind).toLowerCase()} is sent for confirmation` : null,
+    saveNote: !draft || confirmsAtOnce || (elevated && !known) ? null
+      : elevated ? `The ${kindWord(draft.kind).toLowerCase()} waits: not ready to confirm`
+        : `The ${kindWord(draft.kind).toLowerCase()} is sent for confirmation`,
+
     onLinked: (role: InstrumentRole, tag: string, day: string) => setLinked(l => [...l, { role, tag, day }]),
     reviewRows,
     applyAfterSave,

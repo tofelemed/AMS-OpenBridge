@@ -10,6 +10,10 @@ import * as ins from '../api/cpm/instruments';
 export const LT_KEYS = {
   structures: ['cpm', 'structures'] as const,
   structureHistory: (id: string) => ['cpm', 'structures', id, 'history'] as const,
+  /** CHG-380: under the structures key, so every structure change refreshes the readiness too. */
+  readiness: (id: string) => ['cpm', 'structures', id, 'readiness'] as const,
+  draftReadiness: (body: string) => ['cpm', 'structures', 'draft-readiness', body] as const,
+  memberSignals: ['cpm', 'structure-member-signals'] as const,
   normalMode: (loopId: string) => ['cpm', 'normal-mode', loopId] as const,
   instruments: ['cpm', 'instruments'] as const,
   instrument: (tag: string) => ['cpm', 'instruments', 'one', tag] as const,
@@ -22,6 +26,32 @@ export const useStructures = () => useQuery({ queryKey: LT_KEYS.structures, quer
 
 export const useStructureHistory = (id: string | null) =>
   useQuery({ queryKey: LT_KEYS.structureHistory(id ?? ''), queryFn: () => st.getStructureHistory(id!), enabled: !!id });
+
+/** CHG-380: a stored structure's readiness (only asked for kinds other than a cascade: a cascade is always ready). */
+export const useStructureReadiness = (id: string | null | undefined, enabled = true) =>
+  useQuery({
+    queryKey: LT_KEYS.readiness(id ?? ''),
+    queryFn: ({ signal }) => st.getStructureReadiness(id!, signal),
+    enabled: !!id && enabled,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+/** CHG-380: a draft's readiness, asked again whenever the request changes (null = nothing to ask yet). */
+export function useDraftReadiness(req: st.StructureRequest | null) {
+  const body = req ? JSON.stringify(req) : '';
+  return useQuery({
+    queryKey: LT_KEYS.draftReadiness(body),
+    queryFn: ({ signal }) => st.getDraftReadiness(req!, signal),
+    enabled: !!req,
+    staleTime: 15_000,
+    retry: false,
+  });
+}
+
+/** CHG-380: the member-signal catalogue (contract, changes only with a release). */
+export const useMemberSignals = (enabled = true) =>
+  useQuery({ queryKey: LT_KEYS.memberSignals, queryFn: st.getMemberSignals, enabled, staleTime: 3_600_000, retry: false });
 
 export const useNormalMode = (loopId: string | undefined) =>
   useQuery({ queryKey: LT_KEYS.normalMode(loopId ?? ''), queryFn: () => st.getNormalMode(loopId!), enabled: !!loopId });

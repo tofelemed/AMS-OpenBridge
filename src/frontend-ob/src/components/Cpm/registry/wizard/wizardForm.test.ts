@@ -106,3 +106,25 @@ describe('activateRequestOf signal roles (loop types B1)', () => {
     expect(activateRequestOf(f, undefined, false).tags).toEqual([{ signalRole: 'PV', unsPath: 'a/b/x.pv' }]);
   });
 });
+
+// CHG-383 (loop types Phase 6B round 2b): the structure signals (WILD_FLOW, RATIO_SP, VP_B, SEL, FF, FF_ON) are optional tags
+describe('activateRequestOf member signals (CHG-383)', () => {
+  const withSignals = { ...loop, tags: { ...loop.tags, sel: 'a/b/x.sel', FF: 'a/b/x.ff' } } as CpmLoop;
+  it('reads them from the stored tags and always sends them back', () => {
+    const f = initialForm(withSignals);
+    expect(f.memberSignals).toEqual({ SEL: 'a/b/x.sel', FF: 'a/b/x.ff' });
+    const roles = activateRequestOf(f, withSignals, false).tags!.map(t => `${t.signalRole}=${t.unsPath}`);
+    expect(roles).toContain('SEL=a/b/x.sel');
+    expect(roles).toContain('FF=a/b/x.ff');
+    // a form that never held them (no memberSignals key) still sends the stored ones
+    const { memberSignals: _drop, ...bare } = f;
+    expect(activateRequestOf(bare, withSignals, false).tags!.map(t => t.signalRole)).toEqual(expect.arrayContaining(['SEL', 'FF']));
+  });
+  it('an emptied field removes the tag; a typed one is added; a bad path is refused like the others', () => {
+    const f = { ...initialForm(withSignals), memberSignals: { SEL: '', FF: 'a/b/x.ff', WILD_FLOW: 'a/b/x.wf' } };
+    const roles = activateRequestOf(f, withSignals, false).tags!.map(t => t.signalRole);
+    expect(roles).not.toContain('SEL');
+    expect(roles).toEqual(expect.arrayContaining(['FF', 'WILD_FLOW']));
+    expect(diffSettings(initialForm(withSignals), f).map(c => c.label)).toEqual(expect.arrayContaining(['Wild flow', 'Selected']));
+  });
+});

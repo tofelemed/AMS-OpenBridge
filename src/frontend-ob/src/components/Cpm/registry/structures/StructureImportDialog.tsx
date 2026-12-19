@@ -85,6 +85,7 @@ export const StructureImportDialog: React.FC<{
         <Toggletip variant="how-to" label="Structure file">
           <p>Columns: {STRUCTURE_CSV_HEADER.replace(/,/g, ', ')}.</p>
           <p>The first loop is a cascade’s master, the second its slave. Nothing is saved until you import.</p>
+          <p>Other structures: the first loop is the ratio loop, the controller, a competing loop or the corrected loop; the second the wild flow, valve A, the other competing loop or the input loop. Settings are entered with Change on the structure’s page.</p>
         </Toggletip>
         <ObcButton variant="flat" onClick={() => downloadTextFile('structures-template.csv', `${STRUCTURE_CSV_HEADER}\nCascade,TIC10101,TIC10102,valve,,\n`)}>Download template</ObcButton>
       </div>

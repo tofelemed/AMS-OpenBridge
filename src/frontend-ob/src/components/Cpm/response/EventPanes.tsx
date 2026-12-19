@@ -14,6 +14,7 @@
  * CHG-200 (final test #1; C4): the redraw dialog's open state lives here and the dialog renders outside the note, so it stays
  * through Done after the redraw lands; once redrawn the note goes (the one "Redrawn from the historian" line says it).
  * CHG-337 (loop types): an event of a cascade member shows its cascade facts under the result (cascade/CascadeEventBlock).
+ * CHG-389 (round 2b): an event of a ratio / split range / override / feedforward member its structure facts (StructureEventBlock).
  */
 import React from 'react';
 import { EmptyState, QueryError } from '../shared';
@@ -21,6 +22,7 @@ import type { GateArtifacts } from '../evidence/useGateArtifacts';
 import type { useEvidenceManifest } from '../evidence/useEvidence';
 import { ResultCard } from './ResultCard';
 import { CascadeEventBlock } from './cascade/CascadeEventBlock';
+import { StructureEventBlock } from './cascade/StructureEventBlock';
 import { ResponseTrends } from './trends/ResponseTrends';
 import { RequireKinds } from '../evidence/views/viewSupport';
 import { ResidualPanel } from './ResidualPanel';
@@ -92,6 +94,7 @@ export const EventPanes: React.FC<EventPanesProps> = ({ tab, timeZone, detail, m
       <>
         <ResultCard result={result} metrics={metrics} loading={detail.isLoading} pvUnit={pvUnit} />
         <CascadeEventBlock result={result} />
+        <StructureEventBlock result={result} />
         {notKept && !redrawn && (
           <ArraysNote state={notKept}>
             {redrawable && <RedrawButton result={result} t0Ms={t0Ms} onOpen={() => setRedrawOpen(true)} />}
