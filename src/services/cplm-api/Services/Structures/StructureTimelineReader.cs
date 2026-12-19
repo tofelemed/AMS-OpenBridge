@@ -30,7 +30,8 @@ public static class StructureTimelineReader
     internal const string PairRecordsSql = """
         SELECT structure_id AS StructureId, pair_record_id AS PairRecordId, speed_ratio AS Value, speed_ratio_state AS State,
                speed_ratio_basis AS Basis, speed_ratio_reason AS Reason, computed_at_ms AS AtMs,
-               inner_event_id AS InnerEventId, outer_event_id AS OuterEventId
+               inner_event_id AS InnerEventId, outer_event_id AS OuterEventId,
+               inner_model_state AS InnerModelState, outer_model_state AS OuterModelState
         FROM analytics.cascade_response_pair
         WHERE structure_id = ANY(@ids) AND computed_at_ms < @toMs
         ORDER BY structure_id, computed_at_ms, pair_record_id
@@ -70,6 +71,8 @@ public static class StructureTimelineReader
         public long AtMs { get; set; }
         public Guid? InnerEventId { get; set; }
         public Guid? OuterEventId { get; set; }
+        public string? InnerModelState { get; set; }
+        public string? OuterModelState { get; set; }
     }
 
     private sealed class RegistryRow
@@ -143,7 +146,8 @@ public static class StructureTimelineReader
         {
             var rows = await conn.QueryAsync<PairRow>(new CommandDefinition(PairRecordsSql, new { ids, toMs }, cancellationToken: ct));
             return rows.Select(r => new TimelinePairRecord(r.StructureId, r.PairRecordId,
-                new EnvelopeSpeedRatio(r.Value, r.State, r.Basis, r.Reason, r.AtMs, r.InnerEventId, r.OuterEventId))).ToList();
+                new EnvelopeSpeedRatio(r.Value, r.State, r.Basis, r.Reason, r.AtMs, r.InnerEventId, r.OuterEventId,
+                    r.InnerModelState, r.OuterModelState))).ToList();                            // R02 M1 (CHG-394)
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
         {

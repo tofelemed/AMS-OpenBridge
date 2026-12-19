@@ -27,6 +27,13 @@ public class PairAssessment implements Serializable {
     public String dominantState = CascadeState.UNKNOWN.name();
     public double closedShare, masterManualShare, masterNotControllingShare, openShare, openSlaveManualShare;
     public double primaryDirectShare, slaveNotControllingShare, unknownShare, unexpectedMasterModeShare;
+    /** R02 H5 (CHG-391): the share with the slave in RCAS - set point from a computer, no closed-pair claim. */
+    public double supervisorySpShare;
+    /**
+     * R02 H5 (CHG-391): the raw mode values of the window that are no vocabulary word (distinct, at most 8): those instants
+     * read UNKNOWN (reason {@link CompoundMode#MODE_NOT_IN_VOCABULARY}), never a guess. Null = a record before R02.
+     */
+    public String[] unmappedModes;
     public double spQuietShare;
     /**
      * CHG-274: the share of slave instants that are CLOSED or have a quiet SP - the period the slave's valve shape is judged
@@ -36,7 +43,10 @@ public class PairAssessment implements Serializable {
     public double slaveValveMaskShare = Double.NaN;
 
     // ── pair measures (2.5) ───────────────────────────────────────
-    /** OK / CHECK_LINK_OR_SCALING / NOT_RESOLVABLE. */
+    /**
+     * OK / UNEXPLAINED_DEMAND_MISMATCH / NOT_RESOLVABLE (R02 L2, CHG-398: the declared transforms applied first; a mismatch
+     * is "unexplained", never a confirmed scaling fault). A record before R02 may still say CHECK_LINK_OR_SCALING.
+     */
     public String linkState = "NOT_RESOLVABLE";
     public double linkMismatchShare = Double.NaN;
     /** FOLLOWS / NOT_FOLLOWING / NOT_RESOLVABLE. */
@@ -49,6 +59,13 @@ public class PairAssessment implements Serializable {
     public String speedRatioBasis = "INTEGRAL_TIME";
     /** CHG-294: the model-based ratio's state and reason when the envelope carried one (null = no pair record yet). */
     public String speedRatioModelState, speedRatioModelReason;
+    /**
+     * R02 M1 (CHG-394, E19, T08 / T48): how the speed ratio was estimated - IDENTIFIED_MODEL / TI_PROXY / UNAVAILABLE - with
+     * its evidence authority (CONFIRMING only for an identified model whose inner and outer models are VALIDATED;
+     * PROVISIONAL for the Ti proxy and for CANDIDATE or unknown-quality models; NONE when unavailable), the model quality
+     * (VALIDATED / CANDIDATE / UNKNOWN), the band policy and, when unavailable, why. Null = a record before R02.
+     */
+    public String speedEstimationMethod, speedEvidenceAuthority, speedModelQuality, speedThresholdPolicy, speedUnavailableReason;
     public boolean slaveLimited;
     public double slaveLimitedShare = Double.NaN;
     /**
@@ -64,6 +81,13 @@ public class PairAssessment implements Serializable {
     public double masterSwingPeriodS = Double.NaN, masterSwingShare = Double.NaN;
     /** CHG-275: the follow check over the closed instants the master does NOT swing (NaN: none or too few of them). */
     public double followOutsideCalmShare = Double.NaN;
+    /**
+     * R02 M2 (CHG-395, E02, T07): what the follow state rests on - SERVICE_ERROR (SP - PV against the band; no qualified
+     * inner reference model, today's case) or MODEL_RESIDUAL (PV - predicted PV of a qualified inner reference-response
+     * model; the service error stays in {@link #followOutsideShare}). Null = a record before R02.
+     */
+    public String followBasis;
+    public double followModelResidualShare = Double.NaN;
     public double masterPeriodS = Double.NaN;
     public double slavePeriodS = Double.NaN;
     /** TRUE / FALSE / NOT_RESOLVABLE: the slave cycles while in AUT with a quiet SP (cause rule 4). */
@@ -74,7 +98,12 @@ public class PairAssessment implements Serializable {
     /** VP_FOLLOWS / VP_NOT_FOLLOWING / NO_VP. */
     public String slaveVpState = "NO_VP";
     public double slaveVpMismatchShare = Double.NaN;
-    /** SHAPE_FOUND / NO_SHAPE / NOT_EVALUATED (valve shape on the slave while it controls: closed or SP quiet, CHG-274). */
+    /**
+     * STICTION_QUALIFIED / SHAPE_FOUND / NO_SHAPE / NOT_EVALUATED (valve shape on the slave while it controls: closed or SP
+     * quiet, CHG-274). R02 H6 (CHG-392): SHAPE_FOUND is a descriptive nonlinearity feature ("valve suspected") and never the
+     * pair cause on its own; STICTION_QUALIFIED = the engine's stiction multi-evidence (shape with corners plus at least two
+     * non-geometry evidences), which may support it.
+     */
     public String slaveShapeState = "NOT_EVALUATED";
     public double masterBadShare, slaveBadShare;
 
@@ -86,6 +115,28 @@ public class PairAssessment implements Serializable {
     /** The one loop of the pair the problem is counted on; null when nothing is counted for the pair. */
     public String countedOnLoopId;
     public String causeReason = "";
+    /**
+     * R02 H1 / M3 (CHG-390, CHG-396): the evidence behind the cause. {@link #instrumentLoopIds}: every loop whose measurement
+     * (or valve positioner) was not valid - each inhibits only the checks that use it ({@link #inhibitedChecks}); the
+     * partner's finding that does not use the failed signal is kept as {@link #independentCause} (two faults stay two issues).
+     * {@link #hypotheses}: every candidate the eligible evidence raised; {@link #unresolved}: a problem exists but no single
+     * cause is identified (the cause then names the observation, or NOT_DECIDED). {@link #observations}: what was seen
+     * (SLAVE_AT_LIMIT, SLAVE_NOT_FOLLOWING, VALVE_SUSPECTED, UPSTREAM_DEMAND_NOT_VALID, ...). Null arrays = a record before R02.
+     */
+    public String[] instrumentLoopIds;
+    public String independentCause, independentCauseLoopId, independentCauseReason;
+    public PairHypothesis[] hypotheses;
+    public boolean unresolved;
+    public String[] observations;
+    public String[] inhibitedChecks;
+
+    // ── R02 H9 (CHG-397): the eligible homogeneous time the pair dynamics used ──────────────────────────────────────
+    /** Closed with valid inputs (s), the number of such segments, and the one segment the cycle / lag / shape checks used. */
+    public double eligibleDurationS = Double.NaN, dynamicsSegmentS = Double.NaN;
+    public int eligibleSegments;
+    /** The excluded time by reason (parallel arrays: e.g. STATE_OPEN / SLAVE_INPUT_INVALID / DATA_GAP, seconds). */
+    public String[] excludedReasons;
+    public double[] excludedDurationsS;
 
     // ── this loop's view ──────────────────────────────────────────
     public String role;
@@ -129,6 +180,7 @@ public class PairAssessment implements Serializable {
         s.put("PRIMARY_DIRECT", primaryDirectShare);
         s.put("SLAVE_NOT_CONTROLLING", slaveNotControllingShare);
         s.put("UNKNOWN", unknownShare);
+        if (unmappedModes != null) s.put("SUPERVISORY_SP", supervisorySpShare);   // R02 H5 (a pre-R02 record: absent)
         o.put("unexpected_master_mode_share", unexpectedMasterModeShare);
         o.put("sp_quiet_share", spQuietShare);
         num(o, "slave_valve_mask_share", slaveValveMaskShare);
@@ -173,6 +225,7 @@ public class PairAssessment implements Serializable {
         num(o, "own_masked_mae", ownMaskedMae);
         if (ownDiagnosis != null) o.put("own_diagnosis", ownDiagnosis);
         PairStateSegments.write(this, o);                        // CHG-348
+        PairFindingsJson.write(this, o);                         // R02 (CHG-390..398)
     }
 
     /** The JSON of {@link #write}; null when the node is absent (a record from a jar without Phase 2). */
@@ -240,6 +293,8 @@ public class PairAssessment implements Serializable {
         p.ownMaskedMae = num(n, "own_masked_mae");
         p.ownDiagnosis = text(n, "own_diagnosis");
         PairStateSegments.read(n, p);                            // CHG-348
+        p.supervisorySpShare = s.path("SUPERVISORY_SP").asDouble(0);
+        PairFindingsJson.read(n, p);                             // R02 (CHG-390..398)
         return p;
     }
 

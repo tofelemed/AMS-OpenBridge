@@ -33,16 +33,22 @@ public final class MasterSwing {
     private MasterSwing() {
     }
 
-    /** Per slave instant: closed and the master swings there. All false when the master output does not cycle. */
+    /**
+     * Per slave instant: closed and the master swings there. All false when the master output does not cycle. R02 H9
+     * (CHG-397): the swing period is read on {@code periodSamples} - the master samples of the one eligible segment (all of
+     * them when the window is all eligible) - never on separate pieces glued together; the peak-to-peak stays per instant.
+     */
     public static boolean[] swinging(PairAssessment a, PairTimeline t, PairMeasures.Scale sc, List<Integer> closed,
-                                     CplmLoopDynamicsProfile slaveProfile) {
+                                     CplmLoopDynamicsProfile slaveProfile, List<CplmNormalizedSample> periodSamples) {
         boolean[] out = new boolean[t.size()];
-        if (t.master.isEmpty() || closed.isEmpty()) return out;
-        double[] op = new double[t.master.size()];
-        for (int k = 0; k < op.length; k++) op[k] = PairMeasures.pct(t.master.get(k).op, sc.masterOpLow, sc.masterOpHigh);
-        double period = PairSignals.cyclePeriodS(op, SignalMath.inferSamplePeriodSec(t.master), slaveProfile);
+        if (t.master.isEmpty() || closed.isEmpty() || periodSamples.isEmpty()) return out;
+        double[] pop = new double[periodSamples.size()];
+        for (int k = 0; k < pop.length; k++) pop[k] = PairMeasures.pct(periodSamples.get(k).op, sc.masterOpLow, sc.masterOpHigh);
+        double period = PairSignals.cyclePeriodS(pop, SignalMath.inferSamplePeriodSec(periodSamples), slaveProfile);
         a.masterSwingPeriodS = period;
         if (!(period > 0) || !Double.isFinite(period)) return out;
+        double[] op = new double[t.master.size()];
+        for (int k = 0; k < op.length; k++) op[k] = PairMeasures.pct(t.master.get(k).op, sc.masterOpLow, sc.masterOpHigh);
         double[] ptp = peakToPeak(t.master, op, t.ts, (long) (period * 500.0));   // half a cycle each side, ms
         for (int i : closed) out[i] = ptp[i] >= RoleDefaults.MASTER_SWING_MIN_PP;
         return out;

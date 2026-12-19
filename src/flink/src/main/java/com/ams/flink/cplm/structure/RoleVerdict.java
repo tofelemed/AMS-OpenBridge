@@ -95,7 +95,10 @@ public final class RoleVerdict {
         PairAssessment p = result.cascade;
         if (p == null) return result;
         if (p.closedShare < RoleDefaults.CLOSED_TARGET_SHARE && p.unknownShare < 1.0) flag(result, "CASCADE_NOT_CLOSED");
-        if ("CHECK_LINK_OR_SCALING".equals(p.linkState)) flag(result, "CASCADE_CHECK_LINK");
+        // R02 L2 (CHG-398): UNEXPLAINED_DEMAND_MISMATCH; a record before R02 says CHECK_LINK_OR_SCALING
+        if ("UNEXPLAINED_DEMAND_MISMATCH".equals(p.linkState) || "CHECK_LINK_OR_SCALING".equals(p.linkState)) {
+            flag(result, "CASCADE_CHECK_LINK");
+        }
         if (judgedAsStandalone(p)) return result;
         if (blocked(p, Check.SP_BEHAVIOUR) != null) result.gate2Status = NA;
         if (blocked(p, Check.EFFORT) != null) result.gate4Status = NA;

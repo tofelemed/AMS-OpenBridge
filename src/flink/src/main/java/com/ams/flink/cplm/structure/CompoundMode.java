@@ -16,6 +16,16 @@ import java.util.Locale;
  *
  * Used ONLY for loops in a control structure or with a declared normal mode. A standalone loop's automatic answer stays
  * {@link ModeVocabulary#isAutomatic} exactly as before (the parity rule).
+ *
+ * <p>R02 H5 (CHG-391, SME review R02 section 4, T03 / T47): a word is recognised only as an exact vocabulary word (whole
+ * tokens of a compound value); the old "contains AUTO / CASCADE" fallback is gone, so an unmapped vendor string is UNKNOWN
+ * (null here) with the reason {@link #MODE_NOT_IN_VOCABULARY}, and the raw value stays on the sample as reported. Nothing
+ * is inferred from the four gateway codes (1 AUT, 2 MAN, 3 CAS, 4 IMAN): RCAS / PRD / TRK / O/S are read only when the
+ * value itself says so.
+ *
+ * <p>R02 L1 (D01, pending): the compound precedence above is the owner's list; whether RCAS / ROUT stack above MAN / AUT /
+ * CAS must come from the plant's licensed CENTUM function-block manual. Until it is supplied the order is NOT changed; at
+ * Marun the gateway sends single codes, so no compound value reaches this rule today.
  */
 public final class CompoundMode {
 
@@ -23,6 +33,18 @@ public final class CompoundMode {
     public enum Word { OS, IMAN, TRK, MAN, AUT, CAS, PRD, RCAS, ROUT, SUP }
 
     private CompoundMode() {
+    }
+
+    /** R02 H5: why a value has no actual mode - blank / UNKNOWN. */
+    public static final String MODE_MISSING = "MODE_MISSING";
+    /** R02 H5: why a value has no actual mode - no exact vocabulary word in it (never guessed from a substring). */
+    public static final String MODE_NOT_IN_VOCABULARY = "MODE_NOT_IN_VOCABULARY";
+
+    /** Why {@link #actual} gives no mode for this value; null when it gives one. */
+    public static String unknownReason(String mode) {
+        if (actual(mode) != null) return null;
+        String m = mode == null ? "" : mode.trim().toUpperCase(Locale.ROOT);
+        return m.isEmpty() || "UNKNOWN".equals(m) ? MODE_MISSING : MODE_NOT_IN_VOCABULARY;
     }
 
     /** The actual mode of a value; null when blank, UNKNOWN or no recognised word (an unknown word never guesses). */
@@ -46,16 +68,14 @@ public final class CompoundMode {
             }
             if (w != null && (best == null || w.ordinal() < best.ordinal())) best = w;
         }
-        if (best != null) return best;
-        // the vocabulary's own fallback for vendor strings (AUTO-..., ...CASCADE...), unchanged
-        return fromClass(ModeVocabulary.classify(m), m);
+        return best;                                              // R02 H5: no substring fallback (unknown, not guessed)
     }
 
     /** One word (no separators): its CENTUM word, or null. */
     static Word word(String token) {
         if (token == null || token.isEmpty()) return null;
         if ("O/S".equals(token)) return Word.OS;
-        ModeVocabulary.ModeClass c = ModeVocabulary.words().get(token);
+        ModeVocabulary.ModeClass c = ModeVocabulary.classifyExact(token);
         return c == null ? null : fromClass(c, token);
     }
 

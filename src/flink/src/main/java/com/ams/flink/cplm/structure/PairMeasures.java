@@ -19,6 +19,12 @@ import java.util.List;
  * Everything is computed from the two loops' samples, the structure's scales and each loop's CLASS-DEFAULT profile
  * (CplmDynamicsParameterSetSupport.resolveDefault from the loop id, type and asset the samples carry) - never from the
  * profile only one side holds - so the master's and the slave's windows produce identical figures.
+ *
+ * <p>SME review R02 (workstream A): the cycle period, lag, master swing and slave shape read one eligible homogeneous
+ * segment ({@link PairEligibility}, H9 CHG-397) and the follow check only eligible instants; the speed ratio carries its
+ * method and authority ({@link SpeedEvidence}, M1 CHG-394); the follow check uses a qualified reference model's residual
+ * when one exists ({@link ReferenceResponse}, M2 CHG-395); the link check applies the declared transforms (L2 CHG-398).
+ * The valve-position check {@link #vp} is unchanged here (workstream B owns it; {@link PositionerLag} is the lag helper).
  */
 public final class PairMeasures {
 
@@ -30,6 +36,15 @@ public final class PairMeasures {
         /** CHG-294: the cascade's model-based speed ratio from the envelope (null state = no pair record yet). */
         public Double modelSpeedRatio;
         public String modelSpeedRatioState, modelSpeedRatioReason;
+        /** R02 M1 (CHG-394): the inner and outer models' states (VALIDATED / CANDIDATE); null = not sent (quality UNKNOWN). */
+        public String modelInnerState, modelOuterState;
+        /**
+         * R02 L2 (CHG-398): the link's declared transforms, in engineering units of the slave SP - a bias added to the scaled
+         * master output and a rate limit (EU/s) on the working set point. Null = not declared: no transform (the pending case).
+         */
+        public Double linkBias, linkRateLimit;
+        /** R02 M2 (CHG-395): a qualified inner reference-response model; null = none (pending D14, the follow check uses SP - PV). */
+        public ReferenceResponse innerReference;
 
         public double slaveSpan() {
             return Double.isFinite(slaveSpLow) && Double.isFinite(slaveSpHigh) && slaveSpHigh > slaveSpLow ? slaveSpHigh - slaveSpLow : Double.NaN;
@@ -51,6 +66,8 @@ public final class PairMeasures {
         a.primaryDirectShare = t.share(CascadeState.PRIMARY_DIRECT);
         a.slaveNotControllingShare = t.share(CascadeState.SLAVE_NOT_CONTROLLING);
         a.unknownShare = t.share(CascadeState.UNKNOWN);
+        a.supervisorySpShare = t.share(CascadeState.SUPERVISORY_SP);                        // R02 H5
+        a.unmappedModes = t.unmappedModes.toArray(new String[0]);
         a.unexpectedMasterModeShare = t.unexpectedMasterModeShare;
         a.spQuietShare = t.spQuietShare();
         a.masterBadShare = badShare(t.master);
@@ -66,14 +83,19 @@ public final class PairMeasures {
         // an inner flow loop) or on a quiet SP; the SP-quiet mask alone never held for a closed cascade (lab: 0.7 %)
         a.slaveValveMaskShare = t.size() == 0 ? 0 : (double) controlling / t.size();
         double tsSec = SignalMath.inferSamplePeriodSec(t.slave);
+        PairEligibility el = PairEligibility.of(t);                                         // R02 H9
+        el.fill(a);
         link(a, t, sc, closed);
-        speedRatio(a, t, sc);
-        cycles(a, t, masterDefault, slaveDefault, tsSec);
+        speedRatio(a, t, sc, el);
+        cycles(a, t, masterDefault, slaveDefault, tsSec, el);
         // CHG-275: while the master swings, the slave's limit time is the master's (tuning), and so is its follow error (its
         // SP moves faster and further than a follow band can judge): the slave's own evidence (rule 5) reads the rest
-        boolean[] swing = MasterSwing.swinging(a, t, sc, closed, slaveDefault);
+        boolean[] swing = MasterSwing.swinging(a, t, sc, closed, slaveDefault,
+                el.longest == null ? java.util.Collections.<CplmNormalizedSample>emptyList() : el.masterWithin(el.longest));
         limited(a, t, sc, closed, swing);
-        follow(a, t, closed, tsSec, swing);
+        List<Integer> eligible = new ArrayList<>();
+        for (int i = 0; i < t.size(); i++) if (el.eligible[i]) eligible.add(i);
+        follow(a, t, sc, eligible, tsSec, swing, el);
         vp(a, t, sc, closed, slaveDefault);
         a.slaveShapeState = "NOT_EVALUATED";                      // evaluated on demand by the cause rules (rule 3)
     }
@@ -89,47 +111,103 @@ public final class PairMeasures {
         return (double) bad / s.size();
     }
 
-    /** Slave SP against the scaled master output while closed (the modes decide the state; this only checks the link). */
+    /**
+     * Slave SP against the scaled master output while closed (the modes decide the state; this only checks the link).
+     * R02 L2 (CHG-398, E01, T06): the expected working SP applies the declared transforms first - the bias, then the rate
+     * limit from the previous expected working SP (each closed run starts from the observed SP) - so a rate-limited link
+     * that works as configured has no residual; with no declared transform the comparison is the plain scaled output, as
+     * before. A residual above the tolerance is an UNEXPLAINED_DEMAND_MISMATCH, never a confirmed scaling fault.
+     */
     static void link(PairAssessment a, PairTimeline t, Scale sc, List<Integer> closed) {
         double span = sc.slaveSpan();
         if (!Double.isFinite(span)) return;                       // no declared slave range: the link cannot be checked
         int counted = 0, off = 0;
         double tol = RoleDefaults.LINK_TOLERANCE_PCT_OF_SPAN / 100.0 * span;
+        double working = Double.NaN;
+        int prev = -2;
         for (int i : closed) {
             CplmNormalizedSample m = t.masterAt[i];
-            if (m == null) continue;
-            double expected = sc.slaveSpLow + pct(m.op, sc.masterOpLow, sc.masterOpHigh) / 100.0 * span;
+            if (m == null) {
+                prev = -2;
+                continue;
+            }
+            double expected = expectedWorkingSp(sc, span, m.op, prev == i - 1 ? working : t.slave.get(i).sp,
+                    prev == i - 1 ? (t.ts[i] - t.ts[i - 1]) / 1000.0 : Double.NaN);
+            working = expected;
+            prev = i;
             counted++;
             if (Math.abs(t.slave.get(i).sp - expected) > tol) off++;
         }
         if (counted < RoleDefaults.MIN_PAIR_SAMPLES) return;
         a.linkMismatchShare = (double) off / counted;
-        a.linkState = a.linkMismatchShare > RoleDefaults.LINK_MISMATCH_MAX_SHARE ? "CHECK_LINK_OR_SCALING" : "OK";
+        a.linkState = a.linkMismatchShare > RoleDefaults.LINK_MISMATCH_MAX_SHARE ? "UNEXPLAINED_DEMAND_MISMATCH" : "OK";
     }
 
-    static void follow(PairAssessment a, PairTimeline t, List<Integer> closed, double tsSec, boolean[] swing) {
-        if (!(t.slaveSpan > 0) || closed.size() < RoleDefaults.MIN_PAIR_SAMPLES) return;
+    /**
+     * The working SP the declared link transforms give for a master output: scaled, plus the bias, then limited to the rate
+     * limit from {@code previous} over {@code dtS} (no limit when either is unknown or no rate limit is declared).
+     */
+    static double expectedWorkingSp(Scale sc, double span, double masterOp, double previous, double dtS) {
+        double raw = sc.slaveSpLow + pct(masterOp, sc.masterOpLow, sc.masterOpHigh) / 100.0 * span
+                + (sc.linkBias == null ? 0 : sc.linkBias);
+        if (sc.linkRateLimit == null || !(sc.linkRateLimit > 0) || !Double.isFinite(previous) || !(dtS > 0)) return raw;
+        double step = sc.linkRateLimit * dtS;
+        return Math.max(previous - step, Math.min(previous + step, raw));
+    }
+
+    /**
+     * The slave follows its SP: the share of eligible instants (R02 H9: closed with valid inputs) outside the band. R02 M2
+     * (CHG-395): with a qualified inner reference model the state reads the model residual (PV - predicted PV, each
+     * eligible segment predicted from its own first PV); the service error share is kept in followOutsideShare either way.
+     * The lag reads one eligible segment, never pieces glued together.
+     */
+    static void follow(PairAssessment a, PairTimeline t, Scale sc, List<Integer> eligible, double tsSec, boolean[] swing,
+                       PairEligibility el) {
+        a.followBasis = "SERVICE_ERROR";
+        if (!(t.slaveSpan > 0) || eligible.size() < RoleDefaults.MIN_PAIR_SAMPLES) return;
         double band = RoleDefaults.FOLLOW_BAND_PCT_OF_SPAN / 100.0 * t.slaveSpan;
-        int out = 0, calm = 0, calmOut = 0;
-        for (int i : closed) {
+        double[] residual = sc == null || sc.innerReference == null ? null : modelResidual(t, sc.innerReference, el);
+        int out = 0, calm = 0, calmOut = 0, modelOut = 0;
+        for (int i : eligible) {
             boolean outside = Math.abs(t.slave.get(i).sp - t.slave.get(i).pv) > band;
             if (outside) out++;
+            boolean judged = residual == null ? outside : Math.abs(residual[i]) > band;
+            if (judged) modelOut++;
             if (swing[i]) continue;                                   // CHG-275: the master's swing, not the slave's following
             calm++;
-            if (outside) calmOut++;
+            if (judged) calmOut++;
         }
         if (calm >= RoleDefaults.MIN_PAIR_SAMPLES) a.followOutsideCalmShare = (double) calmOut / calm;
-        a.followOutsideShare = (double) out / closed.size();
-        a.followState = a.followOutsideShare > RoleDefaults.FOLLOW_OUTSIDE_MAX_SHARE ? "NOT_FOLLOWING" : "FOLLOWS";
-        if (tsSec > 0) {
-            double[] sp = new double[t.size()], pv = new double[t.size()];
-            for (int i = 0; i < t.size(); i++) {
-                sp[i] = t.slave.get(i).sp;
-                pv[i] = t.slave.get(i).pv;
+        a.followOutsideShare = (double) out / eligible.size();
+        double judgedShare = a.followOutsideShare;
+        if (residual != null) {
+            a.followBasis = "MODEL_RESIDUAL";
+            a.followModelResidualShare = judgedShare = (double) modelOut / eligible.size();
+        }
+        a.followState = judgedShare > RoleDefaults.FOLLOW_OUTSIDE_MAX_SHARE ? "NOT_FOLLOWING" : "FOLLOWS";
+        int[] seg = el.longest;
+        if (tsSec > 0 && seg != null) {
+            int n = seg[1] - seg[0];
+            double[] sp = new double[n], pv = new double[n];
+            for (int k = 0; k < n; k++) {
+                sp[k] = t.slave.get(seg[0] + k).sp;
+                pv[k] = t.slave.get(seg[0] + k).pv;
             }
             PairSignals.Lag lag = PairSignals.bestLag(sp, pv, (int) (RoleDefaults.FOLLOW_MAX_LAG_S / tsSec));
             if (lag != null && lag.correlation >= RoleDefaults.WHO_LEADS_MIN_XCORR) a.followLagS = lag.lagSamples * tsSec;
         }
+    }
+
+    /** PV - predicted PV per instant (NaN outside the eligible segments); each segment is predicted from its own first PV. */
+    static double[] modelResidual(PairTimeline t, ReferenceResponse model, PairEligibility el) {
+        double[] r = new double[t.size()], sp = new double[t.size()];
+        java.util.Arrays.fill(r, Double.NaN);
+        for (int i = 0; i < t.size(); i++) sp[i] = t.slave.get(i).sp;
+        for (int[] seg : el.segments) {
+            double[] pred = model.predict(t.ts, sp, seg[0], seg[1], t.slave.get(seg[0]).pv);
+            for (int i = seg[0]; i < seg[1]; i++) r[i] = t.slave.get(i).pv - pred[i - seg[0]];
+        }
+        return r;
     }
 
     /**
@@ -172,42 +250,60 @@ public final class PairMeasures {
      * delivered on the envelope) when it is resolved - basis MODEL; otherwise (no pair record yet, or the models could not
      * resolve it: samples too slow, inner model missing) the Phase 2 proxy, master integral time / slave integral time
      * (CENTUM I on the samples), basis INTEGRAL_TIME, with the model's state and reason kept next to it.
+     * R02 M1 (CHG-394): each carries its method, authority and model quality ({@link SpeedEvidence}); the proxy reads the
+     * integral times of the eligible instants only (R02 H9; the whole window when it is all eligible), and a missing, zero,
+     * disabled or unit-ambiguous Ti makes it UNAVAILABLE, not a fault.
      */
-    static void speedRatio(PairAssessment a, PairTimeline t, Scale sc) {
+    static void speedRatio(PairAssessment a, PairTimeline t, Scale sc, PairEligibility el) {
         if (sc != null && sc.modelSpeedRatioState != null) {
             a.speedRatioModelState = sc.modelSpeedRatioState;
             a.speedRatioModelReason = sc.modelSpeedRatioReason;
             if (!"NOT_RESOLVABLE".equals(sc.modelSpeedRatioState) && sc.modelSpeedRatio != null && sc.modelSpeedRatio > 0) {
-                a.speedRatio = sc.modelSpeedRatio;
-                a.speedRatioState = a.speedRatio <= RoleDefaults.SPEED_RATIO_POOR_MAX ? "POOR"
-                        : a.speedRatio >= RoleDefaults.SPEED_RATIO_GOOD ? "GOOD" : "ACCEPTABLE";
-                a.speedRatioBasis = "MODEL";
+                SpeedEvidence.model(a, sc.modelSpeedRatio, sc.modelInnerState, sc.modelOuterState);
                 return;
             }
         }
-        double mi = medianIntegral(t.master), si = medianIntegral(t.slave);
-        if (!(mi > 0) || !(si > 0)) return;
-        a.speedRatio = mi / si;
-        a.speedRatioState = a.speedRatio <= RoleDefaults.SPEED_RATIO_POOR_MAX ? "POOR"
-                : a.speedRatio >= RoleDefaults.SPEED_RATIO_GOOD ? "GOOD" : "ACCEPTABLE";
+        boolean all = true;
+        for (boolean b : el.eligible) all &= b;
+        if (all) {
+            SpeedEvidence.tiProxy(a, t.master, t.slave);
+            return;
+        }
+        List<CplmNormalizedSample> m = new ArrayList<>(), s = new ArrayList<>();
+        for (int i = 0; i < t.size(); i++) {
+            if (!el.eligible[i]) continue;
+            s.add(t.slave.get(i));
+            m.add(t.masterAt[i]);
+        }
+        if (s.isEmpty()) {
+            SpeedEvidence.unavailable(a, "NO_ELIGIBLE_TIME");
+            return;
+        }
+        SpeedEvidence.tiProxy(a, m, s);
     }
 
-    static double medianIntegral(List<CplmNormalizedSample> s) {
-        List<Double> v = new ArrayList<>();
-        for (CplmNormalizedSample x : s) if (x.i != null && x.i > 0) v.add(x.i);
-        if (v.isEmpty()) return Double.NaN;
-        Collections.sort(v);
-        return v.get(v.size() / 2);
-    }
-
-    static void cycles(PairAssessment a, PairTimeline t, CplmLoopDynamicsProfile md, CplmLoopDynamicsProfile sd, double tsSec) {
-        a.masterPeriodS = PairSignals.cyclePeriodS(pvOf(t.master), SignalMath.inferSamplePeriodSec(t.master), md);
-        a.slavePeriodS = PairSignals.cyclePeriodS(pvOf(t.slave), tsSec, sd);
-        if (Double.isFinite(a.masterPeriodS) && Double.isFinite(a.slavePeriodS) && tsSec > 0) {
-            double[] mpv = new double[t.size()], spv = new double[t.size()];
-            for (int i = 0; i < t.size(); i++) {
-                mpv[i] = t.masterAt[i] == null ? Double.NaN : t.masterAt[i].pv;
-                spv[i] = t.slave.get(i).pv;
+    /**
+     * Each loop's cycle period and who leads. R02 H9 (CHG-397): on the longest eligible segment only (closed, valid inputs;
+     * the whole window when it is all eligible, exactly as before) - never separate pieces glued into one waveform; no
+     * eligible segment = no period. Cause rule 4's stretch (slave in AUT on a quiet SP) is a homogeneous run of valid slave
+     * samples.
+     */
+    static void cycles(PairAssessment a, PairTimeline t, CplmLoopDynamicsProfile md, CplmLoopDynamicsProfile sd, double tsSec,
+                       PairEligibility el) {
+        int[] seg = el.longest;
+        if (seg != null) {
+            List<CplmNormalizedSample> ms = el.masterWithin(seg);
+            List<CplmNormalizedSample> ss = el.whole(seg) ? t.slave : t.slave.subList(seg[0], seg[1]);
+            a.masterPeriodS = PairSignals.cyclePeriodS(pvOf(ms), SignalMath.inferSamplePeriodSec(ms), md);
+            a.slavePeriodS = PairSignals.cyclePeriodS(pvOf(ss), tsSec, sd);
+        }
+        if (seg != null && Double.isFinite(a.masterPeriodS) && Double.isFinite(a.slavePeriodS) && tsSec > 0) {
+            int n = seg[1] - seg[0];
+            double[] mpv = new double[n], spv = new double[n];
+            for (int k = 0; k < n; k++) {
+                int i = seg[0] + k;
+                mpv[k] = t.masterAt[i] == null ? Double.NaN : t.masterAt[i].pv;
+                spv[k] = t.slave.get(i).pv;
             }
             PairSignals.Lag lag = PairSignals.bestLag(mpv, spv, (int) (RoleDefaults.FOLLOW_MAX_LAG_S / tsSec));
             if (lag != null && lag.correlation >= RoleDefaults.WHO_LEADS_MIN_XCORR && lag.lagSamples != 0) {
@@ -215,23 +311,12 @@ public final class PairMeasures {
                 a.whoLeadsLagS = Math.abs(lag.lagSamples) * tsSec;
             }
         }
-        // cause rule 4: the longest stretch with the slave in AUT on a quiet SP
-        int bestFrom = -1, bestLen = 0, from = -1;
-        for (int i = 0; i <= t.size(); i++) {
-            boolean in = i < t.size() && t.state[i] == CascadeState.OPEN && t.spQuiet[i];
-            if (in && from < 0) from = i;
-            if (!in && from >= 0) {
-                if (i - from > bestLen) {
-                    bestLen = i - from;
-                    bestFrom = from;
-                }
-                from = -1;
-            }
-        }
-        if (bestLen < 64) return;
-        double[] seg = new double[bestLen];
-        for (int k = 0; k < bestLen; k++) seg[k] = t.slave.get(bestFrom + k).pv;
-        a.slaveCyclesAlone = Double.isFinite(PairSignals.cyclePeriodS(seg, tsSec, sd)) ? "TRUE" : "FALSE";
+        // cause rule 4: the longest stretch with the slave in AUT on a quiet SP, valid slave samples, no gap
+        int[] open = el.longestRun(i -> t.state[i] == CascadeState.OPEN && t.spQuiet[i] && t.slave.get(i).isGoodQuality());
+        if (open == null || open[1] - open[0] < 64) return;
+        double[] run = new double[open[1] - open[0]];
+        for (int k = 0; k < run.length; k++) run[k] = t.slave.get(open[0] + k).pv;
+        a.slaveCyclesAlone = Double.isFinite(PairSignals.cyclePeriodS(run, tsSec, sd)) ? "TRUE" : "FALSE";
     }
 
     static double[] pvOf(List<CplmNormalizedSample> s) {
@@ -259,16 +344,33 @@ public final class PairMeasures {
      * mask share - CHG-274: closed or on a quiet SP (before: SP quiet only, which a closed cascade never reaches) - the
      * slave's window judged as a standalone loop under its class-default profile selects a final-element family
      * (stiction / geometry) at a band (DETECTED or stronger).
+     *
+     * <p>R02 H6 (CHG-392, section 7, T09-T11): the shape is evaluated on one homogeneous run of valid slave samples while it
+     * controls (R02 H9; the whole window when the run is all of it, exactly as before), and only the engine's stiction
+     * multi-evidence (the stiction family selected with {@code stiction_qualified}: corners plus at least two non-geometry
+     * evidences) is STICTION_QUALIFIED; any other final-element shape (geometry, an FFT / ACF feature, an unqualified
+     * stiction score) is SHAPE_FOUND - a descriptive "valve suspected" feature that never names the pair cause by itself.
+     * Returns true when either is found.
      */
     public static boolean slaveShape(PairAssessment a, PairTimeline t, CplmLoopDynamicsProfile sd, long start, long end, String kind) {
         if (RoleVerdict.valveMaskShare(a) < RoleDefaults.MASK_FULL_SHARE || t.slave.size() < RoleDefaults.MIN_PAIR_SAMPLES || sd == null) {
             a.slaveShapeState = "NOT_EVALUATED";
             return false;
         }
-        CplmGateResult r = CplmGateFusionEngine.fuseFromSamples(t.slave, start, end, kind, false, false, sd);
+        PairEligibility el = PairEligibility.of(t);
+        int[] run = el.longestRun(i -> (t.state[i] == CascadeState.CLOSED || t.spQuiet[i]) && t.slave.get(i).isGoodQuality());
+        if (run == null || run[1] - run[0] < RoleDefaults.MIN_PAIR_SAMPLES) {
+            a.slaveShapeState = "NOT_EVALUATED";
+            return false;
+        }
+        CplmGateResult r = el.whole(run)
+                ? CplmGateFusionEngine.fuseFromSamples(t.slave, start, end, kind, false, false, sd)
+                : CplmGateFusionEngine.fuseFromSamples(t.slave.subList(run[0], run[1]), t.ts[run[0]], t.ts[run[1] - 1] + 1, kind,
+                        false, false, sd);
         boolean valve = ("stiction".equals(r.selectedFamily) || "geometry".equals(r.selectedFamily))
                 && java.util.Arrays.asList("DETECTED", "CLASSIFIED", "SUSPECTED", "CONFIRMED").contains(r.gate15Status);
-        a.slaveShapeState = valve ? "SHAPE_FOUND" : "NO_SHAPE";
+        boolean qualified = valve && "stiction".equals(r.selectedFamily) && r.stictionQualified;
+        a.slaveShapeState = qualified ? "STICTION_QUALIFIED" : valve ? "SHAPE_FOUND" : "NO_SHAPE";
         return valve;
     }
 }

@@ -60,7 +60,15 @@ public class CauseRulesTest {
         a = everything();
         a.masterBadShare = 0;
         a.slaveVpState = "VP_FOLLOWS";
-        assertEquals("the shape evidence alone", Cause.SLAVE_VALVE, Cause.valueOf(decide(a, true).cause));
+        assertEquals("R02 H6: the shape alone is no slave-valve cause; the next rule decides", Cause.SLAVE_CYCLES,
+                Cause.valueOf(decide(a, true).cause));
+        assertEquals("SHAPE_FOUND", a.slaveShapeState);
+
+        a = everything();
+        a.masterBadShare = 0;
+        a.slaveVpState = "VP_FOLLOWS";
+        a.slaveShapeState = "STICTION_QUALIFIED";
+        assertEquals("stiction multi-evidence supports it", Cause.SLAVE_VALVE, Cause.valueOf(decide(a, true).cause));
 
         a = everything();
         a.masterBadShare = 0;
@@ -83,8 +91,12 @@ public class CauseRulesTest {
         a.slaveVpState = "NO_VP";
         a.slaveCyclesAlone = "NOT_RESOLVABLE";
         a.slaveLimited = false;
+        a.speedEvidenceAuthority = SpeedEvidence.CONFIRMING;        // R02 M1: only a validated identified ratio names it
         assertEquals(Cause.TOO_CLOSE_IN_SPEED, Cause.valueOf(decide(a, false).cause));
         assertEquals("counted on the master (its tuning is the remedy)", M, a.countedOnLoopId);
+        a.speedEvidenceAuthority = SpeedEvidence.PROVISIONAL;
+        assertEquals("a provisional ratio is advisory", Cause.MASTER_TUNING_OR_DISTURBANCE, Cause.valueOf(decide(a, false).cause));
+        a.speedEvidenceAuthority = SpeedEvidence.CONFIRMING;
 
         a.speedRatioState = "GOOD";
         assertEquals(Cause.MASTER_TUNING_OR_DISTURBANCE, Cause.valueOf(decide(a, false).cause));

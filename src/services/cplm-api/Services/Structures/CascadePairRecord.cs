@@ -71,21 +71,30 @@ public sealed record CascadePairRecord(
 /// <summary>What the republish decision compares: a structure's newest (state, value, reason).</summary>
 public sealed record CascadePairSummary(string State, double? Value, string? Reason);
 
-/// <summary>The speedRatio value a CASCADE membership of cplm.loop.structure carries (CHG-294): the structure's newest record.</summary>
-public sealed record EnvelopeSpeedRatio(double? Value, string State, string Basis, string? Reason, long AtMs, Guid? InnerEventId, Guid? OuterEventId)
+/// <summary>The speedRatio value a CASCADE membership of cplm.loop.structure carries (CHG-294): the structure's newest record.
+/// R02 M1 (CHG-394): the inner and outer models' states (VALIDATED / CANDIDATE) ride along so the engine can tell a validated
+/// identified ratio (it may confirm a cause) from a provisional one; null = not known (the engine reads it as provisional).</summary>
+public sealed record EnvelopeSpeedRatio(double? Value, string State, string Basis, string? Reason, long AtMs, Guid? InnerEventId, Guid? OuterEventId,
+    string? InnerModelState = null, string? OuterModelState = null)
 {
     /// <summary>The JSON object, keys in the order the engine's parser documents: value, state, basis, reason, atMs,
-    /// innerEventId, outerEventId.</summary>
-    public Dictionary<string, object?> ToJsonObject() => new()
+    /// innerEventId, outerEventId, then innerModelState / outerModelState only when known (R02 M1).</summary>
+    public Dictionary<string, object?> ToJsonObject()
     {
-        ["value"] = Value,
-        ["state"] = State,
-        ["basis"] = Basis,
-        ["reason"] = Reason,
-        ["atMs"] = AtMs,
-        ["innerEventId"] = InnerEventId?.ToString(),
-        ["outerEventId"] = OuterEventId?.ToString(),
-    };
+        var d = new Dictionary<string, object?>
+        {
+            ["value"] = Value,
+            ["state"] = State,
+            ["basis"] = Basis,
+            ["reason"] = Reason,
+            ["atMs"] = AtMs,
+            ["innerEventId"] = InnerEventId?.ToString(),
+            ["outerEventId"] = OuterEventId?.ToString(),
+        };
+        if (!string.IsNullOrWhiteSpace(InnerModelState)) d["innerModelState"] = InnerModelState.Trim().ToUpperInvariant();
+        if (!string.IsNullOrWhiteSpace(OuterModelState)) d["outerModelState"] = OuterModelState.Trim().ToUpperInvariant();
+        return d;
+    }
 }
 
 public static class CascadePairRules

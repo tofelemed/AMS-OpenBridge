@@ -80,6 +80,18 @@ public final class ModeVocabulary {
         return null;
     }
 
+    /**
+     * R02 H5 (CHG-391, SME review R02 section 4, T03): the class of an EXACT vocabulary word only - no "contains AUTO /
+     * CASCADE" fallback. Used for loops in a control structure ({@code structure.CompoundMode}): an unmapped vendor string
+     * is UNKNOWN there, never guessed from a substring. Null when blank, UNKNOWN or not a word. The standalone answer
+     * ({@link #classify} / {@link #isAutomatic}) keeps its fallback (the contract and the parity rule).
+     */
+    public static ModeClass classifyExact(String mode) {
+        if (mode == null) return null;
+        String m = mode.trim().toUpperCase(Locale.ROOT);
+        return m.isEmpty() ? null : WORDS.get(m);
+    }
+
     /** True when the loop is under closed-loop control in this mode; unrecognised = not automatic. */
     public static boolean isAutomatic(String mode) {
         ModeClass c = classify(mode);

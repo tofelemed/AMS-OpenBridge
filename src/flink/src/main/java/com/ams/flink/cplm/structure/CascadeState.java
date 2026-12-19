@@ -9,10 +9,11 @@ import com.ams.flink.cplm.structure.CompoundMode.Word;
  *
  * <pre>
  * Slave mode       Master mode              State
- * CAS / RCAS       AUT / CAS / RCAS (SUP)   CLOSED
- * CAS / RCAS       MAN / ROUT               MASTER_MANUAL           (slave follows the operator's value)
- * CAS / RCAS       IMAN / TRK / O/S / PRD   MASTER_NOT_CONTROLLING
- * CAS / RCAS       no data / unknown        UNKNOWN                 (no pair claim)
+ * CAS              AUT / CAS / RCAS (SUP)   CLOSED
+ * CAS              MAN / ROUT               MASTER_MANUAL           (slave follows the operator's value)
+ * CAS              IMAN / TRK / O/S / PRD   MASTER_NOT_CONTROLLING
+ * CAS              no data / unknown        UNKNOWN                 (no pair claim)
+ * RCAS             any                      SUPERVISORY_SP          (set point from a computer / APC: no closed-pair claim)
  * AUT              any                      OPEN                    (slave on its own set point)
  * MAN / ROUT       any                      OPEN_SLAVE_MANUAL       (one problem, the slave's)
  * PRD              any                      PRIMARY_DIRECT          (the master drives the valve)
@@ -23,6 +24,12 @@ import com.ams.flink.cplm.structure.CompoundMode.Word;
  * Who is judged in each state (SME note table 2.1): {@link #masterJudged} / {@link #slaveJudged}. When a loop is not
  * judged, {@link #masterExclusion} / {@link #slaveExclusion} name why - null means the loop's own mode decides (its
  * MAN time is the ordinary G1 exclusion, as for any loop). UNKNOWN judges both loops on their own, never a pair claim.
+ *
+ * <p>R02 H5 (CHG-391, SME review R02 section 4.1, T02): a slave in RCAS takes its set point from a computer (APC), not
+ * from the local master - CENTUM documents CAS (set point from the upstream block) and RCAS (set point from a computer)
+ * apart. It is therefore {@link #SUPERVISORY_SP}: the slave is judged on its own control, the master's output does not
+ * reach it (the master is not judged as a cascade master), and no closed-pair figure or cause is claimed. Declared last so
+ * the earlier states keep their ordinals and their tie order.
  */
 public enum CascadeState {
     CLOSED(true, true, null, null),
@@ -32,7 +39,9 @@ public enum CascadeState {
     OPEN_SLAVE_MANUAL(false, false, Exclusion.WAITING_FOR_SLAVE, null),
     PRIMARY_DIRECT(true, false, null, Exclusion.BYPASSED),
     SLAVE_NOT_CONTROLLING(false, false, Exclusion.WAITING_FOR_SLAVE, Exclusion.NOT_CONTROLLING),
-    UNKNOWN(true, true, null, null);
+    UNKNOWN(true, true, null, null),
+    /** R02 H5: the slave in RCAS - set point from a computer, not the local master (no closed-pair claim). */
+    SUPERVISORY_SP(false, true, Exclusion.WAITING_FOR_SLAVE, null);
 
     /** Why a loop is not judged; the verdict's diagnosis is {@code EXCLUDED_<name>}. */
     public enum Exclusion {
@@ -72,8 +81,8 @@ public enum CascadeState {
     public static CascadeState of(Word slave, Word master) {
         if (slave == null) return UNKNOWN;
         switch (slave) {
+            case RCAS: return SUPERVISORY_SP;                    // R02 H5: SP from a computer, not the local master
             case CAS:
-            case RCAS:
                 if (master == null) return UNKNOWN;
                 switch (master) {
                     case AUT: case CAS: case RCAS: case SUP: return CLOSED;

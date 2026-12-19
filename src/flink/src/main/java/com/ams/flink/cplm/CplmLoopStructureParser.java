@@ -149,6 +149,7 @@ public final class CplmLoopStructureParser {
         }
         x.partners = partners.toArray(new CplmLoopStructure.Partner[0]);
         speedRatio(x, m.get("speedRatio"));
+        cascadeSettings(x, m.get("settings"));                     // R02 L2 (CHG-398)
         settings(x, m.get("settings"));
         return x;
     }
@@ -193,6 +194,25 @@ public final class CplmLoopStructureParser {
         x.speedRatioReason = text(r.get("reason"));
         JsonNode at = r.get("atMs");
         x.speedRatioAtMs = at != null && at.isNumber() ? at.asLong() : null;
+        x.speedRatioInnerModelState = modelState(r.get("innerModelState"));   // R02 M1 (CHG-394)
+        x.speedRatioOuterModelState = modelState(r.get("outerModelState"));
+    }
+
+    /** VALIDATED / CANDIDATE, anything else null. */
+    private static String modelState(JsonNode v) {
+        String s = upper(v);
+        return "VALIDATED".equals(s) || "CANDIDATE".equals(s) ? s : null;
+    }
+
+    /**
+     * R02 L2 (CHG-398): a CASCADE membership's declared link transforms - {@code linkBias} (any finite number, slave SP
+     * engineering unit) and {@code linkRateLimit} (> 0, EU/s). Absent or unreadable = not declared. Never throws.
+     */
+    static void cascadeSettings(CplmLoopStructure.Membership x, JsonNode n) {
+        if (n == null || !n.isObject() || !"CASCADE".equals(x.kind)) return;
+        JsonNode b = n.get("linkBias");
+        x.linkBias = b != null && b.isNumber() && Double.isFinite(b.asDouble()) ? b.asDouble() : null;
+        x.linkRateLimit = positive(n.get("linkRateLimit"));
     }
 
     /** The typed links of {@code cplm.loop.evidence}; empty when the value or its {@code links} is absent (an older cplm-api). */

@@ -23,8 +23,8 @@ public class CascadeStateTest {
     /** The owner's table (loop-types-centum-mode-logic.md section 3), written out independently of the code. */
     static CascadeState expected(String slave, String master) {
         switch (slave) {
+            case "RCAS": return CascadeState.SUPERVISORY_SP;          // R02 H5: SP from a computer, not the local master
             case "CAS":
-            case "RCAS":
                 if (master == null) return CascadeState.UNKNOWN;
                 switch (master) {
                     case "AUT": case "CAS": case "RCAS": return CascadeState.CLOSED;
