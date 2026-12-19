@@ -11,6 +11,7 @@ import com.ams.flink.cplm.evidence.EvidenceKafkaRecords;
 import com.ams.flink.cplm.evidence.FusionArtifacts;
 import com.ams.flink.cplm.evidence.LongArtifacts;
 import com.ams.flink.cplm.evidence.ShortArtifacts;
+import com.ams.flink.cplm.structure.SupportScope;
 import org.apache.flink.api.common.state.ListState;
 import org.apache.flink.api.common.state.ListStateDescriptor;
 import org.apache.flink.api.common.state.ValueState;
@@ -63,6 +64,8 @@ public final class EvidenceReconstruction extends KeyedProcessFunction<String, C
     /** CHG-306 (H2.5): the health context topic's device intervals (none = fused as before H2). */
     private List<String> healthRecords = new ArrayList<>();
     private transient java.util.Map<String, List<com.ams.flink.cplm.health.HealthInterval>> devices;
+    /** CHG-399: the structures cplm-api sent ({@code --structures-b64}; empty = none, the registry's current envelope is read). */
+    private com.ams.flink.cplm.structure.StructureTimeline structures;
     private transient ListState<CplmNormalizedSample> buffer;
     private transient ValueState<Boolean> armed;
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -88,6 +91,12 @@ public final class EvidenceReconstruction extends KeyedProcessFunction<String, C
         return this;
     }
 
+    /** CHG-399: the run's structure timeline (null / empty = none: the loop's declaration is read from the registry). */
+    public EvidenceReconstruction withStructures(com.ams.flink.cplm.structure.StructureTimeline timeline) {
+        this.structures = timeline;
+        return this;
+    }
+
     /** short | long | fusion; G12 -> IllegalArgumentException("NOT_RECONSTRUCTABLE_EVENT_KEYED"). */
     public static String tierOf(String gate) {
         if (SHORT.contains(gate)) return "short";
@@ -104,6 +113,16 @@ public final class EvidenceReconstruction extends KeyedProcessFunction<String, C
 
     /** CHG-306: with the loop's health timeline (null = none, as before H2), as the live fusion job had it. */
     public static List<EvidenceArtifact> rebuild(List<CplmNormalizedSample> samples, Target t, com.ams.flink.cplm.health.HealthTimeline health) {
+        return rebuild(samples, t, health, null);
+    }
+
+    /**
+     * CHG-399 (R02 18): with the loop's declared not-supported reasons ({@link SupportScope#reasons}; null = none, exactly as
+     * before) - the fused tier marks its checks NOT_SUPPORTED as the live Fusion job does, so a reconstructed G13 / G15 record
+     * equals the live one. The short and long tiers are not marked live either (their jobs publish the raw figures).
+     */
+    public static List<EvidenceArtifact> rebuild(List<CplmNormalizedSample> samples, Target t, com.ams.flink.cplm.health.HealthTimeline health,
+                                                 String[] notSupported) {
         String tier = tierOf(t.gate);
         List<EvidenceArtifact> all;
         switch (tier) {
@@ -121,8 +140,10 @@ public final class EvidenceReconstruction extends KeyedProcessFunction<String, C
                 CplmLongDiagnosticsResult longD = CplmGateEngine.computeLongDiagnostics(samples, t.fromMs, t.toMs, t.windowKind);
                 CplmShortFeatureResult shortF = CplmGateEngine.computeShortFeatures(samples, t.fromMs, t.toMs, t.windowKind);
                 com.ams.flink.cplm.fusion.HealthLanes lanes = com.ams.flink.cplm.fusion.HealthFusion.choose(health, t.fromMs, t.toMs).applied;
+                longD.notSupported = notSupported;
                 CplmGateResult fused = health == null ? CplmGateFusionEngine.fuse(shortF, longD)
                         : CplmGateFusionEngine.fuse(shortF, longD, false, false, null, null, lanes);
+                SupportScope.apply(fused, notSupported);                       // CHG-399, as FusionStep (a no-op without reasons)
                 all = FusionArtifacts.artifacts(fused);
             }
         }
@@ -172,9 +193,21 @@ public final class EvidenceReconstruction extends KeyedProcessFunction<String, C
         }
         long nowMs = System.currentTimeMillis();
         String loopId = samples.isEmpty() ? null : samples.get(0).loopId;
-        for (EvidenceArtifact a : rebuild(samples, target, com.ams.flink.cplm.health.HealthHistory.timeline(loopId, lookup, devices))) {
+        for (EvidenceArtifact a : rebuild(samples, target, com.ams.flink.cplm.health.HealthHistory.timeline(loopId, lookup, devices),
+                notSupported(loopId, samples))) {
             if (!analysisRunId.isEmpty()) a.provenance.put("analysis_run_id", analysisRunId);
             for (String record : EvidenceKafkaRecords.records(a, MAPPER, nowMs)) out.collect(record);
         }
+    }
+
+    /**
+     * CHG-399: what the loop declared at the support's newest sample (the Long job's rule) - its segment when cplm-api listed it,
+     * else the registry's current envelope, as the live profile join stamps it. Only the fused tier reads it.
+     */
+    private String[] notSupported(String loopId, List<CplmNormalizedSample> samples) {
+        if (loopId == null || samples.isEmpty() || !"fusion".equals(tierOf(target.gate))) return null;
+        boolean listed = structures != null && structures.lists(loopId);
+        long newest = samples.get(samples.size() - 1).eventTsMs;
+        return SupportScope.reasons(listed ? structures.at(loopId, newest, lookup) : null, listed, loopId, lookup);
     }
 }

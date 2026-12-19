@@ -38,10 +38,12 @@ public static class StructureTimelineReader
         ORDER BY structure_id, computed_at_ms, pair_record_id
         """;
 
-    /// <summary>The registry facts of the listed loops: normal mode, and for a context loop what --loops-b64 carries (site and
-    /// loop type as BackfillRecalcSql reads them) plus the declared acquisition grid.</summary>
+    /// <summary>The registry facts of the listed loops: normal mode, loop class (CHG-415), required duty (CHG-399), and for a
+    /// context loop what --loops-b64 carries (site and loop type as BackfillRecalcSql reads them) plus the declared acquisition
+    /// grid.</summary>
     internal const string RegistrySql = """
-        SELECT loop_id AS LoopId, normal_mode AS NormalMode, loop_class::text AS LoopClass, COALESCE(site, '') AS Site, COALESCE(loop_type, '') AS LoopType,
+        SELECT loop_id AS LoopId, normal_mode AS NormalMode, loop_class::text AS LoopClass, required_duty::text AS RequiredDuty,
+               COALESCE(site, '') AS Site, COALESCE(loop_type, '') AS LoopType,
                asset_id AS AssetId,
                CASE WHEN jsonb_typeof(acquisition->'grid_seconds') = 'number' THEN (acquisition->>'grid_seconds')::float8 END AS GridSeconds
         FROM cpm.loop_registry WHERE lower(loop_id) = ANY(@ids)
@@ -82,6 +84,7 @@ public static class StructureTimelineReader
         public string LoopId { get; set; } = "";
         public string? NormalMode { get; set; }
         public string? LoopClass { get; set; }
+        public string? RequiredDuty { get; set; }
         public string Site { get; set; } = "";
         public string LoopType { get; set; } = "";
         public Guid? AssetId { get; set; }
@@ -114,7 +117,9 @@ public static class StructureTimelineReader
                 .ToDictionary(g => g.Key, g => g.First().NormalMode, StringComparer.OrdinalIgnoreCase);
             var classes = registry.GroupBy(r => r.LoopId, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First().LoopClass, StringComparer.OrdinalIgnoreCase);     // CHG-415
-            var segments = StructureTimeline.Build(runLoops, fromMs, toMs, structures, members, modes, pairs, classes);
+            var duties = registry.GroupBy(r => r.LoopId, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().RequiredDuty, StringComparer.OrdinalIgnoreCase);  // CHG-399
+            var segments = StructureTimeline.Build(runLoops, fromMs, toMs, structures, members, modes, pairs, classes, duties);
             var context = StructureTimeline.ContextLoopIds(segments, runLoops)
                 .Select(id => registry.FirstOrDefault(r => string.Equals(r.LoopId, id, StringComparison.OrdinalIgnoreCase)) is { } r
                     ? new ContextLoop(r.LoopId, r.Site, r.LoopType, device(r.LoopId), r.GridSeconds is { } g ? (int)Math.Round(g) : null, r.AssetId)

@@ -92,6 +92,9 @@ public final class CaptureStateMachine {
 
     public void onHealthIneligible(double atS) { censor("HEALTH_INELIGIBLE", atS); }
 
+    /** CHG-399 (R02 18): the loop declares what G12 does not support ({@code LOOP_NOT_SUPPORTED:<reason>}); it never teaches a model. */
+    public void onNotSupported(String reason, double atS) { censor(com.ams.flink.cplm.structure.SupportScope.RESPONSE_CENSOR + reason, atS); }
+
     public void onBindingOrConfigChange(double atS) { censor("CONTEXT_CHANGED", atS); }
 
     /** CHG-212: the loop's P, I or D changed while the event was open. */

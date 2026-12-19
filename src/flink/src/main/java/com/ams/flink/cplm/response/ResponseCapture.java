@@ -168,6 +168,9 @@ public final class ResponseCapture implements Serializable {
         boolean good = s.isGoodQuality() && Double.isFinite(s.pv) && Double.isFinite(s.sp) && Double.isFinite(s.op);
         boolean vpMapped = (role == null || !role.forceOp) && vpUsable && s.vp != null && Double.isFinite(s.vp);
         double uApplied = vpMapped ? s.vp : s.op;
+        // CHG-399 (R02 18): a loop declaring what G12 does not support (voted / median / compensated PV, batch recipe, multi-stage
+        // cascade) captures nothing - read from the sample, never kept in state; null for every other loop (unchanged)
+        String unsupported = com.ams.flink.cplm.structure.SupportScope.g12Reason(s.loopStructure);
         List<Closed> closed = new ArrayList<>();
         // A re-delivered sample (same event time) or a late one (earlier time) is not a new observation on the
         // response grid and must never enter the ring - close() builds an EventDataset from the ring, where a
@@ -198,6 +201,9 @@ public final class ResponseCapture implements Serializable {
             } else if (healthIneligible) {                                         // CHG-308: never teaches a model
                 machine.onHealthIneligible(tS);
                 closed.addAll(closeLast());
+            } else if (unsupported != null) {                                      // CHG-399: declared after the event opened
+                machine.onNotSupported(unsupported, tS);
+                closed.addAll(closeLast());
             }
         }
         // a gap longer than maxGapS is a break in support (spec §2.7): samples before it can neither be
@@ -212,7 +218,7 @@ public final class ResponseCapture implements Serializable {
         lastMode = auto ? "AUT" : "MAN";
         lastVpUsable = vpMapped;
         boolean tuningChanged = tuning.note(s.p, s.i, s.d, tS, retainedS);
-        if (healthIneligible) return closed;
+        if (healthIneligible || unsupported != null) return closed;
 
         if (machine.open() == null) {
             if (auto && good) closed.addAll(detect(vpMapped, tS, role != null && role.remoteReference));               // no authority, no capture (spec §2.4)

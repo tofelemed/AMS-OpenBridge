@@ -140,6 +140,8 @@ public final class StructureTimeline implements Serializable {
         c.normalMode = now.normalMode;
         c.requiredDuty = now.requiredDuty;                                   // CHG-420
         c.dutyExceptModes = now.dutyExceptModes;
+        c.measurementKind = now.measurementKind;                             // CHG-399: the loop class is the loop's, not a membership's
+        c.operationClass = now.operationClass;
         c.links = now.links;
         List<CplmLoopStructure.Membership> kept = new ArrayList<>();
         for (int i = 0; i < now.memberships.length; i++) if (mask.charAt(i) == '1') kept.add(now.memberships[i]);
