@@ -110,10 +110,13 @@ public final class TypeResponseStep {
 
     /** The kind's decision at the close: split side (censor CROSSED / AT_SPLIT, else the side's holdout), feedforward moved. */
     static void judge(TypeRole r, ResponseCapture.Closed x, TypeStamp.Facts f) {
-        if (r.split() && r.splitPoints) {
+        if (r.split() && r.moreThanTwoValves) {
+            TypeResponseRules.censorCompleted(x, SplitRangeSides.CENSOR_MORE_VALVES);
+        } else if (r.split() && r.splitPoints) {
             f.side = TypeResponseRules.eventSide(r, x.data);
             if (f.side == SplitRangeSides.Side.CROSSED) TypeResponseRules.censorCompleted(x, SplitRangeSides.CENSOR_CROSSED);
             else if (f.side == SplitRangeSides.Side.AT_SPLIT) TypeResponseRules.censorCompleted(x, TypeResponseRules.CENSOR_AT_SPLIT);
+            else if (f.side == SplitRangeSides.Side.OVERLAP) TypeResponseRules.censorCompleted(x, SplitRangeSides.CENSOR_OVERLAP);
             else f.holdoutKey = SplitRangeSides.holdoutKey(f.side);
         } else if (r.feedforward() && f.ffValues > 0 && TypeResponseRules.feedforwardMoved(f.ffLo, f.ffHi)) {
             TypeResponseRules.censorCompleted(x, FeedforwardInput.CENSOR_MOVED);

@@ -17,7 +17,8 @@ import static org.junit.Assert.*;
 /** CHG-360 (loop types Phase 5, item 5.2): ratio = follow + ratio error, never a ratio error at very low wild flow. */
 public class RatioRulesTest {
     private static final int N = 200;
-    private static final String SETTINGS = "{\"ratio\":0.08}";
+    // R02 D07 (CHG-403): a ratio claim needs the declared basis and bias
+    private static final String SETTINGS = "{\"ratio\":0.08,\"ratioBasis\":\"VOLUME\",\"ratioBias\":0}";
 
     private static CplmLoopStructure ratio(String settings) {
         return structure("R1", "RATIO", "RATIO_SLAVE", partner("W1", "WILD_FLOW"), settings);
@@ -61,9 +62,11 @@ public class RatioRulesTest {
         // the whole window at very low wild flow: never HIGH, not resolvable
         List<CplmNormalizedSample> lowWild = series(N, i -> sample("W1", i, 0.3, 0, 50, "AUT"));
         List<CplmNormalizedSample> lowSlave = series(N, i -> sample("R1", i, 0.05, 0.024, 2, "CAS"));
-        TypeAssessment b = TypeEvaluator.evaluate("R1", ratio("{\"ratio\":0.08,\"ratioLowWildFlow\":1.0}"), lowSlave,
-                Collections.singletonMap("W1", lowWild), START, end(N), null);
-        assertEquals("NOT_RESOLVABLE", b.ratioErrorState);
+        TypeAssessment b = TypeEvaluator.evaluate("R1", ratio("{\"ratio\":0.08,\"ratioLowWildFlow\":1.0,\"ratioBasis\":\"VOLUME\","
+                + "\"ratioBias\":0}"), lowSlave, Collections.singletonMap("W1", lowWild), START, end(N), null);
+        // R02 9 (T15): not a ratio error and not "OK" - the ratio cannot be evaluated at this wild flow
+        assertEquals(RatioRules.LOW_WILD_FLOW, b.ratioErrorState);
+        assertEquals("DECLARED", b.lowWildFlowSource);
         assertEquals(0, (int) b.ownMaskedSamples);
     }
 
@@ -72,7 +75,8 @@ public class RatioRulesTest {
         // no wild flow loop: the wild_flow and ratio_sp member signals on the slave are used
         List<CplmNormalizedSample> slave = series(N, i -> with(with(sample("R1", i, 2.0, 1.6, 40, "CAS"),
                 MemberSignals.WILD_FLOW, 20.0), MemberSignals.RATIO_SP, 0.08));
-        TypeAssessment a = run(structure("R1", "RATIO", "RATIO_SLAVE", null, "{\"ratio\":0.5}"), slave, null);
+        TypeAssessment a = run(structure("R1", "RATIO", "RATIO_SLAVE", null, "{\"ratio\":0.5,\"ratioBasis\":\"VOLUME\",\"ratioBias\":0}"),
+                slave, null);
         assertEquals("SIGNAL", a.wildFlowSource);
         assertEquals("SIGNAL", a.ratioSource);
         assertEquals("HIGH", a.ratioErrorState);                          // 2.0 / 20 = 0.10 against 0.08: 25 % off

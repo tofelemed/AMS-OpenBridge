@@ -29,9 +29,24 @@ public final class MemberSignals {
         return o.value;
     }
 
-    /** The valve A position: the loop's own VP (as the engine reads it everywhere), or null. */
-    public static Double vp(CplmNormalizedSample s) {
-        return s == null || s.vp == null || !Double.isFinite(s.vp) ? null : s.vp;
+    /**
+     * R02 12.1 (CHG-400, item H2): the loop's own VP only when it is usable evidence - the same rule as everywhere else
+     * ({@link CplmNormalizedSample#vpEligible}: GOOD and not held longer than {@code maxAgeS}); null otherwise.
+     */
+    public static Double vp(CplmNormalizedSample s, double maxAgeS) {
+        if (s == null || s.vp == null || !Double.isFinite(s.vp) || !s.vpEligible(maxAgeS)) return null;
+        return s.vp;
+    }
+
+    /** True when the sample carries a VP value at all (usable or not): a present but unusable VP is a feedback fault. */
+    public static boolean vpPresent(CplmNormalizedSample s) {
+        return s != null && s.vp != null;
+    }
+
+    /** True when the sample carries the member signal (whatever its quality or age). */
+    public static boolean present(CplmNormalizedSample s, String role) {
+        RoleObservation o = s == null ? null : s.role(role);
+        return o != null && o.value != null;
     }
 
     /** True when any sample carries the signal (present, whatever its quality). */

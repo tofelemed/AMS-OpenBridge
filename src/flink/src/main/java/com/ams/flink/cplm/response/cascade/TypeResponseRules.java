@@ -83,17 +83,20 @@ public final class TypeResponseRules {
     /**
      * The side of a split-range event from its applied input over the capture (the valid samples of its dataset, pre-support
      * included): every value is placed by {@link SplitRangeRules#side} (the membership's split points and dead band, either
-     * valve direction); values clearly on both sides = CROSSED, on one side only = that side, on none = AT_SPLIT.
+     * valve direction); values clearly on both sides = CROSSED, on one side only = that side, on none = AT_SPLIT. R02 (CHG-404,
+     * E08): any value in OVERLAP (both valves open) makes the event OVERLAP - not modelled with a one-valve model.
      */
     static SplitRangeSides.Side eventSide(TypeRole r, EventDataset d) {
-        boolean a = false, b = false;
+        boolean a = false, b = false, overlap = false;
         for (int i = 0; i < d.size(); i++) {
             if (!d.valid[i]) continue;
             String side = SplitRangeRules.side(r.membership, d.u[i]);
             if ("A".equals(side)) a = true;
             if ("B".equals(side)) b = true;
+            if ("OVERLAP".equals(SplitRangeRules.regime(r.membership, d.u[i]))) overlap = true;
         }
         if (a && b) return SplitRangeSides.Side.CROSSED;
+        if (overlap) return SplitRangeSides.Side.OVERLAP;
         return a ? SplitRangeSides.Side.A : b ? SplitRangeSides.Side.B : SplitRangeSides.Side.AT_SPLIT;
     }
 

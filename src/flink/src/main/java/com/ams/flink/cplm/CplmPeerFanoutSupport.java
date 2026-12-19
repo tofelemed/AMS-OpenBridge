@@ -108,8 +108,9 @@ public final class CplmPeerFanoutSupport {
             String partner = com.ams.flink.cplm.structure.PairEvaluator.partnerOf(m);
             List<String> want = new ArrayList<>();
             if (partner != null && !partner.equalsIgnoreCase(loop)) want.add(partner);
-            // CHG-359 (loop types Phase 5): a ratio slave gets its wild flow loop, a split-range controller its valve loops
-            for (String p : com.ams.flink.cplm.structure.TypeEvaluator.wantedPartners(s)) {
+            // CHG-359 (loop types Phase 5): a ratio slave gets its wild flow loop, a split-range controller its valve loops;
+            // R02 H7 (CHG-405): the override actuator owner gets the other candidates
+            for (String p : com.ams.flink.cplm.structure.TypeEvaluator.wantedPartners(loop, s)) {
                 if (!p.equalsIgnoreCase(loop) && !want.contains(p)) want.add(p);
             }
             if (!want.isEmpty()) out.put(loop, want.size() == 1 ? Collections.singletonList(want.get(0)) : want);

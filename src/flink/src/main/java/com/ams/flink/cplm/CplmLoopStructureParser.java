@@ -165,6 +165,49 @@ public final class CplmLoopStructureParser {
         x.splitDeadBand = number(n.get("splitDeadBand"), 0, 10);
         String sel = upper(n.get("selector"));
         x.selector = "LOW".equals(sel) || "HIGH".equals(sel) ? sel : null;
+        // R02 (CHG-400..409): optional settings the plant supplies later; an unreadable value stays null (= not declared)
+        x.ratioBias = number(n.get("ratioBias"), -Double.MAX_VALUE, Double.MAX_VALUE);
+        x.ratioConversion = positive(n.get("ratioConversion"));
+        Double wd = positive(n.get("wildDensity")), cd = positive(n.get("controlledDensity"));
+        if (wd != null && cd != null) { x.wildDensity = wd; x.controlledDensity = cd; }
+        Double lo = number(n.get("ratioSpLow"), -Double.MAX_VALUE, Double.MAX_VALUE);
+        Double hi = number(n.get("ratioSpHigh"), -Double.MAX_VALUE, Double.MAX_VALUE);
+        if (lo == null || hi == null || lo < hi) { x.ratioSpLow = lo; x.ratioSpHigh = hi; }
+        x.ratioBasis = oneOf(upper(n.get("ratioBasis")), "MASS", "VOLUME", "MOLAR");
+        x.reverseFlow = oneOf(upper(n.get("reverseFlow")), "EXCLUDE", "ALLOW");
+        x.aAvailable = bool(n.get("aAvailable"));
+        x.bAvailable = bool(n.get("bAvailable"));
+        x.vpBranch = upper(n.get("vpBranch"));
+        x.branches = branches(n.get("branches"));
+    }
+
+    /** R02 (CHG-404): the list of valves (2..8, each closed != open, names unique); null when absent or any entry is unusable. */
+    static CplmLoopStructure.Branch[] branches(JsonNode a) {
+        if (a == null || !a.isArray() || a.size() < 2 || a.size() > 8) return null;
+        List<CplmLoopStructure.Branch> out = new ArrayList<>();
+        Set<String> names = new LinkedHashSet<>();
+        for (JsonNode b : a) {
+            if (b == null || !b.isObject()) return null;
+            CplmLoopStructure.Branch x = new CplmLoopStructure.Branch();
+            x.name = upper(b.get("name"));
+            x.closedAt = number(b.get("closedAt"), 0, 100);
+            x.openAt = number(b.get("openAt"), 0, 100);
+            x.available = bool(b.get("available"));
+            if (x.name == null || !names.add(x.name) || x.closedAt == null || x.openAt == null
+                    || Math.abs(x.openAt - x.closedAt) < 1e-9) return null;
+            out.add(x);
+        }
+        return out.toArray(new CplmLoopStructure.Branch[0]);
+    }
+
+    private static Boolean bool(JsonNode v) {
+        return v != null && v.isBoolean() ? v.asBoolean() : null;
+    }
+
+    private static String oneOf(String v, String... allowed) {
+        if (v == null) return null;
+        for (String a : allowed) if (a.equals(v)) return v;
+        return null;
     }
 
     private static Double number(JsonNode v, double lo, double hi) {

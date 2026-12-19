@@ -1,6 +1,7 @@
 // CHG-358 (loop types Phase 5: ratio, split range, override, feedforward): a Phase 5 membership carries the structure's valid
 // known settings as "settings", after "partners", only when it has some. A cascade membership and every loop without a Phase 5
-// membership stay byte-identical. Pure, no database and no Kafka.
+// membership stay byte-identical. R02 B: the new ratio / split range settings (words, booleans, a list of valves). Pure, no
+// database and no Kafka.
 using FluentAssertions;
 using Traverse.CplmApi.Services.Structures;
 using Xunit;
@@ -40,6 +41,37 @@ public sealed class StructurePhase5EnvelopeTests
             Settings: StructureSettings.ForEnvelope("SPLIT_RANGE", """{"aClosedAt":50,"aOpenAt":0}"""));
         StructureEnvelope.StructureJson(null, new[] { split }).Should().EndWith("\"partners\":[],\"settings\":{\"aClosedAt\":50,\"aOpenAt\":0}}]}");
         StructureSettings.ForEnvelope("OVERRIDE", """{"selector":"high"}""")!.Should().Equal(new Dictionary<string, object> { ["selector"] = "HIGH" });
+    }
+
+    // R02 B: the new ratio and split range settings reach the engine as numbers, upper-case words, booleans and a list of
+    // valve objects, in contract order.
+
+    [Fact]
+    public void A_ratio_with_every_new_setting_sends_them_in_contract_order()
+    {
+        var m = StructureEnvelope.AttachSettings(Of(("FIC2", RatioSlave())), new Dictionary<Guid, (string, string?)>
+        {
+            [Rid] = ("RATIO", """{"reverseFlow":"allow","ratioSpHigh":80,"ratioSpLow":10,"controlledDensity":850,"wildDensity":1000,"""
+                + """ "ratioConversion":1.2,"ratioBasis":" mass ","ratioBias":-0.5,"ratioLowWildFlow":2.5,"ratio":1.5}"""),
+        });
+        StructureEnvelope.StructureJson(null, m["FIC2"]).Should().EndWith(
+            "\"partners\":[{\"loopId\":\"FI1\",\"role\":\"WILD_FLOW\"}],\"settings\":{\"ratio\":1.5,\"ratioLowWildFlow\":2.5,\"ratioBias\":-0.5,"
+            + "\"ratioBasis\":\"MASS\",\"ratioConversion\":1.2,\"wildDensity\":1000,\"controlledDensity\":850,\"ratioSpLow\":10,\"ratioSpHigh\":80,"
+            + "\"reverseFlow\":\"ALLOW\"}}]}");
+    }
+
+    [Fact]
+    public void A_split_range_with_a_list_of_valves_sends_the_list_as_objects()
+    {
+        var settings = StructureSettings.ForEnvelope("SPLIT_RANGE", """{"vpBranch":"c","branches":[{"available":true,"openAt":33,"closedAt":0,"name":"a"},"""
+            + """{"name":"B","closedAt":33,"openAt":66},{"name":"c","closedAt":66,"openAt":100,"available":false}],"splitDeadBand":1,"bAvailable":false}""");
+        var split = new StructureEnvelope.Membership(Rid, "SPLIT_RANGE", "MASTER", null, From, Array.Empty<StructureEnvelope.Partner>(), Settings: settings);
+        StructureEnvelope.StructureJson(null, new[] { split }).Should().EndWith(
+            "\"partners\":[],\"settings\":{\"splitDeadBand\":1,\"bAvailable\":false,\"vpBranch\":\"C\",\"branches\":["
+            + "{\"name\":\"A\",\"closedAt\":0,\"openAt\":33,\"available\":true},{\"name\":\"B\",\"closedAt\":33,\"openAt\":66},"
+            + "{\"name\":\"C\",\"closedAt\":66,\"openAt\":100,\"available\":false}]}}]}");
+        StructureSettings.ForEnvelope("SPLIT_RANGE", """{"aAvailable":true,"aClosedAt":50,"aOpenAt":0}""")!
+            .Should().Equal(new Dictionary<string, object> { ["aClosedAt"] = 50d, ["aOpenAt"] = 0d, ["aAvailable"] = true });
     }
 
     [Fact]

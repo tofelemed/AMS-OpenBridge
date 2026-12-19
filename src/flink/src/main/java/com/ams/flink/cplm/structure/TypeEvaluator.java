@@ -22,50 +22,95 @@ public final class TypeEvaluator {
     private TypeEvaluator() {
     }
 
-    /** The Phase 5 membership the engine judges for this loop, or null (first in this order: ratio, split, override, ff). */
+    /** The judged Phase 5 roles in the order the primary is picked (ratio, split, override, feedforward). */
+    private static final String[] ORDER = {"RATIO/RATIO_SLAVE", "SPLIT_RANGE/MASTER", "OVERRIDE/CANDIDATE", "FEEDFORWARD/SLAVE"};
+
+    /** The Phase 5 membership the engine judges first for this loop, or null (first in this order: ratio, split, override, ff). */
     public static CplmLoopStructure.Membership membership(CplmLoopStructure structure) {
-        if (structure == null || structure.memberships == null) return null;
-        for (String key : new String[]{"RATIO/RATIO_SLAVE", "SPLIT_RANGE/MASTER", "OVERRIDE/CANDIDATE", "FEEDFORWARD/SLAVE"}) {
-            for (CplmLoopStructure.Membership m : structure.memberships) {
-                if (m != null && key.equals(RoleApplicability.key(m.kind, m.role))) return m;
-            }
-        }
-        return null;
+        List<CplmLoopStructure.Membership> all = memberships(structure);
+        return all.isEmpty() ? null : all.get(0);
     }
 
-    /** The member loops whose samples the judged loop needs (wild flow; valve A / B blocks); empty for any other loop. */
-    public static java.util.List<String> wantedPartners(CplmLoopStructure structure) {
-        java.util.List<String> out = new java.util.ArrayList<>();
-        CplmLoopStructure.Membership m = membership(structure);
-        if (m == null || m.partners == null) return out;
-        for (CplmLoopStructure.Partner p : m.partners) {
-            if (p == null || p.loopId == null || p.loopId.isEmpty()) continue;
-            boolean want = ("RATIO".equals(m.kind) && "WILD_FLOW".equals(p.role))
-                    || ("SPLIT_RANGE".equals(m.kind) && ("VALVE_A".equals(p.role) || "VALVE_B".equals(p.role)));
-            if (want && !out.contains(p.loopId)) out.add(p.loopId);
+    /**
+     * R02 section 3 (CHG-408, item M8): EVERY judged Phase 5 membership of the loop, the primary first (the order above), each
+     * kind once - a loop can be a ratio slave, a feedforward's controlled loop and an override candidate at the same time.
+     */
+    public static List<CplmLoopStructure.Membership> memberships(CplmLoopStructure structure) {
+        List<CplmLoopStructure.Membership> out = new java.util.ArrayList<>();
+        if (structure == null || structure.memberships == null) return out;
+        for (String key : ORDER) {
+            for (CplmLoopStructure.Membership m : structure.memberships) {
+                if (m != null && key.equals(RoleApplicability.key(m.kind, m.role))) { out.add(m); break; }
+            }
         }
         return out;
     }
 
+    /**
+     * The member loops whose samples the judged loop needs: the wild flow, the valve A / B loops and - on the override's
+     * actuator owner only (R02 H7) - the other candidates; empty for any other loop.
+     */
+    public static java.util.List<String> wantedPartners(CplmLoopStructure structure) {
+        return wantedPartners(null, structure);
+    }
+
+    /** As {@link #wantedPartners(CplmLoopStructure)} for the loop {@code self} (needed for the override's actuator owner). */
+    public static java.util.List<String> wantedPartners(String self, CplmLoopStructure structure) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (CplmLoopStructure.Membership m : memberships(structure)) {
+            if (m.partners == null) continue;
+            for (CplmLoopStructure.Partner p : m.partners) {
+                if (p == null || p.loopId == null || p.loopId.isEmpty()) continue;
+                boolean want = ("RATIO".equals(m.kind) && "WILD_FLOW".equals(p.role))
+                        || ("SPLIT_RANGE".equals(m.kind) && ("VALVE_A".equals(p.role) || "VALVE_B".equals(p.role)))
+                        || ("OVERRIDE".equals(m.kind) && "CANDIDATE".equals(p.role) && self != null
+                            && self.equals(OverrideActuator.owner(self, m)));
+                if (want && !out.contains(p.loopId)) out.add(p.loopId);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The loop's judged structures: the primary assessment (null when the loop has no judged Phase 5 role), every further
+     * membership on its {@link TypeAssessment#others} (R02 M8). A structure whose member signals or settings did not arrive is
+     * marked INSUFFICIENT_STRUCTURE_CONTEXT; its loop's local measurements are left as they are.
+     */
     public static TypeAssessment evaluate(String loopId, CplmLoopStructure structure, List<CplmNormalizedSample> own,
                                           Map<String, List<CplmNormalizedSample>> peersById, long start, long end,
                                           CplmLoopDynamicsProfile ownProfile) {
-        CplmLoopStructure.Membership m = membership(structure);
-        if (m == null || loopId == null) return null;
+        List<CplmLoopStructure.Membership> all = memberships(structure);
+        if (all.isEmpty() || loopId == null) return null;
         List<CplmNormalizedSample> mine = PairTimeline.window(own, start, end);
+        CplmLoopDynamicsProfile profile = profile(loopId, mine, ownProfile);
+        TypeAssessment primary = null;
+        for (CplmLoopStructure.Membership m : all) {
+            TypeAssessment t = one(loopId, m, mine, peersById, start, end, profile);
+            if (!TypeVerdict.active(t)) t.contextStatus = "INSUFFICIENT_STRUCTURE_CONTEXT";
+            if (primary == null) primary = t;
+            else {
+                if (primary.others == null) primary.others = new java.util.ArrayList<>();
+                primary.others.add(t);
+            }
+        }
+        return primary;
+    }
+
+    private static TypeAssessment one(String loopId, CplmLoopStructure.Membership m, List<CplmNormalizedSample> mine,
+                                      Map<String, List<CplmNormalizedSample>> peersById, long start, long end,
+                                      CplmLoopDynamicsProfile profile) {
         switch (m.kind) {
-            case "RATIO": return RatioRules.evaluate(loopId, m, mine, peersById, band(loopId, mine, ownProfile));
-            case "SPLIT_RANGE": return SplitRangeRules.evaluate(m, mine, peersById, start, end);
-            case "OVERRIDE": return OverrideRules.evaluate(m, mine, band(loopId, mine, ownProfile));
-            default: return FeedforwardRules.evaluate(m, mine);
+            case "RATIO": return RatioRules.evaluate(loopId, m, mine, peersById, profile.goodErrorBand());
+            case "SPLIT_RANGE": return SplitRangeRules.evaluate(m, mine, peersById, start, end, profile);
+            case "OVERRIDE": return OverrideRules.evaluate(loopId, m, mine, peersById, start, end, profile.goodErrorBand(), profile);
+            default: return FeedforwardRules.evaluate(m, mine, profile);
         }
     }
 
-    /** The good-error band the short calculation used (the profile passed, else the newest carried one, else the class default). */
-    static double band(String loopId, List<CplmNormalizedSample> mine, CplmLoopDynamicsProfile profile) {
+    /** The profile the short calculation used (the profile passed, else the newest carried one, else the class default). */
+    static CplmLoopDynamicsProfile profile(String loopId, List<CplmNormalizedSample> mine, CplmLoopDynamicsProfile profile) {
         CplmLoopDynamicsProfile p = profile != null ? profile : SignalMath.latestResolvedProfile(mine, mine);
-        if (p == null) p = PairEvaluator.classDefault(loopId, mine);
-        return p.goodErrorBand();
+        return p != null ? p : PairEvaluator.classDefault(loopId, mine);
     }
 
     static TypeAssessment base(CplmLoopStructure.Membership m, List<CplmNormalizedSample> own) {

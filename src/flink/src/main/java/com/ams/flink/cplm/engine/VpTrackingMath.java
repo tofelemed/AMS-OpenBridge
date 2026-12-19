@@ -13,6 +13,11 @@ import java.util.List;
  * the 0-100 pp normalised demand; VP is taken as percentage points of travel. The result is
  * the positive evidence (a non-following dwell) or the contradiction (healthy tracking) that
  * G14 v2 needs - never "VP exists".
+ *
+ * R02 section 10 (CHG-401, item H3): on a split-range controller the VP is compared with its own valve's branch command
+ * ({@code BranchMap.vpCommand}, from each sample's own structure at its event time), never the whole output; when the VP
+ * is not confirmed to a valve (D06) no sample is eligible, so G14 has no VP evidence for that loop. Every other loop's
+ * command is the output itself: unchanged.
  */
 public final class VpTrackingMath {
     private VpTrackingMath() {
@@ -44,14 +49,16 @@ public final class VpTrackingMath {
         double threshold = profile.nonfollowingErrorPp;
         for (int i = 0; i < n; i++) {
             CplmNormalizedSample s = samples.get(i);
-            if (s.vp == null || !s.vpEligible(profile)) {
+            boolean split = com.ams.flink.cplm.structure.BranchMap.split(s.loopStructure) != null;
+            double cmd = split ? com.ams.flink.cplm.structure.BranchMap.vpCommand(s.loopStructure, opNorm[i]) : opNorm[i];
+            if (s.vp == null || !s.vpEligible(profile) || (split && Double.isNaN(cmd))) {
                 if (runStartMs != Long.MIN_VALUE) {
                     maxDwellS = Math.max(maxDwellS, (lastTsMs + gridMs - runStartMs) / 1000.0);
                     runStartMs = Long.MIN_VALUE;
                 }
                 continue;
             }
-            double err = Math.abs(opNorm[i] - s.vp);
+            double err = Math.abs(cmd - s.vp);
             errors.add(err);
             sum += err;
             if (err >= threshold) {

@@ -76,14 +76,19 @@ public sealed class StructureReadinessTests
 
     private static readonly string AllPoints = """{"aClosedAt":50,"aOpenAt":0,"bClosedAt":50,"bOpenAt":100}""";
 
+    // R02 D05 / D06: a valve position is optional context (always MET, Optional = true, never blocks); the controller's own
+    // VP counts as a valve's position only when the valve position branch (vpBranch) names that valve.
+
+    private static readonly string PointsVpA = """{"aClosedAt":50,"aOpenAt":0,"bClosedAt":50,"bOpenAt":100,"vpBranch":"A"}""";
+
     [Fact]
     public void A_split_range_controller_with_both_valve_positions_and_the_split_points_is_ready()
     {
-        var r = Eval("SPLIT_RANGE", new[] { ("TIC10102", "MASTER") }, AllPoints, Declared(("TIC10102", new[] { "VP", "VP_B" })));
+        var r = Eval("SPLIT_RANGE", new[] { ("TIC10102", "MASTER") }, PointsVpA, Declared(("TIC10102", new[] { "VP", "VP_B" })));
         r.Ready.Should().BeTrue();
         r.Items.Select(i => i.Key).Should().Equal("controller", "splitPoints", "valveA", "valveB");
-        Item(r, "valveA").Should().Be(new ReadinessItem("valveA", "Valve A position", "MET", "TIC10102", "VP"));
-        Item(r, "valveB").Should().Be(new ReadinessItem("valveB", "Valve B position", "MET", "TIC10102", "VP_B"));
+        Item(r, "valveA").Should().Be(new ReadinessItem("valveA", "Valve A position", "MET", "TIC10102", "VP", Optional: true));
+        Item(r, "valveB").Should().Be(new ReadinessItem("valveB", "Valve B position", "MET", "TIC10102", "VP_B", Optional: true));
     }
 
     [Fact]
@@ -91,8 +96,8 @@ public sealed class StructureReadinessTests
     {
         var r = Eval("SPLIT_RANGE", new[] { ("PIC1", "MASTER"), ("HV1", "VALVE_A"), ("HV2", "VALVE_B") }, AllPoints);
         r.Ready.Should().BeTrue();
-        Item(r, "valveA").Should().Be(new ReadinessItem("valveA", "Valve A position", "MET", "HV1"));
-        Item(r, "valveB").Should().Be(new ReadinessItem("valveB", "Valve B position", "MET", "HV2"));
+        Item(r, "valveA").Should().Be(new ReadinessItem("valveA", "Valve A position", "MET", "HV1", Optional: true));
+        Item(r, "valveB").Should().Be(new ReadinessItem("valveB", "Valve B position", "MET", "HV2", Optional: true));
     }
 
     [Fact]
@@ -105,14 +110,70 @@ public sealed class StructureReadinessTests
     }
 
     [Fact]
-    public void Missing_split_points_and_valve_b_are_listed()
+    public void Missing_split_points_are_listed_and_a_missing_valve_position_does_not_block()
     {
-        var r = Eval("SPLIT_RANGE", new[] { ("PIC1", "MASTER") }, """{"aClosedAt":50,"aOpenAt":0}""", Declared(("PIC1", new[] { "VP" })));
+        var r = Eval("SPLIT_RANGE", new[] { ("PIC1", "MASTER") }, """{"aClosedAt":50,"aOpenAt":0,"vpBranch":"A"}""", Declared(("PIC1", new[] { "VP" })));
         r.Ready.Should().BeFalse();
         Item(r, "splitPoints").Detail.Should().Be("Enter the split points: valve B closed point, valve B open point.");
-        Item(r, "valveB").Should().Be(new ReadinessItem("valveB", "Valve B position", "MISSING", "PIC1", "VP_B",
-            "Add the valve B loop, or a valve B position signal to PIC1 in the Loop Registry."));
-        Item(r, "valveA").State.Should().Be("MET");
+        Item(r, "valveB").Should().Be(new ReadinessItem("valveB", "Valve B position", "MET", "PIC1", "VP_B",
+            "Optional: without it valve B's position checks are not available. Add the valve B loop, or a valve B position signal to PIC1 in the Loop Registry.", true));
+        Item(r, "valveA").Should().Be(new ReadinessItem("valveA", "Valve A position", "MET", "PIC1", "VP", Optional: true));
+        r.MissingText().Should().Be("Enter the split points: valve B closed point, valve B open point.", "only the split points block");
+    }
+
+    [Fact]
+    public void A_split_with_its_points_and_no_valve_positions_at_all_is_ready()
+    {
+        var r = Eval("SPLIT_RANGE", new[] { ("PIC1", "MASTER") }, AllPoints);
+        r.Ready.Should().BeTrue("R02 D05: the split must be confirmable without per-valve position evidence");
+        Item(r, "valveA").Should().Be(new ReadinessItem("valveA", "Valve A position", "MET", "PIC1", "VP",
+            "Optional: without it valve A's position checks are not available. Add the valve A loop, or a valve A position signal to PIC1 in the Loop Registry.", true));
+        Item(r, "valveB").Optional.Should().BeTrue();
+    }
+
+    [Fact]
+    public void The_controllers_own_vp_is_used_only_for_the_valve_the_branch_names()
+    {
+        var declared = Declared(("PIC1", new[] { "VP" }));
+        var unconfirmed = Eval("SPLIT_RANGE", new[] { ("PIC1", "MASTER") }, AllPoints, declared);
+        unconfirmed.Ready.Should().BeTrue();
+        Item(unconfirmed, "valveA").Should().Be(new ReadinessItem("valveA", "Valve A position", "MET", "PIC1", "VP",
+            "Optional: PIC1's own valve position is used once you say which valve it measures (valve position branch).", true));
+
+        var onB = Eval("SPLIT_RANGE", new[] { ("PIC1", "MASTER") },
+            """{"aClosedAt":50,"aOpenAt":0,"bClosedAt":50,"bOpenAt":100,"vpBranch":"b"}""", declared);
+        Item(onB, "valveB").Should().Be(new ReadinessItem("valveB", "Valve B position", "MET", "PIC1", "VP", Optional: true));
+        Item(onB, "valveA").Detail.Should().StartWith("Optional: without it valve A's position checks are not available.");
+    }
+
+    [Fact]
+    public void A_list_of_valves_gives_the_split_and_one_position_item_per_valve()
+    {
+        const string list = """{"branches":[{"name":"a","closedAt":0,"openAt":33},{"name":"B","closedAt":33,"openAt":66},"""
+            + """{"name":"C","closedAt":66,"openAt":100,"available":false}],"vpBranch":"C"}""";
+        var r = Eval("SPLIT_RANGE", new[] { ("PIC1", "MASTER"), ("HV1", "VALVE_A") }, list, Declared(("PIC1", new[] { "VP", "VP_B" })));
+        r.Ready.Should().BeTrue();
+        r.Items.Select(i => i.Key).Should().Equal("controller", "splitPoints", "valveA", "valveB", "valveC");
+        Item(r, "splitPoints").State.Should().Be("MET");
+        Item(r, "valveA").Should().Be(new ReadinessItem("valveA", "Valve A position", "MET", "HV1", Optional: true));
+        Item(r, "valveB").Should().Be(new ReadinessItem("valveB", "Valve B position", "MET", "PIC1", "VP_B", Optional: true));
+        Item(r, "valveC").Should().Be(new ReadinessItem("valveC", "Valve C position", "MET", "PIC1", "VP", Optional: true));
+    }
+
+    [Fact]
+    public void A_valve_in_the_list_without_a_position_is_optional_and_an_invalid_list_is_no_split()
+    {
+        const string list = """{"branches":[{"name":"X1","closedAt":0,"openAt":50},{"name":"X2","closedAt":50,"openAt":100}]}""";
+        var r = Eval("SPLIT_RANGE", new[] { ("PIC1", "MASTER") }, list, Declared(("PIC1", new[] { "VP" })));
+        r.Ready.Should().BeTrue();
+        Item(r, "valveX1").Detail.Should().Be("Optional: PIC1's own valve position is used once you say which valve it measures (valve position branch).");
+        Item(r, "valveX2").Should().Be(new ReadinessItem("valveX2", "Valve X2 position", "MET", "PIC1", null,
+            "Optional: without it valve X2's position checks are not available.", true));
+
+        var broken = Eval("SPLIT_RANGE", new[] { ("PIC1", "MASTER") }, """{"branches":[{"name":"X1","closedAt":0,"openAt":50}]}""");
+        broken.Ready.Should().BeFalse();
+        Item(broken, "splitPoints").State.Should().Be("MISSING");
+        broken.Items.Select(i => i.Key).Should().Equal("controller", "splitPoints", "valveA", "valveB");
     }
 
     [Fact]

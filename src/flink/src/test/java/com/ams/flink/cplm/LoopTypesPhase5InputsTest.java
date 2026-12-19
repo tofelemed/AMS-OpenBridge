@@ -77,7 +77,8 @@ public class LoopTypesPhase5InputsTest {
         Map<String, List<String>> p = CplmPeerFanoutSupport.partnersByLoop(entries);
         assertEquals(Collections.singletonList("W1"), p.get("R1"));
         assertNull("the wild flow loop is judged alone and needs nothing", p.get("W1"));
-        assertNull("an override candidate uses its own flag", p.get("F1"));
+        // R02 H7 (CHG-405): the override's actuator owner (the first candidate by loop id) gets the other candidates' outputs
+        assertEquals(Collections.singletonList("P2"), p.get("F1"));
     }
 
     @Test
@@ -123,7 +124,7 @@ public class LoopTypesPhase5InputsTest {
     @Test
     public void theLongCalculationAddsTheStructureOnlyForAJudgedRole() {
         String ratio = "{\"version\":1,\"memberships\":[{\"structureId\":\"r\",\"kind\":\"RATIO\",\"role\":\"RATIO_SLAVE\","
-                + "\"partners\":[{\"loopId\":\"W1\",\"role\":\"WILD_FLOW\"}],\"settings\":{\"ratio\":0.08}}]}";
+                + "\"partners\":[{\"loopId\":\"W1\",\"role\":\"WILD_FLOW\"}],\"settings\":{\"ratio\":0.08,\"ratioBasis\":\"VOLUME\",\"ratioBias\":0}}]}";
         CplmLoopStructure st = CplmLoopStructureParser.parse("R1", ratio, null);
         long t0 = 1_797_000_000_000L;
         List<CplmNormalizedSample> own = new ArrayList<>(), peers = new ArrayList<>();
