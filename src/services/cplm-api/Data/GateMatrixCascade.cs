@@ -13,7 +13,7 @@ namespace Traverse.CplmApi.Data;
 /// </summary>
 public static class GateMatrixCascade
 {
-    public static readonly string[] Keys = { "cascade", "normalMode", "normalModePct" };
+    public static readonly string[] Keys = { "cascade", "normalMode", "normalModePct", "structure" };
 
     /// <summary>The fields a window list needs; everything else stays on the full matrix.</summary>
     private static readonly string[] CompactFields =
@@ -27,6 +27,9 @@ public static class GateMatrixCascade
     {
         if (payload.ValueKind != JsonValueKind.Object) return;
         if (Full(payload) is { } cascade) matrix["cascade"] = cascade;
+        // CHG-384 (loop types Phase 6B round 2b): the engine's Phase 5 structure object (ratio / split range / override /
+        // feedforward member), as stored, only when the payload has one (parity: every other row keeps its keys)
+        if (payload.TryGetProperty("structure", out var st) && st.ValueKind == JsonValueKind.Object) matrix["structure"] = st.Clone();
         if (NormalMode(payload) is { } mode) matrix["normalMode"] = mode;
         if (payload.TryGetProperty("normal_mode_pct", out _)) matrix["normalModePct"] = Num(payload, "normal_mode_pct");
     }
