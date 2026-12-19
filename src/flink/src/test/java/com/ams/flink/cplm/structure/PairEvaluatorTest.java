@@ -125,6 +125,8 @@ public class PairEvaluatorTest {
         assertEquals("MASTER", m.role);
         assertEquals(S, m.partnerLoopId);
         assertTrue("almost all instants quiet (constant SP)", m.spQuietShare > 0.9);
+        assertEquals("CHG-274: closed throughout, so the slave valve is judged on all of it", 1.0, m.slaveValveMaskShare, 1e-9);
+        assertEquals("CHG-275: no master swing", 0.0, m.slaveLimitedSwingShare, 1e-9);
         assertEquals(p.get(0).size(), m.ownMaskedSamples);
         assertEquals(0, s.ownMaskedSamples);
     }
@@ -228,6 +230,7 @@ public class PairEvaluatorTest {
         ObjectNode again = new ObjectMapper().createObjectNode();
         back.write(again);
         assertEquals(o.toString(), again.toString());
+        assertTrue(o.has("slave_valve_mask_share") && o.has("slave_limited_swing_share"));
         assertNull(PairAssessment.read(null));
     }
 }

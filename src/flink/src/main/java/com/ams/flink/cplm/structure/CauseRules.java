@@ -10,13 +10,17 @@ import java.util.function.BooleanSupplier;
  *   <li>master or slave measurement not valid -> INSTRUMENT; no control claim</li>
  *   <li>cascade not closed (closed share below {@link RoleDefaults#CAUSE_MIN_CLOSED_SHARE}) -> CASCADE_NOT_CLOSED; no pair
  *       cause, only the state is shown</li>
- *   <li>valve evidence on the slave (its valve position does not follow its output, or its valve shape while its SP is
- *       quiet) -> SLAVE_VALVE; master affected</li>
+ *   <li>valve evidence on the slave (its valve position does not follow its output, or its valve shape while it controls:
+ *       cascade closed or SP quiet, CHG-274) -> SLAVE_VALVE; master affected</li>
  *   <li>the slave also cycles while it ran in AUT on a quiet SP -> SLAVE_CYCLES</li>
- *   <li>the slave is at a limit or does not follow -> SLAVE_LIMITED_OR_NOT_FOLLOWING; the master's error is the result</li>
+ *   <li>the slave is at a limit or does not follow -> SLAVE_LIMITED_OR_NOT_FOLLOWING; the master's error is the result.
+ *       CHG-275: only limit time and follow error while the master is NOT swinging count ({@link MasterSwing}); limit
+ *       time during the master's swing goes to rule 7</li>
  *   <li>speed ratio {@link RoleDefaults#SPEED_RATIO_POOR_MAX} or less -> TOO_CLOSE_IN_SPEED (a structure problem; counted
  *       on the master, whose tuning is the remedy)</li>
- *   <li>the slave follows well and both cycle with the same period -> MASTER_TUNING_OR_DISTURBANCE; slave affected</li>
+ *   <li>the slave follows well and both cycle with the same period -> MASTER_TUNING_OR_DISTURBANCE; slave affected.
+ *       CHG-275: also when the master's output swing holds the slave at a limit for at least
+ *       {@link RoleDefaults#SLAVE_LIMITED_MIN_SHARE} of the closed time (the limit time rule 5 no longer counts)</li>
  *   <li>otherwise -> NOT_DECIDED: counted once (on the slave), both loops shown</li>
  * </ol>
  *
@@ -63,7 +67,8 @@ public final class CauseRules {
         boolean slaveCycles = Double.isFinite(a.slavePeriodS);
         boolean notFollowing = "NOT_FOLLOWING".equals(a.followState);
         boolean vpBad = "VP_NOT_FOLLOWING".equals(a.slaveVpState);
-        boolean problem = masterCycles || slaveCycles || a.slaveLimited || notFollowing || vpBad;
+        boolean problem = masterCycles || slaveCycles || a.slaveLimited || notFollowing || vpBad
+                || a.slaveLimitedSwingShare >= RoleDefaults.SLAVE_LIMITED_MIN_SHARE;               // CHG-275 (NaN: false)
         if (!problem) {
             set(a, Cause.NO_PAIR_PROBLEM, null, null, false, "");
             return;
@@ -71,7 +76,7 @@ public final class CauseRules {
         // 3. slave valve
         if (vpBad || (slaveShape != null && slaveShape.getAsBoolean())) {
             set(a, Cause.SLAVE_VALVE, s, m, true, vpBad ? "slave valve position does not follow its output"
-                    : "slave valve shape while its set point was quiet");
+                    : "slave valve shape while it controlled");
             return;
         }
         // 4. the slave cycles on its own
@@ -79,8 +84,12 @@ public final class CauseRules {
             set(a, Cause.SLAVE_CYCLES, s, m, true, "slave cycles in AUT on a quiet set point");
             return;
         }
-        // 5. slave capacity or tuning
-        if (a.slaveLimited || notFollowing) {
+        // 5. slave capacity or tuning. CHG-275: only the slave's own evidence - limit time and follow error while the master
+        // does not swing (with no swing in the window, exactly the Phase 2 rule)
+        boolean swingSeen = a.masterSwingShare > 0;                                           // NaN (older record): false
+        boolean notFollowingOwn = !swingSeen ? notFollowing
+                : a.followOutsideCalmShare > RoleDefaults.FOLLOW_OUTSIDE_MAX_SHARE;           // NaN (all swing): false
+        if (a.slaveLimited || notFollowingOwn) {
             set(a, Cause.SLAVE_LIMITED_OR_NOT_FOLLOWING, s, m, true, a.slaveLimited ? "slave at a limit" : "slave does not follow");
             return;
         }
@@ -90,8 +99,17 @@ public final class CauseRules {
             return;
         }
         // 7. master tuning or an outside disturbance
+        boolean swingLimit = a.slaveLimitedSwingShare >= RoleDefaults.SLAVE_LIMITED_MIN_SHARE;   // CHG-275 (NaN: false)
         if ("FOLLOWS".equals(a.followState) && masterCycles && slaveCycles && PairSignals.samePeriod(a.masterPeriodS, a.slavePeriodS)) {
-            set(a, Cause.MASTER_TUNING_OR_DISTURBANCE, m, s, true, "slave follows; both cycle with the same period");
+            set(a, Cause.MASTER_TUNING_OR_DISTURBANCE, m, s, true, "slave follows; both cycle with the same period"
+                    + (swingLimit ? "; the master's swing drives the slave to a limit " + pct(a.slaveLimitedSwingShare) + " of the closed time" : ""));
+            return;
+        }
+        // 7b. CHG-275: the master's output swing drives the slave to its limits (that limit time is not the slave's, rule 5)
+        if (swingLimit) {
+            set(a, Cause.MASTER_TUNING_OR_DISTURBANCE, m, s, true, "the master's output swings (period "
+                    + String.format(java.util.Locale.ROOT, "%.0f", a.masterSwingPeriodS) + " s) and drives the slave to a limit "
+                    + pct(a.slaveLimitedSwingShare) + " of the closed time");
             return;
         }
         // 8. not decided: counted once, on the slave

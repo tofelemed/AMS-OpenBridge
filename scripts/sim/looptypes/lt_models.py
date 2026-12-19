@@ -77,13 +77,21 @@ class Integrating:
 class Valve:
     """Positioner + valve. position follows the demand with a lag; stiction holds it until the demand has moved more
     than the stick band, then it slips past by `slip`. `stuck` freezes it; `max_open` limits travel; `capacity` scales
-    what the open valve delivers (a supply pressure drop lowers it)."""
+    what the open valve delivers (a supply pressure drop lowers it).
+
+    `jump` > 0 selects the two-parameter stick-slip model (Choudhury et al. 2005) instead: the stem holds until the demand
+    has moved more than `stick_band` (S, deadband + stickband) from it, then breaks free and jumps by `jump` (J <= S), so
+    while the demand keeps moving the position LAGS it by S - J to S and moves in jumps of J; a reversal needs 2S - J of
+    travel. This is the sticking valve a positioner reading shows (VP sticks and lags OP) and that limit-cycles in closed
+    loop (CHG-274: the old model slipped PAST the demand, VP never lagged OP by more than the band and the cascade slave
+    did not cycle, so the scenario could not show a sticking valve)."""
 
     def __init__(self, tau: float = 1.5, position: float = 50.0):
         self.tau = tau
         self.position = position
         self.stick_band = 0.0
         self.slip = 0.0
+        self.jump = 0.0
         self.stuck = False
         self.max_open = 100.0
         self.capacity = 1.0
@@ -93,7 +101,13 @@ class Valve:
         demand = clamp(demand, 0.0, self.max_open)
         if self.stuck:
             return self.position
-        if self.stick_band > 0.0:
+        if self.stick_band > 0.0 and self.jump > 0.0:
+            gap = demand - self._held
+            if abs(gap) > self.stick_band:
+                lag = self.stick_band - min(self.jump, self.stick_band)
+                self._held = clamp(demand - (lag if gap > 0 else -lag), 0.0, self.max_open)
+            target = self._held
+        elif self.stick_band > 0.0:
             gap = demand - self._held
             if abs(gap) > self.stick_band:
                 # slip: jumps past the static band, overshooting by `slip` in the direction of travel

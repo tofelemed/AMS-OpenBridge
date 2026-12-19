@@ -63,6 +63,8 @@ public final class BoundedResponseReplay {
     /** CHG-239 (3.7): closed events evaluated (G12 fits run). */
     public long evaluated;
     private Predicate<ResponseCapture.Closed> evaluateIf = closed -> true;
+    /** CHG-309: the loop's instrument health over the replayed period (H2 lanes); null = none, the replay runs as before. */
+    private com.ams.flink.cplm.health.HealthTimeline health;
 
     /** {@code cfg}: the live Response job's settings (its --g12-* arguments); purpose and run id go on every result. */
     public BoundedResponseReplay(ResponseJobConfig cfg, String purpose, String analysisRunId) {
@@ -80,12 +82,23 @@ public final class BoundedResponseReplay {
         return this;
     }
 
+    /**
+     * CHG-309 (H2 design section 9): the loop's health timeline, read through {@link ResponseHealthGate} exactly as the live job
+     * reads its health context - ENFORCE censors an event taken on a failed / function-checked PV transmitter or positioner,
+     * WATCH only notes it.
+     */
+    public BoundedResponseReplay withHealth(com.ams.flink.cplm.health.HealthTimeline health) {
+        this.health = health;
+        return this;
+    }
+
     /** One sample, its {@code resolvedProfile} set as the live profile join sets it; the events it closed (usually none). */
     public List<Event> onSample(CplmNormalizedSample s) {
         ResponseCapture c = live.captureFor(s, capture);
         ResponseJobConfig cfg = c.config();
         boolean vpUsable = s.vpEligible(cfg.vpMaxAgeS);
         long dropped0 = c.droppedDuplicate + c.droppedLate;
+        ResponseHealthGate.beforeSample(c, health, s.eventTsMs / 1000.0);          // CHG-309: as live
         List<com.ams.flink.cplm.response.cascade.CascadeResponseStep.Stamped> closedNow;
         boolean member = com.ams.flink.cplm.response.cascade.CascadeResponseStep.applies(s, cascadeContext);
         try {
@@ -123,6 +136,7 @@ public final class BoundedResponseReplay {
             ResponseEvaluator.Outcome o = evaluator.evaluate(closed, family, holdout, holdoutU0 == null ? 0 : holdoutU0,
                     controller, s.eventTsMs, purpose, analysisRunId, 0);
             CplmResponseAnalysisJob.withTuning(o.result, tuning, MAPPER);
+            ResponseHealthGate.onResult(o.result, closed, health, cfg.preSupportS);   // CHG-309: as live
             if (stamped.cascade != null) o.result.cascade = stamped.cascade;   // CHG-296: stamped as live
             out.add(new Event(closed.event, o.result));
             if (o.holdoutCandidate != null) {

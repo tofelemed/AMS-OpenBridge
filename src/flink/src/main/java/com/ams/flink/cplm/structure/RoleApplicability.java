@@ -10,7 +10,8 @@ import java.util.Map;
  * copy of contracts/loop-roles/v1.json {@code roles} (RoleDefaultsContractTest compares the two).
  *
  * OFF means not applicable: the check is published as NOT_APPLICABLE, never passed or failed, and it never affects the
- * verdict. WHILE_CLOSED / WHILE_SP_QUIET are the masks of item 2.4 ({@link RoleMasks}). In Phase 2 the engine applies
+ * verdict. WHILE_CLOSED / WHILE_SP_QUIET / WHILE_CLOSED_OR_SP_QUIET are the masks of item 2.4 (RoleVerdict.blocked;
+ * CHG-274: a slave's valve shape is judged while it controls - cascade closed or SP quiet). In Phase 2 the engine applies
  * the table to CASCADE / MASTER and CASCADE / SLAVE only ({@link #engineApplies}); the other roles are listed for
  * Phase 5 and judged as today (their structures cannot be confirmed in this release).
  */
@@ -18,7 +19,7 @@ public final class RoleApplicability {
 
     public enum Check { MODE, SP_BEHAVIOUR, REGION_LIMITS, CONTROL_ERROR, EFFORT, OSCILLATION, VALVE_SHAPE, RESPONSE, INTERACTION }
 
-    public enum Rule { AS_TODAY, OFF, WHILE_CLOSED, WHILE_SP_QUIET, PAIR, PHASE_3, PHASE_5 }
+    public enum Rule { AS_TODAY, OFF, WHILE_CLOSED, WHILE_SP_QUIET, WHILE_CLOSED_OR_SP_QUIET, PAIR, PHASE_3, PHASE_5 }
 
     public static final String CASCADE_MASTER = "CASCADE/MASTER";
     public static final String CASCADE_SLAVE = "CASCADE/SLAVE";
@@ -31,7 +32,7 @@ public final class RoleApplicability {
         t.put(CASCADE_MASTER, row(Rule.AS_TODAY, Rule.AS_TODAY, Rule.AS_TODAY, Rule.WHILE_CLOSED,
                 Rule.OFF, Rule.WHILE_CLOSED, Rule.OFF, Rule.PHASE_3, Rule.PAIR));
         t.put(CASCADE_SLAVE, row(Rule.AS_TODAY, Rule.OFF, Rule.AS_TODAY, Rule.AS_TODAY,
-                Rule.WHILE_SP_QUIET, Rule.AS_TODAY, Rule.WHILE_SP_QUIET, Rule.PHASE_3, Rule.PAIR));
+                Rule.WHILE_SP_QUIET, Rule.AS_TODAY, Rule.WHILE_CLOSED_OR_SP_QUIET, Rule.PHASE_3, Rule.PAIR));
         t.put("RATIO/RATIO_SLAVE", row(Rule.AS_TODAY, Rule.OFF, Rule.AS_TODAY, Rule.PHASE_5,
                 Rule.PHASE_5, Rule.AS_TODAY, Rule.PHASE_5, Rule.PHASE_5, Rule.PHASE_5));
         t.put("SPLIT_RANGE/VALVE_A", row(Rule.AS_TODAY, Rule.AS_TODAY, Rule.PHASE_5, Rule.AS_TODAY,

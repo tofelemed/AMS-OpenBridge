@@ -89,7 +89,7 @@ share. G1 itself is unchanged for every loop.
 | Control error (G3) | **while closed** | as today |
 | Effort (G4) | **off** (no valve) | **while SP quiet** |
 | Oscillation (G5, G6) | **while closed** | as today |
-| Valve shape (G7, G8, G9, G14) | **off** (no valve) | **while SP quiet** (G14 kept: it has a valve) |
+| Valve shape (G7, G8, G9, G14) | **off** (no valve) | **while it controls**: closed or SP quiet (CHG-274; G14 kept: it has a valve) |
 | System Response | Phase 3 | Phase 3 |
 | Interaction | pair (2.5-2.7) | pair (2.5-2.7) |
 
@@ -106,6 +106,7 @@ standalone loop (no masks, no "off").
 |---|---|---|
 | While closed | state CLOSED | the check counts when closed >= 90 % (`mask_full_share`); else the family is disqualified (`ROLE_MASK_CASCADE_NOT_CLOSED`) and the gate is NOT_APPLICABLE |
 | While SP quiet | slave SP stayed within 0.5 % of its span over the last 60 s | quiet >= 90 %; else `ROLE_MASK_SP_NOT_QUIET` |
+| While it controls (CHG-274, slave valve shape) | state CLOSED or SP quiet | >= 90 % (`slave_valve_mask_share`); else `ROLE_MASK_NOT_CLOSED_OR_SP_QUIET`. A long record written before CHG-274 has no such share and keeps the SP-quiet rule and reason |
 | Master control error | per sample | G3 re-judged on the master's own samples taken while CLOSED (good-error share vs the profile's pass share); NOT_APPLICABLE when closed < 70 % or < 32 samples; unchanged when closed the whole window |
 
 Why window-level for oscillation, valve shape and effort: those methods (ACF, FFT, shape, effort ratio) need a
@@ -118,14 +119,15 @@ it; one that is not is not judged for that family. The per-sample cut is used wh
 |---|---|---|
 | Closed share and every state share | timeline (2.1) | `state_shares` |
 | Link | slave SP vs slave-SP-low + master OP % x slave span, while closed; tolerance 1 % of span | OK / CHECK_LINK_OR_SCALING (> 20 % off) / NOT_RESOLVABLE (no declared slave range) |
-| Slave follows | slave SP - PV within 3 % of span while closed; lag by cross-correlation (<= 600 s) | FOLLOWS / NOT_FOLLOWING (> 10 % outside) |
+| Slave follows | slave SP - PV within 3 % of span while closed; lag by cross-correlation (<= 600 s); CHG-275 also over the closed instants the master does not swing (`follow_outside_calm_share`) | FOLLOWS / NOT_FOLLOWING (> 10 % outside) |
 | Speed ratio | median CENTUM integral time master / slave (Phase 3 replaces it with the identified models) | GOOD >= 4, ACCEPTABLE, POOR <= 3 |
-| Slave limited | slave OP or master OP within 5 pp of either end while closed | limited when >= 5 % of closed time |
+| Slave limited | slave OP or master OP within 5 pp of either end while closed | limited when the limit time **while the master is not swinging** is >= 5 % of closed time (CHG-275); limit time during the swing is `slave_limited_swing_share` and goes to rule 7 |
+| Master swings (CHG-275, `structure/MasterSwing`) | the master OUTPUT (= the slave SP) has a valid ACF cycle in the **slave's** class band (the swing the slave has to chase; the lab master cycled at 80 s, below the TIC band) and moves >= 10 pp of its range (`master_swing_min_pp`) peak to peak over one cycle centred on the instant | per closed instant: `master_swing_period_s`, `master_swing_share` |
 | Cycling | ACF period of each PV within the loop class's period band and regularity | periods; same period within 20 % |
 | Slave cycles alone | ACF on the longest stretch with the slave in AUT on a quiet SP (>= 64 samples) | TRUE / FALSE / NOT_RESOLVABLE |
 | Who leads | normalised cross-correlation of the two PVs, >= 0.5 | MASTER / SLAVE / NOT_DECIDED |
 | Slave valve position | VP vs slave OP % while closed, mismatch > 5 pp | VP_FOLLOWS / VP_NOT_FOLLOWING (>= 20 %) / NO_VP |
-| Slave valve shape | the standard engine run on the slave's window (class default profile), only when its SP was quiet >= 90 % and the cause rules reach rule 3 | SHAPE_FOUND / NO_SHAPE / NOT_EVALUATED |
+| Slave valve shape | the standard engine run on the slave's window (class default profile), only when it controlled (closed or SP quiet) >= 90 % (CHG-274; before: SP quiet only, which a closed cascade never reaches - lab 0.7 %) and the cause rules reach rule 3 | SHAPE_FOUND / NO_SHAPE / NOT_EVALUATED |
 
 Scales come from each member loop's `cplm.loop.engineering` (`CascadeScales.fill` at parse time): slave SP range = slave
 PV range (owner: master output range = slave SP range), master and slave OP ranges. Both sides use class-default
@@ -138,11 +140,11 @@ profiles and the same two sample lists, so the master's and the slave's pair rec
 | 1 | master or slave PV bad >= 50 % of the window, or the health input says INVALID | INSTRUMENT | the bad loop (slave first) | the other |
 | 2 | closed < 90 % | CASCADE_NOT_CLOSED (no pair claim; only the state shows) | - | - |
 | - | no problem: neither loop cycles, slave not limited, follows, VP follows | NO_PAIR_PROBLEM | - | - |
-| 3 | slave VP does not follow, or slave valve shape while its SP was quiet | SLAVE_VALVE | slave | master |
+| 3 | slave VP does not follow, or slave valve shape while it controlled (closed or SP quiet, CHG-274) | SLAVE_VALVE | slave | master |
 | 4 | slave cycles alone | SLAVE_CYCLES | slave | master |
-| 5 | slave limited or does not follow | SLAVE_LIMITED_OR_NOT_FOLLOWING | slave | master |
+| 5 | slave limited or does not follow - CHG-275: only the slave's own evidence, i.e. limit time and follow error while the master does not swing (no swing in the window = the Phase 2 rule) | SLAVE_LIMITED_OR_NOT_FOLLOWING | slave | master |
 | 6 | speed ratio <= 3 | TOO_CLOSE_IN_SPEED | master (its tuning is the remedy) | slave |
-| 7 | slave follows, both cycle with the same period | MASTER_TUNING_OR_DISTURBANCE | master | slave |
+| 7 | slave follows, both cycle with the same period; or (7b, CHG-275) the master's output swing holds the slave at a limit >= 5 % of the closed time (this also counts as "a problem exists") | MASTER_TUNING_OR_DISTURBANCE | master | slave |
 | 8 | otherwise | NOT_DECIDED | counted on the slave | master |
 
 Instrument health hook (H2, built elsewhere): `structure/PairHealthInput`. Phase 2 passes `NONE` (UNKNOWN for every
@@ -168,7 +170,7 @@ stop double counting. The family history (persistence) keeps each loop's own fam
 
 ### 2.8 Role defaults (CHG-272, `contracts/loop-roles/v1.json`)
 
-One file holds the 22 pair thresholds (`pair`), the check names, the rule names and the six roles with their normal mode
+One file holds the 23 pair thresholds (`pair`; CHG-275 added `master_swing_min_pp` = 10 pp), the check names, the rule names and the six roles with their normal mode
 and check rules. The engine's copy (`structure/RoleDefaults`, `structure/RoleApplicability`) and cplm-api's embedded copy
 are tested against it. Read-only endpoint:
 
@@ -240,7 +242,7 @@ CpmStructuresController, cplm-api.csproj. Every file stays under 500 lines.
 | When the pair has no problem, both loops' own findings can still count | possible double count of independent findings | Phase 4 (KPI dedup by structure) |
 | Speed ratio uses integral times | rough; NOT_RESOLVABLE without `i` on the samples | Phase 3 (models) |
 | VP compared directly to OP % | same assumption as today's VP tracking | - |
-| Slave shape check runs the standalone engine once more on the slave window | extra CPU, only when SP quiet >= 90 % and the rules reach rule 3 | - |
+| Slave shape check runs the standalone engine once more on the slave window | extra CPU, only when the slave controlled >= 90 % and the rules reach rule 3 (CHG-274: now most closed windows that reach rule 3) | - |
 | Normal mode fields absent on an insufficient-data short window | none (nothing to judge) | - |
 | Master "limited" when the slave transmitter fails (plan section 7) shows as PAIR_AFFECTED / counted on partner, not a separate "limited" label | wording only | Phase 6 UI |
 

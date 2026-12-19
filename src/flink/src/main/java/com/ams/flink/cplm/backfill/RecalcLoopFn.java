@@ -150,7 +150,7 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
         List<CplmNormalizedSample> warmup = responsePrefix(plan, historian, loopId, in.gridSeconds);
         readNs += System.nanoTime() - w0;                               // the response warm-up read is a read
         long r0 = System.nanoTime();
-        RecalcResponse.Counts responded = RecalcResponse.replay(plan, loopId, warmup, replayed, in.profile.get(), responses,
+        RecalcResponse.Counts responded = RecalcResponse.replay(plan, loopId, warmup, replayed, in.profile.get(), in.health, responses,
                 (event, result, emit) -> { });
         long responseNs = System.nanoTime() - r0;                        // response_ms: the whole replay (capture and fits)
         System.out.println("CPLM_BACKFILL_RECALC_LOOP run=" + plan.analysisRunId + " loop=" + loopId + " samples=" + in.own.size()

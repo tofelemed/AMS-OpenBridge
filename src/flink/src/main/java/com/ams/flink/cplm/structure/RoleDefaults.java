@@ -37,6 +37,12 @@ public final class RoleDefaults {
     public static final double WHO_LEADS_MIN_XCORR = 0.5;
     public static final double VP_MISMATCH_PP = 5.0;
     public static final double VP_MISMATCH_MIN_SHARE = 0.20;
+    /**
+     * CHG-275: the master "swings" at an instant when its output (the slave SP) cycles in the slave's period band and its
+     * peak-to-peak over one cycle around the instant is at least this (pp of the master output range); slave limit time and
+     * follow error then count toward master tuning, not the slave ({@link MasterSwing}).
+     */
+    public static final double MASTER_SWING_MIN_PP = 10.0;
 
     /** The fewest aligned samples a pair figure needs before it says anything (below: NOT_RESOLVABLE). */
     public static final int MIN_PAIR_SAMPLES = 32;
@@ -67,6 +73,7 @@ public final class RoleDefaults {
         v.put("who_leads_min_xcorr", WHO_LEADS_MIN_XCORR);
         v.put("vp_mismatch_pp", VP_MISMATCH_PP);
         v.put("vp_mismatch_min_share", VP_MISMATCH_MIN_SHARE);
+        v.put("master_swing_min_pp", MASTER_SWING_MIN_PP);
         VALUES = Collections.unmodifiableMap(v);
     }
 

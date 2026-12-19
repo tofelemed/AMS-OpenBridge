@@ -1,7 +1,7 @@
 {
   "contract": "loop-roles",
   "version": 1,
-  "description": "Loop types Phase 2 (CHG-264..CHG-279, docs/next-release/loop-types-phase2-design.md): the default settings per role and the pair thresholds the engine uses for loops in a control structure. One source for two copies: Flink structure/RoleDefaults.java + structure/RoleApplicability.java (RoleDefaultsContractTest reads this file) and cplm-api (embedded, served read-only at GET /api/v1/cpm/structures/role-defaults). Nothing here applies to a loop with no structure: such a loop is judged exactly as before. These settings are NOT gate configuration catalogue properties (adding properties would change the catalogue hash); editing them per site or per loop is a Phase 6 decision.",
+  "description": "Loop types Phase 2 (CHG-264..CHG-279; CHG-274 slave valve rule, CHG-275 master swing threshold, docs/next-release/loop-types-phase2-design.md): the default settings per role and the pair thresholds the engine uses for loops in a control structure. One source for two copies: Flink structure/RoleDefaults.java + structure/RoleApplicability.java (RoleDefaultsContractTest reads this file) and cplm-api (embedded, served read-only at GET /api/v1/cpm/structures/role-defaults). Nothing here applies to a loop with no structure: such a loop is judged exactly as before. These settings are NOT gate configuration catalogue properties (adding properties would change the catalogue hash); editing them per site or per loop is a Phase 6 decision.",
   "pair": {
     "closed_target_share":        { "value": 0.95, "unit": "fraction", "meaning": "Cascade closed: the share of the window both loops should be in a closed state (SME default, as for normal mode)" },
     "cause_min_closed_share":     { "value": 0.90, "unit": "fraction", "meaning": "Below this closed share no pair cause is claimed (cause rule 2: cascade not closed)" },
@@ -24,7 +24,8 @@
     "partner_max_age_s":          { "value": 30,   "unit": "s", "meaning": "A partner sample older than this is not used to align the two loops (no partner mode = unknown state)" },
     "who_leads_min_xcorr":        { "value": 0.5,  "unit": "correlation", "meaning": "Who leads is decided only when the two PVs correlate at least this well at the best lag" },
     "vp_mismatch_pp":             { "value": 5.0,  "unit": "pp of output", "meaning": "Slave valve evidence: valve position further than this from the slave output (both in % of their range)" },
-    "vp_mismatch_min_share":      { "value": 0.20, "unit": "fraction", "meaning": "The slave valve does not follow its output when at least this share of closed samples is outside the band" }
+    "vp_mismatch_min_share":      { "value": 0.20, "unit": "fraction", "meaning": "The slave valve does not follow its output when at least this share of closed samples is outside the band" },
+    "master_swing_min_pp":        { "value": 10.0, "unit": "pp of master output", "meaning": "The master swings at an instant when its output (the slave set point) cycles in the slave's period band and moves at least this much (peak to peak) over one cycle around the instant; slave limit time and follow error while the master swings count toward master tuning (cause rule 7), not the slave (cause rule 5)" }
   },
   "checks": {
     "MODE":          "G1 - time in mode, judged against the loop's own normal mode",
@@ -42,6 +43,7 @@
     "OFF":            "Not applicable: never shown as passed or failed, never affects the verdict",
     "WHILE_CLOSED":   "Counts only while the cascade is closed",
     "WHILE_SP_QUIET": "Counts only while the slave set point is quiet",
+    "WHILE_CLOSED_OR_SP_QUIET": "Counts while the slave controls: the cascade is closed (its set point moves with the master, as usual for an inner loop) or its set point is quiet",
     "PAIR":           "Judged for the pair: the cause rules name the loop that owns the problem",
     "PHASE_3":        "Changed in Phase 3 (System Response)",
     "PHASE_5":        "Changed in Phase 5 (needs the structure's extra signals); judged as today until then"
@@ -61,9 +63,9 @@
       "engine_phase": 2,
       "checks": {
         "MODE": "AS_TODAY", "SP_BEHAVIOUR": "OFF", "REGION_LIMITS": "AS_TODAY", "CONTROL_ERROR": "AS_TODAY",
-        "EFFORT": "WHILE_SP_QUIET", "OSCILLATION": "AS_TODAY", "VALVE_SHAPE": "WHILE_SP_QUIET", "RESPONSE": "PHASE_3", "INTERACTION": "PAIR"
+        "EFFORT": "WHILE_SP_QUIET", "OSCILLATION": "AS_TODAY", "VALVE_SHAPE": "WHILE_CLOSED_OR_SP_QUIET", "RESPONSE": "PHASE_3", "INTERACTION": "PAIR"
       },
-      "note": "The SP moves by design: set point checks are off; the control error is how well it follows. Valve shape and effort count only while the SP is quiet."
+      "note": "The SP moves by design: set point checks are off; the control error is how well it follows. Valve shape counts while the slave controls (cascade closed, or SP quiet); effort only while the SP is quiet."
     },
     "RATIO/RATIO_SLAVE": {
       "normal_mode_default": "CAS",
