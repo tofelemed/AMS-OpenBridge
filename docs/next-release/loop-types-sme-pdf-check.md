@@ -61,6 +61,14 @@ R01 item numbers (#) refer to the table in section 2; T = R02 acceptance test; E
 | L7 | Master "slave-demand movement" naming; `travel_per_day` definition documented (#22) | 8 | T46 |
 | L8 | R02 calculation pack (E01-E19 fixtures) wired into the regression tests | App. A | T06-T36 |
 
+### 0.1a Deferred to a later release (owner, 19 Dec)
+
+- **#42 / R02 section 13 (T28, T29): redundant, voted and compensated PVs.** This release only marks such loops
+  "not supported" (L5). The real calculation comes in a later release once the plant names the loops and their
+  configured algorithm: source rejection and deviation tests, the remaining-source rule and fallback, the quality of the
+  selected output, and the compensation formula (density basis, absolute or gauge, where the square root is taken,
+  held values). Those loops are then enabled.
+
 ### 0.2 R02 items we already meet (keep, add a regression test)
 
 SP observation on followers (T45), G4 vs `travel_per_day` separate (T46), identified models first, split-range gap and
