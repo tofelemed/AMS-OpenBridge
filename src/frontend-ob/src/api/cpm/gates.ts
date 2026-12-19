@@ -7,7 +7,7 @@ import { apiJson } from '../apiFetch';
 import { CPM_BASE as BASE } from './base';
 import type { CpmVerdictV2 } from './verdict';
 import type { CpmStoredResult } from './storedResult';
-import type { CpmCascade, CpmCascadeCompact, CpmStructureResult } from './looptypes';
+import type { CpmCascade, CpmCascadeCompact, CpmHealthLanes, CpmStructureResult, GateEligibility, NormalModeDetailRaw } from './looptypes';
 import { g15StatusFor } from '../../components/Cpm/vocabulary';
 
 // ── Gates & KPIs (U1/U3/U5/U8) ──────────────────────────────────────────────
@@ -81,6 +81,17 @@ export interface CpmGateMatrix extends CpmStoredResult {
   structure?: CpmStructureResult | null;
   /** CHG-330: the declared normal mode the window was judged against (normal_mode_pct is in metrics); null when none. */
   normalMode?: string | null;
+  /**
+   * CHG-433 (R02 workstream D): per-gate eligibility, the normal-mode detail, the statistics basis (TIME for irregular updates,
+   * observed_time_s in metrics), a cascade master's OP travel meaning and (CHG-432) the window's health lanes. Absent until
+   * cplm-api passes them through (as it does `cascade`); the screens read them through looptypes/r02Read, which also takes the
+   * snake-case payload names.
+   */
+  eligibility?: GateEligibility | null;
+  normalModeDetail?: NormalModeDetailRaw | null;
+  statBasis?: string | null;
+  opTravelMeaning?: string | null;
+  healthLanes?: CpmHealthLanes | null;
   metadata: {
     schemaVersion: number | null;
     calculationVersion: string | null;
@@ -134,6 +145,8 @@ export interface CpmWindowSummary {
   metrics?: Record<string, number>;
   /** CHG-330 (loop types): the window's cascade state, role, partner and cause; null / absent outside a confirmed cascade. */
   cascade?: CpmCascadeCompact | null;
+  /** CHG-433 (R02 M9): per-gate eligibility, once cplm-api passes it on the summary; absent otherwise. */
+  eligibility?: GateEligibility | null;
   computedAt: string;
   jarSha256: string | null;
 }

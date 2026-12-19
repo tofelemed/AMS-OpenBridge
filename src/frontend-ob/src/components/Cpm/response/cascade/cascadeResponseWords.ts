@@ -6,13 +6,15 @@
 import type { CpmResponseCascade, PairResponseRecord, RoleDefaults } from '../../../../api/cpm/looptypes';
 import { plainNumber } from '../../evidence/format';
 import { responseTypeWord } from '../../looptypes/structureTypeWords';
+import { healthCensorWord } from '../../looptypes/r02Words';
 import { RESPONSE_WORD, SPEED_BASIS_WORD, SPEED_RATIO_REASON, SPEED_RATIO_WORD, wordOf, type LtTone } from '../../looptypes/cascadeWords';
 
 /** The cascade codes of System Response (event type, censor reason) in plain words; null for any other code. CHG-389 (round 2b):
  * also the Phase 5 censor reasons and inputs (split point crossed / at the split point, not selected, the feedforward moved). */
 export const cascadeCodeWord = (code: string | null | undefined): string | null => {
   const c = (code ?? '').trim().toUpperCase();
-  return c === 'CASCADE_SP_STEP' || c === 'CASCADE_NOT_CLOSED' ? RESPONSE_WORD[c] : responseTypeWord(c);
+  // CHG-432 (loop types R02 screens, R02 H4 / H10): the health censor reasons, with the device the engine names
+  return c === 'CASCADE_SP_STEP' || c === 'CASCADE_NOT_CLOSED' ? RESPONSE_WORD[c] : responseTypeWord(c) ?? healthCensorWord(code);
 };
 
 /** The `cascade` object of an event's stored result, or null (a loop in no cascade, an older engine, a malformed value). */

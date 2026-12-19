@@ -7,6 +7,8 @@
  * - DeviceChip: a signal's device - its tag (to the device's page) and its NE107 state (code + word, "No comm", "Not checked").
  * - NotApplicableForRole: the words a check shows when it does not apply to the loop's role.
  * Pills are the app's cpm-pill; NE107 chips are Phase 6A's (registry/looptypes/LtParts); no new colour.
+ * CHG-432 (loop types R02 screens): DeviceChip's tooltip carries the device's exact PRM text (code and message) and, where a
+ * window's result names them, every active condition worst first and the window's diagnostics. Nothing new is drawn.
  */
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -16,6 +18,7 @@ import { DeviceState, LtPill } from '../registry/looptypes/LtParts';
 import { kindWord, roleInLine } from '../registry/structures/structureWords';
 import { NOT_APPLICABLE_FOR_ROLE, cascadeStateHelp, cascadeStateTone, cascadeStateWord, notApplicableHelp } from './cascadeWords';
 import { cascadeClosure, type ClosureInput } from './cascadeClosure';
+import { conditionsText } from './r02Words';
 import './looptypes6b.css';
 
 export const RoleBadge: React.FC<{ kind: string; role: string; waiting?: boolean }> = ({ kind, role, waiting }) => (
@@ -78,8 +81,24 @@ export const CascadeStateChip: React.FC<{ state?: string | null; closure?: Closu
   );
 };
 
-export const DeviceChip: React.FC<{ tag: string; health: InstrumentHealth | null | undefined; label?: string }> = ({ tag, health, label }) => (
-  <span className="lt6-device">
+/** CHG-432: the chip's tooltip - the PRM text as the device sent it, then the window's conditions (worst first) and diagnostics. */
+export function deviceTip(health: InstrumentHealth | null | undefined, conditions?: readonly string[] | null, diagnostics?: readonly string[] | null): string | undefined {
+  const prm = [health?.faultCode, health?.faultDescription].filter(Boolean).join(': ');
+  const conds = conditionsText(conditions);
+  const parts = [
+    prm ? `${prm}.` : null,
+    conds ? `Active: ${conds}.` : null,
+    ...(diagnostics ?? []).filter(d => d && d !== prm).map(d => `${d}.`),
+  ].filter(Boolean);
+  return parts.length ? parts.join(' ') : undefined;
+}
+
+export const DeviceChip: React.FC<{
+  tag: string; health: InstrumentHealth | null | undefined; label?: string;
+  /** CHG-432: the window's active conditions on this signal (worst first) and its diagnostics, for the tooltip. */
+  conditions?: readonly string[] | null; diagnostics?: readonly string[] | null;
+}> = ({ tag, health, label, conditions, diagnostics }) => (
+  <span className="lt6-device" title={deviceTip(health, conditions, diagnostics)}>
     {label && <span className="lt6-device__label">{label}</span>}
     <Link className="lt-link lt-mono" to={`/cpm/registry/instruments/${encodeURIComponent(tag)}`} title={`Open device ${tag}`}>{tag}</Link>
     <DeviceState health={health} showSource={false} />

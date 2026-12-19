@@ -4,6 +4,10 @@
  * cascadeClosure does). Owner rules: no backend terms on screen, the detail in tooltips, a normal state is neutral (never
  * green), a state that needs a look is amber. "Not selected" on an override is NEVER a fault: it reads as not judged, muted.
  * Unknown codes fall back to the code itself, so a newer engine never blanks a cell.
+ * CHG-431 (loop types R02 screens, R02 workstream B): the R02 codes - a valve's position feedback fault ("not a sticking
+ * valve"), an unconfirmed branch, a ratio with no declared basis or not judgeable at low / reverse wild flow, the selector's
+ * chatter and unknown choice, a clipped feedforward output, an unusable feedforward input, and "not enough data to judge this
+ * structure" (context_status).
  */
 import type { CpmSplitValve, CpmStructureResult } from '../../../api/cpm/looptypes';
 import type { MemberSignalRole } from '../../../api/cpm/structures';
@@ -87,6 +91,7 @@ export function structureReasonWord(reason: string | null | undefined): string |
     FEEDFORWARD_SIGNAL_MISSING: 'No feedforward signal',
     SELECTED_SIGNAL_MISSING: 'No selected signal',
     OTHER_CONTROLLER_SELECTED: 'The selector chose the other controller',
+    SELECTION_UNKNOWN: 'The selector’s choice is not known',   // CHG-431
   } as Record<string, string>)[reason] ?? reason;
 }
 
@@ -96,17 +101,35 @@ export const VALVE_STATE_WORD: Record<string, string> = {
   STUCK: 'Stuck',
   NO_VP: 'No position signal',
   NOT_RESOLVABLE: 'Not resolvable',
+  // CHG-431 (R02 H2 / H3 / M10)
+  FEEDBACK_FAULT: 'Position feedback not usable — not a sticking valve',
+  NO_BRANCH_CONFIRMED: 'Position not confirmed for this valve',
+  VP_BRANCH_UNCONFIRMED: 'Position not confirmed for this valve',
+  UNAVAILABLE: 'Taken out of the split',
+  COMMAND_UNKNOWN: 'Command not known',
 };
+/** CHG-431: a feedback fault needs a look (an instrument issue of its own), never a sticking valve. */
 export const valveStateTone = (s: string | null | undefined): LtTone =>
-  s === 'STUCK' || s === 'VP_NOT_FOLLOWING' ? 'warn' : s === 'VP_FOLLOWS' ? 'plain' : 'muted';
+  s === 'STUCK' || s === 'VP_NOT_FOLLOWING' || s === 'FEEDBACK_FAULT' ? 'warn' : s === 'VP_FOLLOWS' ? 'plain' : 'muted';
 export const POSITION_SOURCE_WORD: Record<string, string> = {
   OWN_VP: 'The controller’s valve position', VP_B: 'The valve B position signal', MEMBER_LOOP: 'The valve’s own loop', NONE: 'None',
 };
 export const SOURCE_WORD: Record<string, string> = {
   PARTNER_LOOP: 'The wild flow loop', SIGNAL: 'A signal of this loop', SETTING: 'The structure setting', NONE: 'None',
 };
-export const RATIO_ERROR_WORD: Record<string, string> = { OK: 'Within the band', HIGH: 'Ratio error high', NOT_RESOLVABLE: 'Not resolvable' };
-export const RATIO_LINK_WORD: Record<string, string> = { OK: 'Linked', CHECK_RATIO_LINK: 'Check the ratio link', NOT_RESOLVABLE: 'Not resolvable' };
+/** CHG-431 (R02 M4): the states a ratio is not judged in. */
+const RATIO_NOT_JUDGED: Record<string, string> = {
+  NOT_DECLARED: 'Ratio basis not set',
+  RATIO_NOT_EVALUABLE_LOW_WILD_FLOW: 'Not judged: wild flow very low',
+  RATIO_NOT_EVALUABLE_REVERSE_FLOW: 'Not judged: wild flow reversed',
+};
+export const RATIO_ERROR_WORD: Record<string, string> = { OK: 'Within the band', HIGH: 'Ratio error high', NOT_RESOLVABLE: 'Not resolvable', ...RATIO_NOT_JUDGED };
+export const RATIO_LINK_WORD: Record<string, string> = { OK: 'Linked', CHECK_RATIO_LINK: 'Check the ratio link', NOT_RESOLVABLE: 'Not resolvable', ...RATIO_NOT_JUDGED };
+export const RATIO_BASIS_HELP = 'The ratio basis and bias are not set in the structure, so no ratio error is judged. The loop’s own tracking still counts.';
+
+/** CHG-431 (R02 M8): the structure's context state. */
+export const CONTEXT_WORD: Record<string, string> = { INSUFFICIENT_STRUCTURE_CONTEXT: 'Not enough data to judge this structure' };
+export const CONTEXT_HELP = 'Signals or settings this structure needs did not arrive. The loop’s own figures still count.';
 
 /** The engine's notes (flags) on a Phase 5 result. VALVE_<A|B>_<STATE> and VALVE_SHAPE_ON_VALVE_<A|B> are built here. */
 export function structureFlagWord(flag: string): string {
@@ -122,6 +145,17 @@ export function structureFlagWord(flag: string): string {
     SPLIT_VALVE_FINDING: 'Valve finding from the split range',
     OVERRIDE_SWITCHED: 'The selector switched',
     FF_DRIVES_OUTPUT: 'The feedforward drives much of the output',
+    // CHG-431 (R02 workstream B)
+    RATIO_BASIS_NOT_DECLARED: 'Ratio basis not set',
+    RATIO_REVERSE_WILD_FLOW: 'Wild flow reversed for part of the time',
+    RATIO_LIMIT_ACTIVE: 'The ratio set point limit was active',
+    SPLIT_CAPACITY_LIMITED: 'Capacity limited at the split',
+    OVERRIDE_ACTUATOR_FEEDBACK_FAULT: 'Shared valve: position feedback not usable',
+    OVERRIDE_UNSELECTED_PV_INVALID: 'An unselected controller’s measurement is not usable',
+    OVERRIDE_SELECTOR_CHATTER: 'The selector switches too often',
+    FF_OUTPUT_CLIPPED: 'Output at a limit for part of the time',
+    FF_INPUT_INVALID_WHILE_ACTIVE: 'Feedforward measurement not usable while it acts',
+    POSITION_FEEDBACK_FAULT: 'Position feedback not usable — not a sticking valve',
   } as Record<string, string>)[flag] ?? flag;
 }
 
@@ -154,18 +188,23 @@ export function responseTypeWord(code: string | null | undefined): string | null
     NOT_SELECTED: 'Not selected',
     FEEDFORWARD_MOVED: 'The feedforward moved',
     CONTROLLER_OUTPUT: 'Controller output, per valve side',
+    SPLIT_OVERLAP: 'Both valves open together',   // CHG-431 (R02 M10)
+    SPLIT_MORE_THAN_TWO_VALVES: 'More than two valves',
   } as Record<string, string>)[c] ?? null;
 }
 
 /** The newest-result chip of a Phase 5 member: one word and a tone, the figures in the tooltip. Null when nothing to say. */
 export function structureHeadline(s: CpmStructureResult | null | undefined): { word: string; tone: LtTone; help: string } | null {
   if (!s) return null;
+  // CHG-431 (R02 M8): no structure claim without its context
+  if (s.context_status && CONTEXT_WORD[s.context_status]) return { word: CONTEXT_WORD[s.context_status], tone: 'muted', help: CONTEXT_HELP };
   if (s.signal_state === 'MISSING' || s.signal_state === 'NOT_CONFIGURED') {
     const why = structureReasonWord(s.reason);
     return { word: SIGNAL_STATE_WORD[s.signal_state], tone: 'muted', help: why ? `${why}.` : 'The extra signals did not arrive.' };
   }
   switch (s.kind) {
     case 'OVERRIDE':
+      if (s.actuator_state === 'FEEDBACK_FAULT') return { word: 'Shared valve: feedback not usable', tone: 'warn', help: VALVE_STATE_WORD.FEEDBACK_FAULT };
       if (s.own_exclusion === 'NOT_SELECTED') return { word: 'Not selected', tone: 'muted', help: NOT_SELECTED_HELP };
       return { word: `Selected ${pct(s.selected_share)}`, tone: 'plain', help: 'Share of the window the selector took this controller’s output.' };
     case 'SPLIT_RANGE': {
@@ -174,10 +213,15 @@ export function structureHeadline(s: CpmStructureResult | null | undefined): { w
       return { word: s.dominant_side ? `Valve ${s.dominant_side} worked` : 'Both valves worked', tone: 'plain', help: splitHelp(s) };
     }
     case 'RATIO':
+      if (s.ratio_error_state && RATIO_NOT_JUDGED[s.ratio_error_state])   // CHG-431: never a ratio claim then
+        return { word: RATIO_NOT_JUDGED[s.ratio_error_state], tone: 'muted', help: s.ratio_error_state === 'NOT_DECLARED' ? RATIO_BASIS_HELP
+          : s.ratio_error_state.endsWith('REVERSE_FLOW') ? 'The wild flow ran backwards for part of the window.' : `Wild flow very low ${pct(s.low_wild_flow_share)} of the window.` };
       if (s.ratio_error_state === 'HIGH') return { word: 'Ratio error high', tone: 'warn', help: `Outside the band ${pct(s.ratio_error_outside_share)} of the judged time.` };
       if (s.ratio_link_state === 'CHECK_RATIO_LINK') return { word: 'Check the ratio link', tone: 'warn', help: 'The set point does not match ratio × wild flow.' };
       return { word: 'Ratio held', tone: 'plain', help: `Wild flow very low ${pct(s.low_wild_flow_share)} of the window.` };
     case 'FEEDFORWARD':
+      if ((s.flags ?? []).includes('FF_INPUT_INVALID_WHILE_ACTIVE'))   // CHG-431 (R02 M11): stays visible
+        return { word: 'Feedforward measurement not usable', tone: 'warn', help: 'The feedforward measurement was not usable while the feedforward was on.' };
       return { word: `Feedforward ${pct(s.ff_explained_share)} of the output`, tone: 'plain', help: 'Share of the output movement the feedforward part explains. Effort is judged without it.' };
     default: return null;
   }
@@ -186,10 +230,12 @@ export function structureHeadline(s: CpmStructureResult | null | undefined): { w
 const splitHelp = (s: CpmStructureResult): string =>
   `Valve A side ${pct(s.side_a_share)}, valve B side ${pct(s.side_b_share)}, at the split ${pct(s.at_split_share)}.`;
 
-/** A valve line for a table: "Valve B · Stuck · travel 0.3 pp". */
+/** A valve line for a table: "Valve B · Stuck · travel 0.3 pp · asked 4.1 pp" (CHG-431: the demanded travel when sent). */
 export const valveLine = (v: CpmSplitValve): string =>
   [`Valve ${v.valve}`, VALVE_STATE_WORD[v.state ?? ''] ?? v.state ?? '—',
-    typeof v.travel_pp === 'number' && Number.isFinite(v.travel_pp) ? `travel ${v.travel_pp.toFixed(1)} pp` : null].filter(Boolean).join(' · ');
+    typeof v.travel_pp === 'number' && Number.isFinite(v.travel_pp) ? `travel ${v.travel_pp.toFixed(1)} pp` : null,
+    typeof v.demanded_travel_pp === 'number' && Number.isFinite(v.demanded_travel_pp) ? `asked ${v.demanded_travel_pp.toFixed(1)} pp` : null,
+  ].filter(Boolean).join(' · ');
 
 /** The `structure` object of a stored result, or null (no structure, an older engine, a malformed value). */
 export function structureResultOf(result: Record<string, unknown> | undefined | null): CpmStructureResult | null {

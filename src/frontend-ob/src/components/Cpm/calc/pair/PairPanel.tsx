@@ -39,7 +39,7 @@ export const PairPanel: React.FC<{
       ) : undefined}>
       <KvRow label="Value">{view.value != null ? <span className="cpm-mono">{view.value}</span> : <span className="cpm-metric-na">—</span>}</KvRow>
       <KvRow label="Result">
-        <LtPill tone={view.result.tone} glyph={view.result.tone === 'warn' ? '!' : undefined}>{view.result.word}</LtPill>
+        <LtPill tone={view.result.tone} glyph={view.result.tone === 'warn' ? '!' : undefined} title={view.result.help /* CHG-430 */}>{view.result.word}</LtPill>
         {view.note && <p className="cpm-event-row__sub calc-pair-panel__note">{view.note}</p>}
       </KvRow>
 

@@ -13,7 +13,9 @@ import { CPM_BASE } from './base';
 
 export type CascadeState =
   | 'CLOSED' | 'MASTER_MANUAL' | 'MASTER_NOT_CONTROLLING' | 'OPEN' | 'OPEN_SLAVE_MANUAL' | 'PRIMARY_DIRECT'
-  | 'SLAVE_NOT_CONTROLLING' | 'UNKNOWN';
+  | 'SLAVE_NOT_CONTROLLING' | 'UNKNOWN'
+  /** CHG-430 (R02 H5, CHG-391): slave in RCAS - its set point comes from a supervisory computer, no closed-pair claim. */
+  | 'SUPERVISORY_SP';
 
 export type PairCause =
   | 'INSTRUMENT' | 'CASCADE_NOT_CLOSED' | 'SLAVE_VALVE' | 'SLAVE_CYCLES' | 'SLAVE_LIMITED_OR_NOT_FOLLOWING'
@@ -43,7 +45,8 @@ export interface CpmCascade extends CpmCascadeCompact {
   state_shares?: Partial<Record<CascadeState, number>>;
   unexpected_master_mode_share?: number | null;
   sp_quiet_share?: number | null;
-  link_state?: 'OK' | 'CHECK_LINK_OR_SCALING' | 'NOT_RESOLVABLE' | string;
+  /** CHG-430: UNEXPLAINED_DEMAND_MISMATCH replaces CHECK_LINK_OR_SCALING after R02 (L2, CHG-398); both are a bad link. */
+  link_state?: 'OK' | 'CHECK_LINK_OR_SCALING' | 'UNEXPLAINED_DEMAND_MISMATCH' | 'NOT_RESOLVABLE' | string;
   link_mismatch_share?: number | null;
   follow_state?: 'FOLLOWS' | 'NOT_FOLLOWING' | 'NOT_RESOLVABLE' | string;
   follow_outside_share?: number | null;
@@ -61,9 +64,11 @@ export interface CpmCascade extends CpmCascadeCompact {
   slave_cycles_alone?: 'TRUE' | 'FALSE' | 'NOT_RESOLVABLE' | string;
   who_leads?: 'MASTER' | 'SLAVE' | 'NOT_DECIDED' | string;
   who_leads_lag_s?: number | null;
-  slave_vp_state?: 'VP_FOLLOWS' | 'VP_NOT_FOLLOWING' | 'NO_VP' | string;
+  /** CHG-430: R02 adds VP_BRANCH_UNCONFIRMED (H3) and FEEDBACK_FAULT (H2). */
+  slave_vp_state?: 'VP_FOLLOWS' | 'VP_NOT_FOLLOWING' | 'NO_VP' | 'VP_BRANCH_UNCONFIRMED' | 'FEEDBACK_FAULT' | string;
   slave_vp_mismatch_share?: number | null;
-  slave_shape_state?: 'SHAPE_FOUND' | 'NO_SHAPE' | 'NOT_EVALUATED' | string;
+  /** CHG-430: after R02 (H6) SHAPE_FOUND is a description only; STICTION_QUALIFIED is the multi-evidence result. */
+  slave_shape_state?: 'SHAPE_FOUND' | 'STICTION_QUALIFIED' | 'NO_SHAPE' | 'NOT_EVALUATED' | string;
   master_bad_share?: number | null;
   slave_bad_share?: number | null;
   cause_reason?: string | null;
@@ -75,6 +80,44 @@ export interface CpmCascade extends CpmCascadeCompact {
   /** CHG-376 (Phase 4 CHG-348): runs of one state over the window (at most 288); absent on results before Phase 4. */
   state_segments?: CascadeStateRun[] | null;
   state_segments_truncated?: boolean | null;
+  // ── CHG-430 (R02 workstream A, CHG-390..398): written only when the engine has them; a pre-R02 record has none ──
+  /** H5: raw modes with no exact vocabulary word (the state read UNKNOWN, reason MODE_NOT_IN_VOCABULARY). */
+  unmapped_modes?: string[] | null;
+  /** M1: IDENTIFIED_MODEL / TI_PROXY / UNAVAILABLE; CONFIRMING / PROVISIONAL / NONE; VALIDATED / CANDIDATE / UNKNOWN. */
+  speed_estimation_method?: string | null;
+  speed_evidence_authority?: string | null;
+  speed_model_quality?: string | null;
+  speed_threshold_policy?: string | null;
+  /** MASTER_TI_MISSING_OR_ZERO, SLAVE_TI_DISABLED, ..._TI_UNIT_AMBIGUOUS, NO_ELIGIBLE_TIME: never a fault. */
+  speed_unavailable_reason?: string | null;
+  /** M2: SERVICE_ERROR or MODEL_RESIDUAL. */
+  follow_basis?: string | null;
+  follow_model_residual_share?: number | null;
+  /** H1 / M3: candidate explanations with their evidence, what was seen, which checks a bad signal stopped. */
+  hypotheses?: CascadeHypothesis[] | null;
+  observations?: string[] | null;
+  unresolved?: boolean | null;
+  inhibited_checks?: string[] | null;
+  instrument_loop_ids?: string[] | null;
+  independent_cause?: string | null;
+  independent_cause_loop_id?: string | null;
+  independent_cause_reason?: string | null;
+  /** H9: the pair dynamics read only eligible, homogeneous time. */
+  eligible_duration_s?: number | null;
+  eligible_segments?: number | null;
+  dynamics_segment_s?: number | null;
+  /** STATE_<state>, SLAVE_INPUT_INVALID, MASTER_INPUT_INVALID, DATA_GAP -> seconds. */
+  excluded_durations_s?: Record<string, number> | null;
+}
+
+/** CHG-430 (R02 M3, Flink structure/PairHypothesis): one candidate explanation of a pair problem. */
+export interface CascadeHypothesis {
+  /** SLAVE_VALVE, SLAVE_CYCLES, SUPPLY_OR_CAPACITY, UPSTREAM_DEMAND, SLAVE_TUNING, TOO_CLOSE_IN_SPEED, MASTER_TUNING, SHARED_DISTURBANCE. */
+  cause: string;
+  loop_id?: string | null;
+  status?: 'SUPPORTED' | 'CANDIDATE' | string | null;
+  supporting?: string[] | null;
+  contradicting?: string[] | null;
 }
 
 /** CHG-376: one run of a cascade state inside a window (epoch ms). */
@@ -283,8 +326,16 @@ export interface CpmSplitValve {
   saturated_share?: number | null;
   closed_by_other_side_share?: number | null;
   travel_pp?: number | null;
-  /** NO_VP, NOT_RESOLVABLE, STUCK, VP_NOT_FOLLOWING, VP_FOLLOWS. */
+  /** NO_VP, NOT_RESOLVABLE, STUCK, VP_NOT_FOLLOWING, VP_FOLLOWS; R02: FEEDBACK_FAULT, UNAVAILABLE, NO_BRANCH_CONFIRMED. */
   state?: string | null;
+  // CHG-431 (R02 workstream B, CHG-400 / 404): written only when known
+  member_loop_id?: string | null;
+  demanded_travel_pp?: number | null;
+  feedback_invalid_share?: number | null;
+  available?: boolean | null;
+  /** VALID / INVALID / UNKNOWN (the positioner's health at fusion). */
+  positioner_health?: string | null;
+  feedback_fault?: string | null;
 }
 
 /**
@@ -343,6 +394,40 @@ export interface CpmStructureResult {
   ff_quiet_share?: number | null;
   ff_explained_share?: number | null;
   feedback_effort_factor?: number | null;
+  // ── CHG-431 (R02 workstream B, CHG-403..409): written only when the engine has them ──
+  /** INSUFFICIENT_STRUCTURE_CONTEXT when the member signals / settings did not arrive (M8); null otherwise. */
+  context_status?: string | null;
+  /** M8: every further structure the loop belongs to, each judged (primary first). */
+  others?: CpmStructureResult[] | null;
+  // ratio (M4)
+  basis_state?: 'DECLARED' | 'NOT_DECLARED' | string | null;
+  ratio_basis?: string | null;
+  ratio_bias?: number | null;
+  reverse_flow_share?: number | null;
+  expected_sp_mean?: number | null;
+  route_residual_mean?: number | null;
+  tracking_error_mean?: number | null;
+  achieved_ratio_median?: number | null;
+  limit_active_share?: number | null;
+  // split range (M10)
+  overlap_share?: number | null;
+  parent_travel_pp?: number | null;
+  capacity_limited_share?: number | null;
+  vp_branch?: string | null;
+  // override (H7, L4)
+  selector_switches?: number | null;
+  switches_per_hour?: number | null;
+  min_dwell_s?: number | null;
+  mean_dwell_s?: number | null;
+  actuator_owner_loop_id?: string | null;
+  actuator_state?: string | null;
+  actuator_residual_mean_pp?: number | null;
+  unselected_pv_invalid_share?: number | null;
+  // feedforward (M11)
+  clipped_share?: number | null;
+  op_travel_pp?: number | null;
+  feedback_travel_pp?: number | null;
+  ff_invalid_share?: number | null;
 }
 
 /** The `structure` stamp on a Phase 5 member's System Response event (Flink response/cascade/TypeStamp, structure-response/v1). */
@@ -373,3 +458,6 @@ export interface CpmResponseStructure {
   /** SPLIT_POINTS_MISSING, SELECTED_SIGNAL_MISSING, FEEDFORWARD_SIGNAL_MISSING. */
   reason?: string | null;
 }
+
+// ── R02 results on the gate row (CHG-432 / CHG-433 / CHG-434): in looptypesR02.ts (file size), re-exported here ──
+export * from './looptypesR02';

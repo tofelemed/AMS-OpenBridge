@@ -4,6 +4,9 @@
  * the fleet KPI thresholds (AUTO ≥ 95 %, at limit ≤ 10 %, completeness ≥ 95 %); values the engine did not store read
  * "not measured", never 0. Error and variability are shown as % of the registered PV span so loops can be compared.
  * Formulas: kpi_calculation_logic/KPI-LOGIC.md section 3.3.
+ * CHG-433 (loop types R02 screens): from the loop's served gate row (`LoopKpiR02`), the normal-mode card's tooltip gains the
+ * required / known / unknown time, the control cards' tooltips the time-weighted note (irregular updates), and on a cascade
+ * master the OP travel card reads "Slave demand movement". Without the row every card is exactly as before.
  */
 import type React from 'react';
 import { ObiAuto } from '@oicl/openbridge-webcomponents-react/icons/icon-auto';
@@ -40,6 +43,19 @@ export interface LoopKpiCardModel {
   /** The card's share as 0..100 where it is a share of something (coverage), for its bar. */
   bar: number | null;
 }
+
+/** CHG-433: what the served gate row adds to the cards; every field optional (absent = the card as before). */
+export interface LoopKpiR02 {
+  /** The normal-mode detail tooltip (r02Words.normalModeDetailTip), same window only. */
+  normalModeTip?: string | null;
+  /** The time-weighted note (r02Words.statBasisNote), same window only. */
+  statNote?: string | null;
+  /** The loop's output is a cascade slave's set point. */
+  slaveDemand?: boolean;
+}
+const SLAVE_DEMAND_LABEL = 'Slave demand movement';
+const SLAVE_DEMAND_TITLE = 'Sum of |ΔOP| scaled to one day (CPLM-021). This loop is a cascade master: its output is the slave’s set point, so this is the demand it sends, not valve movement. Judged by G4.';
+const withNote = (title: string, ...notes: Array<string | null | undefined>) => [title, ...notes.filter(Boolean)].join(' ');
 
 const NORMAL_MODE_MIN = 0.95;
 const SATURATION_MAX = 0.10;
@@ -97,7 +113,7 @@ const METRIC_OF: Record<string, string> = {
   service: 'CPLM-003', 'good-error': 'CPLM-014', error: 'CPLM-010', travel: 'CPLM-021', reversals: 'CPLM-022', coverage: 'CPLM-001',
 };
 
-export function loopKpiCards(k: LoopKpis): LoopKpiCardModel[] {
+export function loopKpiCards(k: LoopKpis, r02: LoopKpiR02 = {}): LoopKpiCardModel[] {
   const w = k.current;
   const g = w?.gates ?? {};
   const pvSpan = k.span?.pvMin != null && k.span?.pvMax != null && k.span.pvMax > k.span.pvMin ? k.span.pvMax - k.span.pvMin : null;
@@ -123,15 +139,15 @@ export function loopKpiCards(k: LoopKpis): LoopKpiCardModel[] {
   return [
     card({ key: 'service', label: 'Time in normal mode', Icon: ObiAuto, unit: '%', digits: 0, tone: 'muted', proof: 'trend',
       sub: join('AUTO / CASCADE', gateText('G1', g.G1)),
-      title: 'Service factor: time in AUTO or CASCADE ÷ window time (G1, CPLM-003). Rule: at least 95 % of the window; more than 5 % out of design mode counts as out of mode.' },
+      title: withNote('Service factor: time in AUTO or CASCADE ÷ window time (G1, CPLM-003). Rule: at least 95 % of the window; more than 5 % out of design mode counts as out of mode.', r02.normalModeTip, r02.statNote) },
       auto == null ? undefined : auto >= NORMAL_MODE_MIN ? 'good' : 'warn'),
     card({ key: 'good-error', label: 'Good-error time', Icon: ObiLimitsInside, unit: '%', digits: 0, tone: passTone(g.G3),
       proof: 'calculations', sub: join('|PV − SP| inside the good band', gateText('G3', g.G3)),
-      title: 'Time with |PV − SP| inside the good-error band ÷ window time (CPLM-014), judged by G3.' }),
+      title: withNote('Time with |PV − SP| inside the good-error band ÷ window time (CPLM-014), judged by G3.', r02.statNote) }),
     card({ key: 'error', label: 'Control error (MAE)', Icon: ObiLimitsAttention, unit: '%', tone: passTone(g.G3),
       proof: 'calculations',
       sub: join('of PV span', raw('mae') != null && `${fmt(raw('mae')!, 2)}${unit ? ` ${unit}` : ''}`, gateText('G3', g.G3)),
-      title: 'Mean |PV − SP| over the window (CPLM-010) as % of the registered PV span (pvMax − pvMin), judged by G3.' }),
+      title: withNote('Mean |PV − SP| over the window (CPLM-010) as % of the registered PV span (pvMax − pvMin), judged by G3.', r02.statNote) }),
     card({ key: 'variability', label: 'PV variability (2σ)', Icon: ObiTrend, unit: '%', tone: 'muted', proof: 'trend',
       sub: `of PV span${raw('pv_std') != null ? ` · σ ${fmt(raw('pv_std')!, 2)}${unit ? ` ${unit}` : ''}` : ''}`,
       title: '2 × standard deviation of PV over the window as % of the PV span. Context, not pass / fail: level loops absorb swings by design.' }),
@@ -140,9 +156,9 @@ export function loopKpiCards(k: LoopKpis): LoopKpiCardModel[] {
       title: 'Time with OP fully open or closed ÷ window time. More than 10 % = no control authority (Bayer / PlantTriage).' },
       // within the limit is context (neutral), not a green verdict; over it needs a look
       sat == null ? undefined : sat > SATURATION_MAX ? 'warn' : 'muted'),
-    card({ key: 'travel', label: 'OP travel', Icon: ObiBoltGoogle, unit: '%/day', digits: 0, tone: passTone(g.G4),
-      proof: 'calculations', sub: join('total OP movement per day', gateText('G4', g.G4)),
-      title: 'Sum of |ΔOP| scaled to one day (CPLM-021): valve wear, judged by G4.' }),
+    card({ key: 'travel', label: r02.slaveDemand ? SLAVE_DEMAND_LABEL : 'OP travel', Icon: ObiBoltGoogle, unit: '%/day', digits: 0, tone: passTone(g.G4),
+      proof: 'calculations', sub: join(r02.slaveDemand ? 'demand sent to the slave per day' : 'total OP movement per day', gateText('G4', g.G4)),
+      title: r02.slaveDemand ? SLAVE_DEMAND_TITLE : 'Sum of |ΔOP| scaled to one day (CPLM-021): valve wear, judged by G4.' }),
     card({ key: 'reversals', label: 'OP reversals', Icon: ObiSyncGoogle, unit: '/h', tone: passTone(g.G4),
       proof: 'calculations', sub: join('direction changes per hour', gateText('G4', g.G4)),
       title: 'OP direction changes per hour (CPLM-022): valve wear, judged by G4.' }),

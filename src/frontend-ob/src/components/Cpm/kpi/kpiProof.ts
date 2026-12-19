@@ -105,7 +105,8 @@ export function contextText(row: FleetKpiRow, kpi: FleetKpiKey): string {
     if (i.satLimitDwellS != null) parts.push(`longest dwell ${Math.round(i.satLimitDwellS / 60)} min`);
   } else if (kpi === 'effort') {
     if (i.effortRatio != null) parts.push(`effort ratio ${i.effortRatio.toFixed(2)}`);
-    if (i.travelPerDay != null) parts.push(`OP travel ${Math.round(i.travelPerDay)} %/day`);
+    // CHG-433 (loop types R02): a cascade master's output is the slave's set point, so its travel is demand, not valve movement
+    if (i.travelPerDay != null) parts.push(`${row.pair?.role === 'MASTER' ? 'slave demand movement' : 'OP travel'} ${Math.round(i.travelPerDay)} %/day`);
     if (i.reversalsPerHour != null) parts.push(`${i.reversalsPerHour.toFixed(1)} reversals/h`);
   } else if (kpi === 'valve') {
     parts.push(`G14 ${i.g14State ? i.g14State.toLowerCase().replace(/_/g, ' ') : 'not reported'}`);

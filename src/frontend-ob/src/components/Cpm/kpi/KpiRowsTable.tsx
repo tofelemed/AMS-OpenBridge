@@ -12,12 +12,15 @@
  * CHG-379 (loop types Phase 6B round 2a): a "Cascade" column after Loop, only when a row is a cascade member (KpiPairCell).
  * CHG-387 (round 2b): a "Structure" column after it, only when a row is a ratio / split range / override / feedforward member
  * (KpiStructureCell; the membership from the page's shared structure list).
+ * CHG-433 (loop types R02): the measured cell's tooltip names the normal-mode basis (required / known / unknown time) when
+ * the row carries it.
  */
 import React from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import type { FleetKpiDeciding, FleetKpiKey, FleetKpiRow } from '../../../api/cpm/fleetKpis';
 import { TonePill, type CpmTone } from '../shared';
 import { fmtWhen } from '../blocks/whenText';
+import { normalModeDetailTip } from '../looptypes/r02Words';
 import { ageText } from '../verdictAge';
 import { lastStoredText, storedAtShownTime } from '../storedResult';
 import { KpiPairCell, hasPairRows } from './KpiPairCell';
@@ -96,7 +99,8 @@ export const KpiRowsTable: React.FC<{ rows: FleetKpiRow[]; kpi: FleetKpiKey; typ
             {showTyped && <td data-label="Structure"><KpiStructureCell membership={typedOf?.(r.loopId)} structure={r.structure} /></td>}
             {showMeasured && (
               <td data-label={measuredHead}>
-                <span className={`cpm-kpi-table__measured${measure ? ' cpm-kpi-table__when' : ''}`}>{measured(r)}</span>
+                <span className={`cpm-kpi-table__measured${measure ? ' cpm-kpi-table__when' : ''}`}
+                  title={normalModeDetailTip(r.normalModeDetail) ?? undefined /* CHG-433 */}>{measured(r)}</span>
                 <Meter d={r.deciding} />
               </td>
             )}

@@ -3,7 +3,7 @@
  * Rules, formulas and evidence: kpi_calculation_logic/KPI-LOGIC.md. Every count here is the length of its drill-down list.
  */
 import { apiJson } from '../apiFetch';
-import type { CpmStructureResult } from './looptypes';
+import type { CpmStructureResult, KpiNormalModeDetail } from './looptypes';
 import { CPM_BASE } from './base';
 import type { CpmFleetScope } from '../cpmApi';
 import type { CpmStoredResult } from './storedResult';
@@ -132,6 +132,8 @@ export interface FleetKpiRow extends CpmStoredResult {
   /** CHG-387 (Phase 6B round 2b): the engine's structure object of a ratio / split range / override / feedforward member, once
    * cplm-api passes it on the row (a sibling of `pair`); absent today. */
   structure?: CpmStructureResult | null;
+  /** CHG-433 (loop types R02): the normal-mode basis behind the service factor (cplm-api FleetKpiRows.Row); absent on older rows. */
+  normalModeDetail?: KpiNormalModeDetail | null;
 }
 
 /** CHG-376: a cascade member's pair facts on a KPI drill-down row (cplm-api FleetKpiCascade.Pair). */

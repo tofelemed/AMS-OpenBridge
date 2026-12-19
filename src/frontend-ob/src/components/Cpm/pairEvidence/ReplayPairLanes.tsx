@@ -10,6 +10,7 @@
  * CHG-379 (round 2a): the cascade band draws the engine's state runs inside the replayed window (GET loops/{id}/windows/cascade,
  * Phase 4 state segments) instead of one mark per window; a window without runs (older result, older cplm-api) keeps round 1's
  * marks from the window summaries.
+ * CHG-432 (loop types R02 screens): a "PV left out" row under the cascade row - the PV time the window's result excluded.
  */
 import React, { useMemo } from 'react';
 import ReactECharts from 'echarts-for-react';
@@ -23,6 +24,7 @@ import { buildReplayOption } from '../replay/ReplayChart';
 import { QueryGuard } from './PairParts';
 import { WindowStateBands, useCascadeRow } from './StateBands';
 import { cascadeRunRow, useCascadeWindow } from './useCascadeWindow';
+import { usePvMaskRow } from './usePvMaskRow';
 import './pairEvidence.css';
 
 /** The replay chart's option for the partner, held to the window's range (its own buckets may start or end inside it). */
@@ -71,7 +73,8 @@ const Inner: React.FC<Props> = ({ loopId, kind, windowStart, windowEnd, cursorTs
   const runRow = useMemo(() => cascadeRunRow(cw.data, range), [cw.data, range]);
   // round 1's per-window marks only when the window has no runs (read once the runs are known to be missing)
   const cascadeRow = useCascadeRow(loopId, kind, range, !!cascade && !runRow && (cw.isError || cw.isSuccess));
-  const lead = useMemo(() => (runRow ? [runRow] : cascadeRow ? [cascadeRow] : []), [runRow, cascadeRow]);
+  const maskRow = usePvMaskRow(loopId, kind, windowEnd, range);   // CHG-432
+  const lead = useMemo(() => [runRow ?? cascadeRow, maskRow].filter((r): r is NonNullable<typeof r> => !!r), [runRow, cascadeRow, maskRow]);
   const partnerRole = cascade?.partners[0]?.role ?? '';
   return (
     <>
