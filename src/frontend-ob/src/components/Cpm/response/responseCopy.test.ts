@@ -14,6 +14,11 @@ const q = (over: Partial<ResponseQuantity> & { quantityId: string }): ResponseQu
 });
 
 describe('eventRowView', () => {
+  it('CHG-399: a loop declared not supported reads in words', () => {
+    const v = eventRowView(ev({ captureState: 'CENSORED', evaluationState: 'CENSORED', censorReason: 'LOOP_NOT_SUPPORTED:MEASUREMENT_KIND_NOT_SUPPORTED:VOTED_2OO3', finding: '', modelState: 'NONE' }));
+    expect(v.reason).toBe('Loop not supported yet');
+  });
+
   it('names one state per row and says the finding in words', () => {
     expect(eventRowView(ev({}))).toMatchObject({ censored: false, state: 'CANDIDATE', tone: 'warn', finding: 'Response characterised · model candidate' });
     expect(eventRowView(ev({ modelState: 'VALIDATED' }))).toMatchObject({ state: 'VALIDATED', tone: 'good' });

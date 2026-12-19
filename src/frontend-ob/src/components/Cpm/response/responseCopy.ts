@@ -10,10 +10,12 @@ import type { CpmTone } from '../shared';
 import { fmt, metricOf, quantityText, stateTone, typographicUnit } from './responseSupport';
 import { codeLabel, lowerFirst, phrase } from '../vocabulary';
 import { cascadeCodeWord } from './cascade/cascadeResponseWords';
+import { isNotSupported } from '../looptypes/r02Words';
 
 export const humanise = (code: string | null | undefined): string => (code ?? '').trim() ? phrase(code) : '';
 /** CHG-337: a censor reason in words, the cascade's own ("cascade opened") included. */
 const censorWords = (code: string | null | undefined): string => {
+  if (isNotSupported(code)) return 'loop not supported yet';   // CHG-399: LOOP_NOT_SUPPORTED:<reason> - no capture, no model
   const w = cascadeCodeWord(code);
   return w ? lowerFirst(w) : humanise(code);   // CHG-432: "PV measurement not usable" keeps its acronym
 };
