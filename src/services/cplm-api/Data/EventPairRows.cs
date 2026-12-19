@@ -11,11 +11,12 @@ public static class EventPairRows
     /// <summary>The pair columns, aliased so <see cref="Shape"/> can take them out again (table alias e).</summary>
     public const string Columns = """
         e.structure_id AS pair_structure_id, e.pair_cause AS pair_cause, e.cause_loop_id AS pair_cause_loop_id,
-        e.affected_loop_ids AS pair_affected_loop_ids, e.partner_loop_id AS pair_partner_loop_id
+        e.affected_loop_ids AS pair_affected_loop_ids, e.partner_loop_id AS pair_partner_loop_id,
+        e.linked_loop_id AS pair_linked_loop_id
         """;
 
     private static readonly string[] Aliases =
-        { "pair_structure_id", "pair_cause", "pair_cause_loop_id", "pair_affected_loop_ids", "pair_partner_loop_id" };
+        { "pair_structure_id", "pair_cause", "pair_cause_loop_id", "pair_affected_loop_ids", "pair_partner_loop_id", "pair_linked_loop_id" };
 
     /// <summary>
     /// "Episodes of this loop" also means the pair episodes it is the affected loop of. The loop id as asked and as registered
@@ -52,6 +53,8 @@ public static class EventPairRows
                 ["thisLoopRole"] = affected ? "AFFECTED" : "CAUSE",
             };
         }
+        // CHG-422 (R02 16): an open episode whose finding moved to the cascade partner names it; every other row is as before
+        if (Get(source, "pair_linked_loop_id") is string linked) shaped["linkedLoopId"] = linked;
         return shaped;
     }
 

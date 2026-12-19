@@ -13,7 +13,7 @@ public static class FleetKpiClassifier
     /// (normal_mode_pct); the role exclusions get their own reasons; EXCLUDED_COUNTED_ON_PARTNER is assessed and counted on the
     /// partner (CountedOnPartner); the new Cascade open KPI. A loop outside a cascade without a declared normal mode is
     /// classified exactly as by v2 - the bump only re-stores the kept days once, so stored cascade days count the new rules.</summary>
-    public const int RuleVersion = 3;
+    public const int RuleVersion = 4;   // v4 = CHG-420: a declared normal mode / a cascade is judged only against a declared duty
 
     /// <summary>Drill-down keys, in tile order. "all" lists every monitored loop.</summary>
     public static readonly string[] Keys =
@@ -41,8 +41,15 @@ public static class FleetKpiClassifier
     public static bool DeclaresNormalMode(KpiLoopRow r) => !string.IsNullOrWhiteSpace(r.NormalMode);
 
     /// <summary>CHG-340: the share a loop's "in normal mode" is judged by - the declared mode's share for a loop that declares
-    /// one (null = not measured), else AUTO / CASCADE as before.</summary>
-    public static double? ModePct(KpiLoopRow r) => DeclaresNormalMode(r) ? r.NormalModePct : r.AutoPct;
+    /// one (null = not measured), else AUTO / CASCADE as before. CHG-420 (SME review R02 15.2 / D10): a declared normal mode is
+    /// judged only against a declared required duty, on closed-when-required over the required-and-known time; without a duty
+    /// (or with no required-known time) there is no verdict (null), never 0 or 100 %.</summary>
+    public static double? ModePct(KpiLoopRow r) => DeclaresNormalMode(r)
+        ? r.NormalModeDetail is { DutyDeclared: true } d ? d.RequiredPct : null
+        : r.AutoPct;
+
+    /// <summary>CHG-420: a declared normal mode without a declared duty - its known mode time is information, not a verdict.</summary>
+    public static bool DutyPending(KpiLoopRow r) => DeclaresNormalMode(r) && r.NormalModeDetail is not { DutyDeclared: true };
 
     public static KpiLoop Classify(KpiLoopRow r, KpiThresholds t, DateTimeOffset now)
     {
@@ -80,7 +87,10 @@ public static class FleetKpiClassifier
         // no strong actuator activity (G4 not STRONG). A G3 that was not evaluated is not a pass.
         if (d is "NO_CALL" or "INSUFFICIENT_EVIDENCE")
         {
-            var limits = PerformanceLimits(r, inMode, saturated);
+            // CHG-420: while a declared normal mode has no declared duty, "performing acceptably" asks what every loop is asked
+            // (closed-loop AUTO / CASCADE share), never a duty compliance it cannot know
+            var perfInMode = DutyPending(r) ? fresh && r.AutoPct is { } ap && ap >= t.NormalModeMin : inMode;
+            var limits = PerformanceLimits(r, perfInMode, saturated);
             return Make(KpiState.Assessed, null, limits.Count == 0 ? KpiOutcome.Acceptable : KpiOutcome.NoFaultLimited, d, null, limits);
         }
         var cut = d.IndexOf('_');
@@ -181,8 +191,8 @@ public static class FleetKpiClassifier
         var manualMeasured = loops.Count(l => l.ManualModeMeasured);
         var fresh = $"newest {t.WindowKind} result ≤ {t.FreshSeconds / 60} min old";
         // CHG-340: said only where a loop in the scope is judged by its own declared normal mode
-        var declared = loops.Any(l => l.NormalModeMeasured && DeclaresNormalMode(l.Row))
-            ? "; a loop with a declared normal mode: time in that mode" : "";
+        var declared = loops.Any(l => DeclaresNormalMode(l.Row))
+            ? "; a loop with a declared normal mode: time in that mode when required (of the required and known time), judged only when its required duty is declared" : "";
         return new List<KpiFigure>
         {
             new KpiFigure("acceptable", "Performing acceptably", Count("acceptable"), monitored, "monitored loops",

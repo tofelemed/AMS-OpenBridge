@@ -77,6 +77,10 @@ public sealed record KpiLoopRow
     public string? NormalMode { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? NormalModePct { get; init; }
+    /// <summary>CHG-420 (SME review R02 15.2 / D10): the window's normal_mode_detail (declared normal mode only; null otherwise,
+    /// key left out of the stored daily inputs).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KpiNormalModeDetail? NormalModeDetail { get; init; }
     /// <summary>CHG-342: the window's cascade object (cascade members only; null = not a cascade member, key left out).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public KpiCascade? Cascade { get; init; }
@@ -113,6 +117,63 @@ public sealed record KpiCascade
     /// <summary>1 - CLOSED - UNKNOWN (never below 0); null when CLOSED is unknown.</summary>
     [JsonIgnore]
     public double? OpenShare => ClosedShare is { } c ? Math.Max(0.0, 1.0 - c - (UnknownShare ?? 0.0)) : null;
+}
+
+/// <summary>
+/// CHG-420 (SME review R02 15.2, E15, D10): the engine's normal_mode_detail, verbatim. Shares are fractions 0..1; null =
+/// unavailable (no time under it), never 0 or 100 %. RequiredDuty null = not declared: KnownPct and Residence are information
+/// only and no compliance verdict is made.
+/// </summary>
+public sealed record KpiNormalModeDetail
+{
+    public string? Basis { get; init; }
+    /// <summary>In the normal mode, of the time the mode was known.</summary>
+    public double? KnownPct { get; init; }
+    /// <summary>Unknown mode, of all the time.</summary>
+    public double? UnknownPct { get; init; }
+    /// <summary>Each mode word (and UNKNOWN), of all the time.</summary>
+    public IReadOnlyDictionary<string, double>? Residence { get; init; }
+    /// <summary>ALWAYS / EXCEPT_MODES; null = not declared.</summary>
+    public string? RequiredDuty { get; init; }
+    /// <summary>Closed (in the normal mode) when required, of the required-and-known time.</summary>
+    public double? RequiredPct { get; init; }
+    /// <summary>Required time of unknown mode, of all the required time.</summary>
+    public double? RequiredUnknownPct { get; init; }
+
+    [JsonIgnore]
+    public bool DutyDeclared => !string.IsNullOrWhiteSpace(RequiredDuty);
+
+    public static KpiNormalModeDetail? Parse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var e = doc.RootElement;
+            if (e.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
+            Dictionary<string, double>? residence = null;
+            if (e.TryGetProperty("residence", out var r) && r.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                residence = new Dictionary<string, double>(StringComparer.Ordinal);
+                foreach (var p in r.EnumerateObject())
+                    if (p.Value.ValueKind == System.Text.Json.JsonValueKind.Number && p.Value.TryGetDouble(out var v) && double.IsFinite(v))
+                        residence[p.Name] = v;
+            }
+            return new KpiNormalModeDetail
+            {
+                Basis = Str(e, "basis"), KnownPct = Num(e, "known_pct"), UnknownPct = Num(e, "unknown_pct"), Residence = residence,
+                RequiredDuty = Str(e, "required_duty"), RequiredPct = Num(e, "required_pct"), RequiredUnknownPct = Num(e, "required_unknown_pct"),
+            };
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
+    private static string? Str(System.Text.Json.JsonElement e, string n) =>
+        e.TryGetProperty(n, out var p) && p.ValueKind == System.Text.Json.JsonValueKind.String ? p.GetString() : null;
+
+    private static double? Num(System.Text.Json.JsonElement e, string n) =>
+        e.TryGetProperty(n, out var p) && p.ValueKind == System.Text.Json.JsonValueKind.Number && p.TryGetDouble(out var v)
+        && double.IsFinite(v) ? v : null;
 }
 
 /// <summary>Where a loop stands now — exactly one per monitored loop (they sum to the monitored count).</summary>

@@ -38,12 +38,14 @@ public final class NormalMode {
         }
     }
 
-    /** The share of {@code samples} in the normal mode (0 for none). */
-    public static double share(List<CplmNormalizedSample> samples, String normalMode) {
-        if (samples == null || samples.isEmpty()) return 0.0;
-        int in = 0;
-        for (CplmNormalizedSample s : samples) if (in(normalMode, s.mode)) in++;
-        return (double) in / samples.size();
+    /**
+     * The share of the KNOWN-mode {@code samples} in the normal mode; null when no sample had a known mode (unavailable).
+     * CHG-420 (R02 15.2, item M5): an unknown mode is not off-normal and no time is not 0 % - the unknown share and the
+     * duty-based compliance are on {@link NormalModeDetail}.
+     */
+    public static Double share(List<CplmNormalizedSample> samples, String normalMode) {
+        NormalModeDetail d = NormalModeDetail.of(samples, normalMode, null);
+        return d == null ? null : d.knownPct;
     }
 
     /** The declared normal mode the newest (last) sample carries; null when it declares none. */

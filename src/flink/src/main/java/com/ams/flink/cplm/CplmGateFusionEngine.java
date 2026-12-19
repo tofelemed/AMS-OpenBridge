@@ -383,8 +383,10 @@ public final class CplmGateFusionEngine implements Serializable {
     /**
      * Apply temporal persistence: SUSPECTED/CONFIRMED require multi-window agreement.
      * Single-window evidence is capped at DETECTED unless persistence is satisfied.
+     * CHG-421 (R02 15.1, item M6): the votes are DISJOINT evaluation intervals ({@link
+     * com.ams.flink.cplm.fusion.PersistenceHistory}): overlapping sliding windows and re-fired windows are not extra votes.
      *
-     * @param priorFamilies ordered oldest->newest selectedFamily values (excluding current)
+     * @param priorFamilies the kind's history, {@code family|startMs|endMs} entries (excluding current)
      */
     public static CplmGateResult applyPersistence(
             CplmGateResult result,
@@ -405,13 +407,8 @@ public final class CplmGateFusionEngine implements Serializable {
             return result;
         }
 
-        int agree = 1; // current window
-        if (priorFamilies != null) {
-            int from = Math.max(0, priorFamilies.size() - (window - 1));
-            for (int i = from; i < priorFamilies.size(); i++) {
-                if (current.equals(priorFamilies.get(i))) agree++;
-            }
-        }
+        int agree = com.ams.flink.cplm.fusion.PersistenceHistory.agreeing(
+                current, result.windowStartMs, result.windowEndMs, priorFamilies, window);
         result.persistenceAgreeCount = agree;
         boolean satisfied = agree >= need;
         result.persistenceSatisfied = satisfied;

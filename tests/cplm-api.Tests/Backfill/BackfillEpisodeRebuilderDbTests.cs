@@ -49,6 +49,7 @@ public sealed class BackfillEpisodeRebuilderDbTests : IAsyncLifetime
         ["windowStartMs"] = Ms(M(i).AddHours(-4)), ["windowEndMs"] = Ms(M(i)), ["qualified_support_ms"] = 4L * 3600 * 1000,
         ["recovery_support_s"] = 3600, ["result_revision"] = 1, ["purpose"] = purpose, ["calculation_source"] = "flink",
         ["analysis_run_id"] = run?.ToString(),
+        ["op_travel"] = 10.0,   // CHG-422: the windows move the valve (a valve recovery needs it)
     });
 
     private async Task Row(NpgsqlConnection conn, int i, string diagnosis, Guid? run = null)
@@ -62,7 +63,7 @@ public sealed class BackfillEpisodeRebuilderDbTests : IAsyncLifetime
     }
 
     private static GateVerdict V(int i, string diagnosis) =>
-        new(Loop, Kind, diagnosis, 0.8, "HIGH", M(i).AddHours(-4), M(i), 4L * 3600 * 1000, 3600, 1, null, null);
+        new(Loop, Kind, diagnosis, 0.8, "HIGH", M(i).AddHours(-4), M(i), 4L * 3600 * 1000, 3600, 1, null, null, OpTravel: 10.0);
 
     [Fact]
     public async Task Split_keeps_the_id_and_the_action_row_on_the_part_holding_it_and_runs_once()

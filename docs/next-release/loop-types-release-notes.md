@@ -789,3 +789,46 @@ Tests after the merge (targeted, Docker Maven `-Dtest=<list>`, dotnet `--filter`
 | Flink: recalculation (`CplmBackfillRecalcJobTest` 9, `RecalcResponseTest` 4, `RecalcResponseWindowTest` 6) | 19 run, 0 failures |
 | cplm-api (16 classes: role defaults, structures, readiness, Phase 5 rules / envelope, member-signal roles, gate matrix, Phase 4 KPI / events / timeline, heatmap, departure, repairs) | 182 passed; 1 needs the lab database (`HeatmapLoopTypesTests.The_heatmap_sql_runs_on_the_lab_database`, no `CPLM_TEST_DB` on the build machine) |
 | ingestion-service (`MemberSignal`, `LoopJoiner`, `LoopParameterMapper`, `DataSourceValidation`) | 54 passed (MemberSignal alone 14) |
+
+## R02 fixes - workstream D (CHG-420..426)
+
+SME review R02 items M5, M6, M7, M9, M12, L6, L7. Branch `feat/loop-types-r02d`. Schema: `database/scripts/80_cplm_loop_types_r02.sql`
+(fresh install), `scripts/cpm-32-loop-types-r02.sql` + `.rollback.sql` (live plant, online, `lock_timeout` 10 s, idempotent;
+no index), appended to `migration/schema/03-traverse_cplm.sql`; cplm-api also self-heals both columns at start-up.
+
+| CHG | Item | What changed |
+|---|---|---|
+| CHG-420 | M5 (#45, E15, R02 15.2, D10, T34) | Normal mode and cascade closed share are judged as **closed when required, over the required-and-known time**. New optional per-loop **required duty** (`cpm.loop_registry.required_duty`: `{"kind":"ALWAYS"}` or `{"kind":"EXCEPT_MODES","exceptModes":["AUT"]}`), set with `GET/PUT /api/v1/cpm/loops/{loopId}/required-duty` (view: `analytics.view`, set: `cpm.manage`, audited `CPM_LOOP_REQUIRED_DUTY_SET`), published on `cplm.loop.structure` as `requiredDuty` (only when declared). The engine writes `normal_mode_detail` (known share, unknown share, residence in every mode, duty, required share, unknown-of-required share). **While no duty is declared (D10 pending) there is no compliance verdict**: the KPI shows the known mode time, `measured=false`; a cascade is not counted "open"; no required-known time = unavailable (null), never 0 or 100 %. KPI rule version 3 -> 4 (the kept KPI days re-store once). |
+| CHG-421 | M6 + L6 (#48, R02 15.1, T39) | Persistence counts **disjoint windows**: the per-kind family history keeps each window's interval, and a prior window votes only if it does not overlap the current one or an earlier vote (a 12 h window marked every 15 min was 48 overlapping votes). A re-fired / duplicate window replaces its own entry (no extra vote). Recalculation warms up long enough to see the same votes: cplm-api's plan reads from the first mark - 24 h - (P - 1) x 24 h (72 h for P = 3; was 24 h + P x 15 min), so live and recalculated windows agree; a recalculated window's `coverage_from_ms` is the later of the read start and the loop's first sample (as live after a fresh start). |
+| CHG-422 | M7 (#50, #51, R02 16, T37, T41, T43, T44) | Episodes: a finding counted on the cascade partner keeps the episode **open, linked** (`linked_loop_id`) instead of closing it; a valve (final element) episode recovers only when the window moved the command (`op_travel` >= 2 % points) - no movement keeps it open; a disproved claim (structural disqualifier `NOT_APPLICABLE_FOR_ROLE`, or any `CORRECTED_*` reason, e.g. a verified split gap) closes as **`DIAGNOSIS_CORRECTED`**; replacing / ending the OP or VP device link closes the loop's open valve episodes as **`DEVICE_REPLACED` / `DEVICE_DECOMMISSIONED`**, never `RECOVERED`. Unavailable evaluation keeps the episode open (unchanged, now tested). |
+| CHG-423 | M9 (R02 17, 17.1) | Each gate result carries `eligibility`: for every gate that was not evaluated, `{status, reason}` with status `NOT_APPLICABLE` / `INVALID_INPUT` / `INSUFFICIENT_DATA` / `UNKNOWN_CONTEXT` / `INSUFFICIENT_EXCITATION` (absent = `EVALUATED`). Existing keys unchanged. Metrics of a gate that did not run are now **null, not 0** (G5-G11 shape metrics, periods). |
+| CHG-424 | M12 (#46, E16, T35) | Time-weighted statistics for **irregular updates** (acquisition mode RBE / SAMPLE_HOLD): each sample holds until the next sample or the window end; AUTO share, MAE, RMSE and good-error share are weighted by hold time, and the result says `stat_basis: "TIME"` with `observed_time_s` (unobserved time before the first sample is not counted). E16: time mean 25, sample mean 20. **Periodic data (the 5 s historian grid) is untouched** - identical numbers, proven by the unchanged short-window and long-mark frozen digests. |
+| CHG-425 | L6 (R02 15.5, T39) | With no open episode, a fault verdict for a window that ended at or before the loop's newest close (duplicate delivery, re-fired or replayed window) opens nothing. Gate results already upsert on (loop, kind, window end, source, bundle hash): a refire replaces its row. |
+| CHG-426 | L7 (#22, T46) | A cascade master's gate result says `op_travel_meaning: "SLAVE_DEMAND_MOVEMENT"`: its OP is the slave's set point, so its travel is the demand it sends, not valve movement. |
+
+**`travel_per_day` (L7):** the total travel of the OP **command** (sum of absolute OP changes, % points), not measured stem
+travel; the window's `op_travel` is scaled to a 24 h day (`op_travel` x 86 400 / window seconds) so windows of any length
+compare - a normalisation, not an accumulation over the calendar day. On a cascade master it is slave-demand movement.
+
+**Deploy notes**
+- Persistence re-accumulates after the Flink swap: history entries written before it carry no window interval and are dropped,
+  so SUSPECTED / CONFIRMED need two disjoint 12 h windows again (about 24 h) before a repeated verdict counts as persistent.
+- The gate result digest changes (intended): additive `eligibility`, null metrics of gates that did not run, disjoint persistence.
+- Replay / recalculation reads the structure timeline without the required duty: recalculated windows show the known mode
+  time and no compliance verdict (live windows have it).
+- Backfill recalculation reads about 3x more historian data per job (72 h warm-up instead of 24 h 45 min) and computes the
+  warm-up marks (not emitted); plan for it in the plant-scale recalculation time (D10). A warm-up that crosses a bundle
+  deployment is computed under the segment's bundle (as before, now over a longer span).
+- A backfill episode rebuild applies the new episode rules to the rebuilt range (valve recovery needs movement there too).
+- Hold validity for irregular data is the next sample / the window end; a per-loop declared hold validity is not in the loop
+  model (adding a profile field would change every bundle hash). G0 completeness for RBE data stays grid-based.
+
+Tests (targeted; Docker Maven `-Dtest=<list>`, dotnet `--filter`):
+
+| Run | Result |
+|---|---|
+| Flink: new + directly affected classes (31 classes incl. `NormalModeDutyTest` 7, `TimeWeightsTest` 4, `PersistenceHistoryTest` 5, `R02WorkstreamDFusionTest` 6, `CplmLoopDynamicsAwareTest` 22, `CascadeFusionTest` 9, `GateArtifactsTest` 16, `Phase5FusionTest` 6, `CplmBackfillRecalcJobTest` 9, `LoopTypesPhase4RecalcParityTest` 2, `RecalcEvidenceTest` 5) | 193 run, 4 failures (recalculated vs live persistence warm-up x 3, structure eligibility x 1) - fixed |
+| Flink: the failed classes + the changed test class | 28 run, 0 failures |
+| Flink, not run here (slow parity / frozen digests, run once on the merged branch) | `FusionStepTest` (digest expected to change: additive `eligibility`, null metrics, disjoint persistence - re-freeze there), `LongMarkCalculatorTest`, `LoopTypesPhase2ParityTest` (edited: strips `normal_mode_detail`), Phase 3 / 4 response parity, `H2WatchParityTest`, `ShortWindowParityTest` |
+| cplm-api (R02 workstream D, Phase 4 KPI / events, event-frame lifecycle, verdict keys, backfill, structure timeline, envelopes) | all unit tests pass; 62 backfill / KPI tests need the lab database (`CPLM_TEST_DB`), not run |
+| `cpm-32` + rollback | run twice each on a throwaway Postgres 16 container (not the lab): idempotent, OK lines |

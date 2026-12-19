@@ -43,6 +43,14 @@ public final class CplmShortFeatureResult implements Serializable {
      */
     public String normalMode;
     public Double normalModePct;
+    /** CHG-420 (R02 15.2, item M5): residence, unknown share and duty-based compliance; null unless a normal mode is declared. */
+    public com.ams.flink.cplm.structure.NormalModeDetail normalModeDetail;
+    /**
+     * CHG-424 (R02 15.3, item M12): "TIME" when the window's shares and error means are hold-duration weighted (irregular
+     * acquisition contract), with the observed seconds behind them; null - and absent from the JSON - on a periodic contract.
+     */
+    public String statBasis;
+    public Double observedTimeS;
 
     public double spMin;
     public double spMax;
@@ -165,6 +173,11 @@ public final class CplmShortFeatureResult implements Serializable {
         if (normalMode != null) {                                              // CHG-265: declared normal mode only
             out.put("normal_mode", normalMode);
             if (normalModePct != null) out.put("normal_mode_pct", normalModePct.doubleValue()); else out.putNull("normal_mode_pct");
+            if (normalModeDetail != null) normalModeDetail.write(out.putObject("normal_mode_detail"));   // CHG-420
+        }
+        if (statBasis != null) {                                               // CHG-424: irregular updates only
+            out.put("stat_basis", statBasis);
+            if (observedTimeS != null) out.put("observed_time_s", observedTimeS.doubleValue()); else out.putNull("observed_time_s");
         }
         putMetric(out, "sp_min", spMin);
         putMetric(out, "sp_max", spMax);
@@ -249,6 +262,11 @@ public final class CplmShortFeatureResult implements Serializable {
             if (root.hasNonNull("normal_mode")) {                                  // CHG-265
                 r.normalMode = root.get("normal_mode").asText();
                 r.normalModePct = root.path("normal_mode_pct").isNumber() ? root.get("normal_mode_pct").asDouble() : null;
+                r.normalModeDetail = com.ams.flink.cplm.structure.NormalModeDetail.read(root.get("normal_mode_detail"));
+            }
+            if (root.hasNonNull("stat_basis")) {                                   // CHG-424
+                r.statBasis = root.get("stat_basis").asText();
+                r.observedTimeS = root.path("observed_time_s").isNumber() ? root.get("observed_time_s").asDouble() : null;
             }
             r.spMin = root.path("sp_min").asDouble(0);
             r.spMax = root.path("sp_max").asDouble(0);

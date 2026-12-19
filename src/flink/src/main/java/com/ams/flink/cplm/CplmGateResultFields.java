@@ -213,6 +213,11 @@ public abstract class CplmGateResultFields implements Serializable {
     /** CHG-265: the declared normal mode and the share of the window in it; null unless the registry declares one. */
     public String normalMode;
     public Double normalModePct;
+    /** CHG-420 (item M5): the aligned short slice's normal-mode detail; null unless a normal mode is declared. */
+    public com.ams.flink.cplm.structure.NormalModeDetail normalModeDetail;
+    /** CHG-424 (item M12): TIME + observed seconds for hold-weighted (irregular) windows; null on a periodic contract. */
+    public String statBasis;
+    public Double observedTimeS;
     /** v2.5 (2G.1, NR-016): the long tier's bandwidth eligibility per method (G5 / G6 / G12). */
     public java.util.Map<String, com.ams.flink.cplm.engine.MethodEligibility.Verdict> methodEligibility = new java.util.LinkedHashMap<>();
     /** v2.5 (2F.1): G13 verdict source - the analysis method id, or LEGACY_FLAG_ONLY (long row without the analysis). */

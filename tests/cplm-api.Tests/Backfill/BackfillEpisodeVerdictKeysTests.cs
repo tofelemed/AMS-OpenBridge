@@ -24,7 +24,7 @@ public sealed class BackfillEpisodeVerdictKeysTests
         to.Should().BeGreaterThan(from, "ToVerdict sits between IsLiveVerdict and ApplyAsync");
         var parser = source[from..to];
 
-        var read = Regex.Matches(parser, @"Get(?:String|Double|Long|Timestamp)\(root,\s*""([^""]+)""\)|TryGetProperty\(""([^""]+)""")
+        var read = Regex.Matches(parser, @"Get(?:String|Double|NullableDouble|Long|Timestamp)\(root,\s*""([^""]+)""\)|TryGetProperty\(""([^""]+)""")
             .Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value)
             .ToHashSet(StringComparer.Ordinal);
 
@@ -65,8 +65,9 @@ public sealed class BackfillEpisodeVerdictKeysTests
         var a = Parse(payload, CplmEventFrameService.ToVerdict)!;
         var b = Parse(projected, CplmEventFrameService.ToVerdict)!;
         a.Should().NotBeNull();
-        (b with { MethodRunIds = null }).Should().Be(a with { MethodRunIds = null });
+        (b with { MethodRunIds = null, Disqualifiers = null }).Should().Be(a with { MethodRunIds = null, Disqualifiers = null });
         (b.MethodRunIds ?? Array.Empty<Guid>()).Should().Equal(a.MethodRunIds ?? Array.Empty<Guid>());
+        (b.Disqualifiers ?? Array.Empty<string>()).Should().Equal(a.Disqualifiers ?? Array.Empty<string>());   // CHG-422
         Parse(projected, CplmEventFrameService.IsLiveVerdict).Should().Be(Parse(payload, CplmEventFrameService.IsLiveVerdict));
     }
 

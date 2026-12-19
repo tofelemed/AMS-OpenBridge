@@ -22,12 +22,17 @@ public sealed class LoopTypesP4KpiTests
         Converters = { new JsonStringEnumConverter() },
     };
 
+    /// <summary>CHG-420: a loop with a declared mode or a cascade declares the required duty <paramref name="duty"/> (default
+    /// ALWAYS, so the share in the mode is the share when required); null = no duty declared (plant item D10 pending).</summary>
     internal static KpiLoopRow Row(string id, string? diagnosis = "NO_CALL", double? auto = 1.0, string? mode = null,
-        double? modePct = null, KpiCascade? cascade = null) => new()
+        double? modePct = null, KpiCascade? cascade = null, string? duty = "ALWAYS") => new()
     {
         LoopId = id, Diagnosis = diagnosis, WindowEnd = Now.AddMinutes(-10), AutoPct = auto, ManualPct = 0.0, SaturationPct = 0.0,
         Completeness = 1.0, BadQualityPct = 0.0, Confidence = 0.9, G3Status = "PASS", G4Status = "PASS",
         NormalMode = mode, NormalModePct = modePct, Cascade = cascade,
+        NormalModeDetail = duty is not null && (mode is not null || cascade is not null)
+            ? new KpiNormalModeDetail { KnownPct = modePct, RequiredDuty = duty, RequiredPct = modePct }
+            : null,
     };
 
     internal static KpiCascade Pair(string role, string partner, double closed, double unknown = 0.0, string? counted = null,
@@ -125,7 +130,7 @@ public sealed class LoopTypesP4KpiTests
     {
         var l = C(Row("FIC-1", mode: "rcas", modePct: 0.5));
         var deciding = JsonSerializer.SerializeToElement(FleetKpiRows.Deciding(l, "out-of-mode", T), Api);
-        deciding.GetProperty("label").GetString().Should().Be("Time in normal mode (RCAS)");
+        deciding.GetProperty("label").GetString().Should().Be("Time in normal mode (RCAS) when required");   // CHG-420
         deciding.GetProperty("value").GetDouble().Should().Be(0.5);
         FleetKpiClassifier.Figures(new[] { l }, T).Single(f => f.Key == "normal-mode").Rule.Should().Contain("declared normal mode");
         FleetKpiRows.Order(new[] { C(Row("A", mode: "CAS", modePct: 0.9)), C(Row("B", auto: 0.5)) }, "out-of-mode")
@@ -144,7 +149,7 @@ public sealed class LoopTypesP4KpiTests
     }
 
     [Fact]
-    public void The_rule_version_is_3() => FleetKpiClassifier.RuleVersion.Should().Be(3);
+    public void The_rule_version_is_4() => FleetKpiClassifier.RuleVersion.Should().Be(4);   // CHG-420
 
     // ---------------------------------------------------------------- CHG-342
     [Fact]
@@ -220,7 +225,7 @@ public sealed class LoopTypesP4KpiTests
         FleetKpiRows.Order(loops, FleetKpiCascade.OpenKey).Select(l => l.Row.LoopId).Should().Equal("FIC-2", "FIC-1");
         var row = JsonSerializer.SerializeToElement(FleetKpiRows.Row(loops[0], FleetKpiCascade.OpenKey, T), Api);
         var d = row.GetProperty("deciding");
-        d.GetProperty("label").GetString().Should().Be("Time closed (of known time)");
+        d.GetProperty("label").GetString().Should().Be("Time closed when required");   // CHG-420: duty ALWAYS = closed of known
         d.GetProperty("value").GetDouble().Should().BeApproximately(0.5, 1e-12);
         (d.GetProperty("threshold").GetDouble(), d.GetProperty("comparator").GetString()).Should().Be((0.95, "<"));
     }
@@ -229,7 +234,7 @@ public sealed class LoopTypesP4KpiTests
     public void A_cascade_members_row_is_its_standalone_row_plus_pair()
     {
         var cascade = Pair("MASTER", "FIC-1", 0.7, 0.1, counted: "FIC-1");
-        var member = C(Row("TIC-1", "EXCLUDED_COUNTED_ON_PARTNER", mode: "CAS", modePct: 0.8, cascade: cascade)) with { CascadeCounted = true };
+        var member = C(Row("TIC-1", "EXCLUDED_COUNTED_ON_PARTNER", mode: "CAS", modePct: 0.8, cascade: cascade, duty: null)) with { CascadeCounted = true };
         var alone = member with { Row = member.Row with { Cascade = null } };
         var withPair = JsonSerializer.SerializeToElement(FleetKpiRows.Row(member, "all", T), Api);
         var without = JsonSerializer.SerializeToElement(FleetKpiRows.Row(alone, "all", T), Api);

@@ -100,8 +100,8 @@ public class RecalcEvidenceTest {
         }
         // cplm-api's two segments (FIC-101 under its bundle, the others under none) through the real BATCH job graph
         List<String> bounded = new ArrayList<>(), rows = new ArrayList<>();
-        rows.addAll(runJob(plus(GoldenDay.args(RUN_A, Collections.singletonList(FIC), true, READ_FROM, FIRST_MARK, MARUN_06, null), MARUN), bounded));
-        rows.addAll(runJob(plus(GoldenDay.args(RUN_B, Arrays.asList(PIC, LIC), false, READ_FROM, FIRST_MARK, MARUN_06, null), MARUN), bounded));
+        rows.addAll(runJob(plus(GoldenDay.args(RUN_A, Collections.singletonList(FIC), true, GoldenDay.RECALC_READ_FROM, FIRST_MARK, MARUN_06, null), MARUN), bounded));
+        rows.addAll(runJob(plus(GoldenDay.args(RUN_B, Arrays.asList(PIC, LIC), false, GoldenDay.RECALC_READ_FROM, FIRST_MARK, MARUN_06, null), MARUN), bounded));
         assertEquals("3 loops x 2 kinds x 8 marks", 48, rows.size());
 
         Map<String, List<ObjectNode>> liveSets = new TreeMap<>();

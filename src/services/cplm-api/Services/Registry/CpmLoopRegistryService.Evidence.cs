@@ -69,8 +69,9 @@ public sealed partial class CpmLoopRegistryService
         var typedLinks = await StructureEnvelope.ReadLinksAsync(conn, ids);
         var memberships = await StructureEnvelope.ReadMembershipsAsync(conn, ids);
 
-        var rows = (await conn.QueryAsync<(string LoopId, string? Monitoring, string? Engineering, string? CommandPath, string? NormalMode)>("""
-            SELECT loop_id, monitoring::text, engineering::text, command_path, normal_mode
+        var rows = (await conn.QueryAsync<(string LoopId, string? Monitoring, string? Engineering, string? CommandPath, string? NormalMode,
+            string? RequiredDuty)>("""
+            SELECT loop_id, monitoring::text, engineering::text, command_path, normal_mode, required_duty::text
             FROM cpm.loop_registry WHERE loop_id = ANY(@ids)
             """, new { ids })).ToList();
         // v2.5 (2G.1): the loop model dimensions ride the same envelope as cplm.loop.model
@@ -93,7 +94,7 @@ public sealed partial class CpmLoopRegistryService
             await conn.ExecuteAsync(mirrorSql, new { ids = withoutPeers, configured = "false" });
 
         var published = 0;
-        foreach (var (loopId, monitoringJson, engineeringJson, commandPath, normalMode) in rows)
+        foreach (var (loopId, monitoringJson, engineeringJson, commandPath, normalMode, requiredDuty) in rows)
         {
             var monitoring = ParseJson(monitoringJson);
             var stepTest = monitoring.TryGetProperty("evidence", out var ev)
@@ -103,7 +104,7 @@ public sealed partial class CpmLoopRegistryService
                 typedLinks.TryGetValue(loopId, out var tl) ? tl : new List<StructureEnvelope.LinkEntry>(),
                 stepTest, EngineeringParameter(engineeringJson, commandPath),
                 models.TryGetValue(loopId, out var modelDto) ? ModelParameter(modelDto) : null,
-                StructureEnvelope.StructureParameter(normalMode, memberships.GetValueOrDefault(loopId)));
+                StructureEnvelope.StructureParameter(normalMode, memberships.GetValueOrDefault(loopId), requiredDuty));   // CHG-420
 
             try
             {

@@ -10,7 +10,8 @@ public enum ResultClass
     /// <summary>The window could not be judged (EXCLUDED_*, INSUFFICIENT_DATA, no diagnosis).</summary>
     Unobservable,
     /// <summary>CHG-343: EXCLUDED_COUNTED_ON_PARTNER - this loop's problem is counted on its cascade partner (one problem per
-    /// pair): an open episode of this loop closes (COUNTED_ON_PARTNER); never a standalone loop's verdict.</summary>
+    /// pair); never a standalone loop's verdict. CHG-422 (SME review R02 16): an open episode of this loop stays OPEN and is
+    /// linked to the partner's issue - a competing finding does not prove the old one recovered.</summary>
     CountedOnPartner,
 }
 
@@ -43,7 +44,10 @@ public sealed record FrameState(
     int CandidateWindows = 0,
     /// <summary>CHG-343: the cascade pair problem this episode is counted for (set from the verdicts that open / extend it);
     /// null for every standalone episode.</summary>
-    PairStamp? Pair = null);
+    PairStamp? Pair = null,
+    /// <summary>CHG-422 (R02 16): the loop the finding moved to (cascade.counted_on_loop_id) while this episode stays open;
+    /// null when it did not move.</summary>
+    string? LinkedLoopId = null);
 
 /// <summary>What the lifecycle needs from one fused verdict.</summary>
 public sealed record GateVerdict(
@@ -64,7 +68,14 @@ public sealed record GateVerdict(
     /// <summary>CHG-033: the fused verdict's method runs (every gate); what a transition captures. Null on pre-v2.5 payloads.</summary>
     IReadOnlyList<Guid>? MethodRunIds = null,
     /// <summary>CHG-343: set only when the verdict's cascade object has a pair problem counted on THIS loop.</summary>
-    PairStamp? Pair = null);
+    PairStamp? Pair = null,
+    /// <summary>CHG-422: the window's total OP-command travel (op_travel, % points); null = not calculated. A valve episode's
+    /// recovery needs movement (R02 16, T44).</summary>
+    double? OpTravel = null,
+    /// <summary>CHG-422: the partner the window's problem is counted on (cascade.counted_on_loop_id).</summary>
+    string? CountedOnLoopId = null,
+    /// <summary>CHG-422: family_disqualifiers ("stiction:NOT_APPLICABLE_FOR_ROLE", ...): a structural reason disproves a claim.</summary>
+    IReadOnlyList<string>? Disqualifiers = null);
 
 public sealed record Transition(TransitionKind Kind, FrameState? Frame, string Reason, FrameState? Closed = null);
 
@@ -88,8 +99,62 @@ public static class EventFrameLifecycle
     /// support neither counts nor resets the candidate; only the episode's own family resets it.</summary>
     public const int FamilyChangeWindows = 3;
 
-    /// <summary>CHG-343: the close reason of an episode whose loop became the affected loop of a pair problem.</summary>
+    /// <summary>CHG-343: the close reason of an episode whose loop became the affected loop of a pair problem. CHG-422: no longer
+    /// a close reason (the episode stays open, linked); kept for the episodes closed before.</summary>
     public const string CountedOnPartnerReason = "COUNTED_ON_PARTNER";
+    /// <summary>CHG-422 (R02 16, T43): a later structural explanation disproved the claim - a diagnostic correction, not a recovery.</summary>
+    public const string DiagnosisCorrectedReason = "DIAGNOSIS_CORRECTED";
+    /// <summary>CHG-422 (R02 16): the device behind the finding was replaced / decommissioned - applicability ended, not a recovery.</summary>
+    public const string DeviceReplacedReason = "DEVICE_REPLACED", DeviceDecommissionedReason = "DEVICE_DECOMMISSIONED";
+    /// <summary>The valve (final element) family: its recovery needs command movement.</summary>
+    public const string ValveFamily = "FINAL_ELEMENT_NONLINEARITY";
+    /// <summary>CHG-422 (R02 16, T44): the least total OP-command travel (% points) a window needs to show a valve recovered -
+    /// without movement a sticking valve cannot show it is free.</summary>
+    public const double ValveRecoveryMinTravelPp = 2.0;
+
+    /// <summary>Whether an episode family is the valve's (the pre-v2.5 STICTION family included).</summary>
+    public static bool IsValve(string family) => family is ValveFamily or "STICTION";
+
+    /// <summary>The engine's family keys of family_disqualifiers, per episode family.</summary>
+    private static readonly Dictionary<string, string[]> DisqualifierKeys = new(StringComparer.Ordinal)
+    {
+        [ValveFamily] = new[] { "stiction", "geometry" },
+        ["STICTION"] = new[] { "stiction" },
+        ["OSCILLATION"] = new[] { "oscillation" },
+        ["EXCESSIVE_EFFORT"] = new[] { "effort" },
+    };
+
+    /// <summary>
+    /// CHG-422 (T43): the structural reason in <paramref name="disqualifiers"/> that disproves an episode of <paramref name="family"/>:
+    /// NOT_APPLICABLE_FOR_ROLE (a confirmed structure says the check does not apply to this loop, e.g. no valve on a master) or
+    /// any CORRECTED_* reason an engine rule adds (e.g. CORRECTED_SPLIT_GAP: a verified intentional split-range gap). A role mask
+    /// or a missing input only makes the window unjudgeable - never a correction. Null when none.
+    /// </summary>
+    public static string? CorrectionReason(string family, IReadOnlyList<string>? disqualifiers)
+    {
+        if (disqualifiers is null || !DisqualifierKeys.TryGetValue(family, out var keys)) return null;
+        foreach (var d in disqualifiers)
+        {
+            var cut = d.IndexOf(':');
+            if (cut <= 0 || !keys.Contains(d[..cut])) continue;
+            var reason = d[(cut + 1)..];
+            if (reason == "NOT_APPLICABLE_FOR_ROLE" || reason.StartsWith("CORRECTED_", StringComparison.Ordinal)) return reason;
+        }
+        return null;
+    }
+
+    /// <summary>CHG-422 (T44): whether the window moved the command enough to show a valve recovery (null travel = no).</summary>
+    public static bool Excited(GateVerdict v) => v.OpTravel is { } t && t >= ValveRecoveryMinTravelPp;
+
+    /// <summary>
+    /// CHG-422 (R02 16): ends an open episode because its device was replaced or decommissioned at <paramref name="at"/> - an
+    /// administrative end of applicability with that reason, distinct from a proven recovery.
+    /// </summary>
+    public static Transition EndApplicability(FrameState open, DateTime at, string reason) =>
+        new(TransitionKind.Close, open with
+        {
+            ClosedAt = at, ConditionState = "CLOSED", CloseReason = reason, CandidateFamily = null, CandidateWindows = 0,
+        }, reason);
 
     public static ResultClass Classify(string? diagnosis)
     {
@@ -116,9 +181,21 @@ public static class EventFrameLifecycle
 
     public static Transition Apply(FrameState? open, GateVerdict v) => Apply(open, v, FamilyChangeWindows);
 
-    public static Transition Apply(FrameState? open, GateVerdict v, int familyChangeWindows)
+    public static Transition Apply(FrameState? open, GateVerdict v, int familyChangeWindows) => Apply(open, v, familyChangeWindows, null);
+
+    /// <param name="lastClosedAt">CHG-425 (R02 15.5, item L6): when the loop's newest episode of this window kind closed; a fault
+    /// verdict for a window that ended at or before it (a duplicate delivery, a re-fired or replayed window) opens nothing.</param>
+    public static Transition Apply(FrameState? open, GateVerdict v, int familyChangeWindows, DateTime? lastClosedAt)
     {
         var cls = Classify(v.Diagnosis);
+        // CHG-422 (T43): later evidence disproved the claim - corrected, with its history kept, not recovered
+        if (open is not null && cls != ResultClass.CountedOnPartner
+            && !(cls == ResultClass.Fault && FamilyOf(v.Diagnosis!) == open.Family)
+            && CorrectionReason(open.Family, v.Disqualifiers) is not null)
+            return cls == ResultClass.Fault   // a believed other family opens at once; the corrected claim is never "changed"
+                ? new Transition(TransitionKind.CloseAndOpen, Open(FamilyOf(v.Diagnosis!), v), DiagnosisCorrectedReason,
+                    Closed: Close(open, v, DiagnosisCorrectedReason))
+                : new Transition(TransitionKind.Close, Close(open, v, DiagnosisCorrectedReason), DiagnosisCorrectedReason);
         switch (cls)
         {
             case ResultClass.Unobservable:
@@ -131,9 +208,16 @@ public static class EventFrameLifecycle
                     ResultRevision = v.ResultRevision,
                 }, "EVIDENCE_MISSING");
 
-            case ResultClass.CountedOnPartner:   // CHG-343: the problem now belongs to the partner's episode
+            case ResultClass.CountedOnPartner:   // CHG-343 / CHG-422: counted on the partner; this episode stays open, linked to it
                 if (open is null) return new Transition(TransitionKind.Ignore, null, "NO_OPEN_FRAME");
-                return new Transition(TransitionKind.Close, Close(open, v, CountedOnPartnerReason), CountedOnPartnerReason);
+                return new Transition(TransitionKind.Observe, open with
+                {
+                    AvailabilityState = "OBSERVED",
+                    LastDiagnosis = v.Diagnosis,
+                    LastConfidence = v.Confidence,
+                    ResultRevision = v.ResultRevision,
+                    LinkedLoopId = v.CountedOnLoopId ?? open.LinkedLoopId,
+                }, "LINKED_TO_PARTNER");
 
             case ResultClass.Clear:
             {
@@ -149,12 +233,23 @@ public static class EventFrameLifecycle
                         ResultRevision = v.ResultRevision,
                     }, "CLEAR_INSUFFICIENT_SUPPORT");
                 }
+                // CHG-422 (R02 16, T44): a valve shows it recovered only while the command moves; no movement keeps it open
+                if (IsValve(open.Family) && !Excited(v))
+                    return new Transition(TransitionKind.Observe, open with
+                    {
+                        AvailabilityState = "OBSERVED",
+                        LastDiagnosis = v.Diagnosis,
+                        LastConfidence = v.Confidence,
+                        ResultRevision = v.ResultRevision,
+                    }, "CLEAR_NO_EXCITATION");
                 return new Transition(TransitionKind.Close, Close(open, v, "RECOVERED"), "RECOVERED");
             }
 
             default:
             {
                 var family = FamilyOf(v.Diagnosis!);
+                if (open is null && lastClosedAt is { } closed && v.WindowEnd <= closed)
+                    return new Transition(TransitionKind.Ignore, null, "STALE_WINDOW");   // CHG-425: no duplicate episode
                 if (open is null)
                     return new Transition(TransitionKind.Open, Open(family, v), "OPENED");
                 var kind = BandRank(v.Severity) > BandRank(open.Severity) ? TransitionKind.Escalate : TransitionKind.Extend;
@@ -170,7 +265,11 @@ public static class EventFrameLifecycle
                     return new Transition(TransitionKind.Extend, pending, "FAMILY_CANDIDATE");
                 }
                 // CHG-343: a verdict of the episode's own family that carries a pair problem stamps it; one without keeps the stamp
-                var extended = Extend(open, v, peakEligible: true) with { CandidateFamily = null, CandidateWindows = 0, Pair = v.Pair ?? open.Pair };
+                // CHG-422: the finding is back on this loop - the link to the partner no longer holds
+                var extended = Extend(open, v, peakEligible: true) with
+                {
+                    CandidateFamily = null, CandidateWindows = 0, Pair = v.Pair ?? open.Pair, LinkedLoopId = null,
+                };
                 return new Transition(kind, extended, kind == TransitionKind.Escalate ? "ESCALATED" : "EXTENDED");
             }
         }

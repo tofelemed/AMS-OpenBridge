@@ -32,6 +32,9 @@ public final class FusionInputs {
         result.gate1Status = shortF.gate1Status;
         result.normalMode = shortF.normalMode;                                 // CHG-265: null unless declared
         result.normalModePct = shortF.normalModePct;
+        result.normalModeDetail = shortF.normalModeDetail;                     // CHG-420
+        result.statBasis = shortF.statBasis;                                   // CHG-424
+        result.observedTimeS = shortF.observedTimeS;
         result.spMin = shortF.spMin;
         result.spMax = shortF.spMax;
         result.spRange = shortF.spRange;

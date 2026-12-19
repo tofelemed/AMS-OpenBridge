@@ -1,6 +1,7 @@
 using Dapper;
 using Npgsql;
 using Traverse.CplmApi.Services.Registry;
+using Traverse.CplmApi.Services;
 
 namespace Traverse.CplmApi.Services.Instruments;
 
@@ -61,6 +62,9 @@ public sealed class InstrumentLinkStore
                         note = COALESCE(note || ' | ', '') || 'replaced by ' || @tag
                     WHERE link_id = @id RETURNING {InstrumentReadSql.LinkColumns}
                     """, new { from = plan.ValidFrom, actor, tag = plan.TagKey, id = replaced.LinkId }, tx);
+            // CHG-422 (R02 16): the replaced valve device's open episodes end with that reason, not as recovered
+            if (ended is not null && EpisodeApplicability.EndsValveEpisodes(ended.SignalRole, ended.LinkKind))
+                await EpisodeApplicability.EndValveEpisodesAsync(conn, tx, stored, plan.ValidFrom, EventFrameLifecycle.DeviceReplacedReason);
             var created = await conn.QuerySingleAsync<InstrumentLinkView>($"""
                 INSERT INTO cpm.instrument_link (link_id, loop_id, signal_role, tag_key, link_kind, valid_from, origin, note, created_by)
                 VALUES (@id, @stored, @role, @tag, @kind, @from, @origin, @note, @actor)
@@ -94,6 +98,9 @@ public sealed class InstrumentLinkStore
                 note = CASE WHEN @note::text IS NULL THEN note ELSE COALESCE(note || ' | ', '') || @note END
             WHERE link_id = @linkId RETURNING {InstrumentReadSql.LinkColumns}
             """, new { to, actor, note = Cut(req?.Note, 500), linkId }, tx);
+        // CHG-422 (R02 16): a valve device taken out of service ends the loop's open valve episodes as decommissioned
+        if (EpisodeApplicability.EndsValveEpisodes(ended.SignalRole, ended.LinkKind) && ended.ValidTo is { } endAt)
+            await EpisodeApplicability.EndValveEpisodesAsync(conn, tx, ended.LoopId, endAt, EventFrameLifecycle.DeviceDecommissionedReason);
         await tx.CommitAsync(ct);
         return ended;
     }

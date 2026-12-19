@@ -34,6 +34,15 @@ public static class BackfillRecalcPlanner
     /// <summary>The kinds the live Fusion job fuses by default (fuse-window-kinds); the plan takes Cplm:Backfill:WindowKinds.</summary>
     public static readonly IReadOnlyList<string> DefaultWindowKinds = BackfillRecalcOptions.ParseWindowKinds(null);
 
+    /// <summary>
+    /// How far before its first mark a job reads: the first mark's 24 h window, plus the warm-up marks whose verdicts feed the
+    /// persistence history. CHG-421 (SME review R02 15.1): persistence counts DISJOINT windows, so the history must reach back
+    /// (P - 1) windows of the longest fused kind (24 h) - the old P marks would leave a recalculated window with fewer votes than
+    /// live had (live and recalculation must agree). Never less than the old P marks.
+    /// </summary>
+    public static long WarmupMs(int persistenceWindows) =>
+        DayMs + Math.Max(persistenceWindows * MarkMs, (persistenceWindows - 1L) * DayMs);
+
     public static long FloorMark(long ms) => ms - (((ms % MarkMs) + MarkMs) % MarkMs);
 
     public static long CeilMark(long ms)
@@ -48,7 +57,7 @@ public static class BackfillRecalcPlanner
         var first = FloorMark(fromMs) + MarkMs;
         var last = Math.Min(FloorMark(toMs) + DayMs, FloorMark(nowMs));
         var p = Math.Max(MinPersistenceWindows, persistenceWindows);
-        return new BackfillRecalcWindow(first, last, first - DayMs - p * MarkMs, p, first < nowMs - HistorianOnlyAfterDays * DayMs);
+        return new BackfillRecalcWindow(first, last, first - WarmupMs(p), p, first < nowMs - HistorianOnlyAfterDays * DayMs);
     }
 
     /// <summary>The whole plan. <paramref name="persistenceWindows"/> = the largest the loops' live results carry;
@@ -202,7 +211,7 @@ public static class BackfillRecalcPlanner
                     var ids = batch.Select(l => l.LoopId).ToHashSet(StringComparer.Ordinal);
                     var batchTargets = batches.Count == 1 ? chunkTargets : chunkTargets.Where(t => ids.Contains(t.LoopId)).ToList();
                     var everyMark = (long)batch.Count * kindCount * ((to - from) / MarkMs + 1);
-                    segments.Add(new BackfillRecalcSegment(index, batch, from, to, from - DayMs - window.PersistenceWindows * MarkMs,
+                    segments.Add(new BackfillRecalcSegment(index, batch, from, to, from - WarmupMs(window.PersistenceWindows),
                         properties is null ? null : g.Key.Hash, properties,
                         batchTargets.Count == everyMark ? null : Ranges(batchTargets), batchTargets.Count, chunk));
                 }

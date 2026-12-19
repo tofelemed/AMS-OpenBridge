@@ -49,10 +49,10 @@ public sealed class BackfillRecalcChunkTests
         plan.Segments.Should().HaveCount(2, "25 Nov 10:15 .. 28 Nov 14:00 is 75.75 h of marks: two jobs of at most 48 h");
         var (first, second) = (plan.Segments[0], plan.Segments[1]);
         (first.Index, first.Chunk, first.FirstMarkMs, first.LastMarkMs, first.ReadFromMs).Should().Be(
-            (0, 0, Ms("2026-11-25T10:15Z"), Ms("2026-11-27T10:00Z"), Ms("2026-11-24T09:30Z")), "192 marks = 48 h");
+            (0, 0, Ms("2026-11-25T10:15Z"), Ms("2026-11-27T10:00Z"), Ms("2026-11-22T10:15Z")), "192 marks = 48 h");
         (second.Index, second.Chunk, second.FirstMarkMs, second.LastMarkMs, second.ReadFromMs).Should().Be(
-            (0, 1, Ms("2026-11-27T10:15Z"), Ms("2026-11-28T14:00Z"), Ms("2026-11-26T09:30Z")),
-            "each chunk warms up before its own first mark: 27 Nov 10:15 - 24 h - 3 x 15 min");
+            (0, 1, Ms("2026-11-27T10:15Z"), Ms("2026-11-28T14:00Z"), Ms("2026-11-24T10:15Z")),
+            "each chunk warms up before its own first mark: 27 Nov 10:15 - 24 h - (3 - 1) x 24 h (CHG-421)");
         first.Loops.Should().Equal(second.Loops);
 
         first.Targets.Should().Equal(
@@ -74,7 +74,7 @@ public sealed class BackfillRecalcChunkTests
 
         var a = CplmRecomputeService.BackfillArgs(second, Guid.NewGuid(), "kafka:9092", "root.hdpe.cpm", 2, BackfillRecalcModeTests.Clock).Split(' ');
         string Arg(string name) => a[Array.IndexOf(a, name) + 1];
-        Arg("--read-from-ms").Should().Be(Ms("2026-11-26T09:30Z").ToString(CultureInfo.InvariantCulture));
+        Arg("--read-from-ms").Should().Be(Ms("2026-11-24T10:15Z").ToString(CultureInfo.InvariantCulture));
         Arg("--first-mark-ms").Should().Be(Ms("2026-11-27T10:15Z").ToString(CultureInfo.InvariantCulture));
         Arg("--last-mark-ms").Should().Be(Ms("2026-11-28T14:00Z").ToString(CultureInfo.InvariantCulture));
         JsonDocument.Parse(Decode(Arg("--targets-b64"))).RootElement.EnumerateArray()
@@ -111,9 +111,9 @@ public sealed class BackfillRecalcChunkTests
 
         // segment 0 (hash-a) is 16.75 h: one chunk; segment 1 (hash-b) is 58.75 h: two chunks
         plan.Segments.Select(s => (s.Index, s.Chunk, s.FirstMarkMs, s.LastMarkMs, s.ReadFromMs, s.BundleHash)).Should().Equal(
-            (0, 0, Ms("2026-11-25T10:15Z"), Ms("2026-11-26T03:00Z"), Ms("2026-11-24T09:30Z"), "hash-a"),
-            (1, 0, Ms("2026-11-26T03:15Z"), Ms("2026-11-28T03:00Z"), Ms("2026-11-25T02:30Z"), "hash-b"),
-            (1, 1, Ms("2026-11-28T03:15Z"), Ms("2026-11-28T14:00Z"), Ms("2026-11-27T02:30Z"), "hash-b"));
+            (0, 0, Ms("2026-11-25T10:15Z"), Ms("2026-11-26T03:00Z"), Ms("2026-11-22T10:15Z"), "hash-a"),
+            (1, 0, Ms("2026-11-26T03:15Z"), Ms("2026-11-28T03:00Z"), Ms("2026-11-23T03:15Z"), "hash-b"),
+            (1, 1, Ms("2026-11-28T03:15Z"), Ms("2026-11-28T14:00Z"), Ms("2026-11-25T03:15Z"), "hash-b"));
         plan.Segments.Select(s => s.BundlePropertiesJson).Should().Equal("""{"hash":"hash-a"}""", """{"hash":"hash-b"}""", """{"hash":"hash-b"}""");
         plan.Segments.Should().OnlyContain(s => s.Loops.Select(l => l.LoopId).SequenceEqual(new[] { "FIC-101", "LIC-201" }));
         plan.Segments.Should().OnlyContain(s => s.Targets == null || s.Targets.All(r => r.FromMs >= s.FirstMarkMs && r.ToMs <= s.LastMarkMs),
@@ -143,7 +143,7 @@ public sealed class BackfillRecalcChunkTests
         rig.Flink.JobStates["job-0"] = "FINISHED";
         (await rig.Monitor.TickAsync(Now.AddSeconds(30), Ct)).Should().Be(0, "the second chunk is still to run");
         rig.Flink.Submitted.Should().Equal((0, 0), (0, 1));
-        rig.Flink.Segments[1].ReadFromMs.Should().Be(Ms("2026-11-26T09:30Z"));
+        rig.Flink.Segments[1].ReadFromMs.Should().Be(Ms("2026-11-24T10:15Z"));
         rig.Published.Events.Select(e => e.State).Should().Equal("RECALCULATING");
         rig.Store.Invalidated.Should().BeEmpty();
         rig.Store.Closed.Should().BeEmpty();

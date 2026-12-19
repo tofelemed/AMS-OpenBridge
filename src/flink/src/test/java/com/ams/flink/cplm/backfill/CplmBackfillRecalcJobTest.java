@@ -66,9 +66,9 @@ public class CplmBackfillRecalcJobTest {
         // cplm-api's plan: FIC-101 runs under its LOOP bundle, the two others under none - two segments, two submissions
         GoldenDay.registerHistorian();
         List<String> bounded = new ArrayList<>(runJob(GoldenDay.args(RUN_A, Collections.singletonList(GoldenDay.FIC), true,
-                READ_FROM, FIRST_MARK, LAST_MARK, null)));
+                GoldenDay.RECALC_READ_FROM, FIRST_MARK, LAST_MARK, null)));
         bounded.addAll(runJob(GoldenDay.args(RUN_B, Arrays.asList(GoldenDay.PIC, GoldenDay.LIC), false,
-                READ_FROM, FIRST_MARK, LAST_MARK, null)));
+                GoldenDay.RECALC_READ_FROM, FIRST_MARK, LAST_MARK, null)));
 
         Map<String, ObjectNode> liveRows = byWindow(live, true);
         Map<String, ObjectNode> boundedRows = byWindow(bounded, false);
@@ -165,12 +165,12 @@ public class CplmBackfillRecalcJobTest {
         List<String> expected = new ArrayList<>();
         for (int i = 0; i < GoldenDay.PERSISTENCE + 2; i++) {
             long mark = READ_FROM + DAY + i * MARK;
-            // the history keeps max(3, persistenceWindows) = 3 families (the class packs say 3)
+            // CHG-421: the history keeps one entry per window for the persistence span ((P - 1) windows back), not 3 entries
             for (String kind : new String[]{"12h", "24h"}) {
-                expected.add(mark + "|" + kind + "|" + Math.min(i, 3) + "|" + (mark >= FIRST_MARK));
+                expected.add(mark + "|" + kind + "|" + i + "|" + (mark >= FIRST_MARK));
             }
         }
-        assertEquals("three warm-up marks feed the history (0, 1, 2 prior families), then the first mark sees all three", expected, steps);
+        assertEquals("three warm-up marks feed the history (0, 1, 2 prior windows), then the first mark sees all of them", expected, steps);
     }
 
     @Test

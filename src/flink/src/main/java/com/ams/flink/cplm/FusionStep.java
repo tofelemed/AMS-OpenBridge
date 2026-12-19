@@ -49,10 +49,10 @@ public final class FusionStep {
     }
 
     /**
-     * Fuses {@code longD} and applies persistence against {@code priorFamilies} (oldest first, this kind only; null =
-     * none; never changed). The next history adds the family as classified BEFORE the persistence cap - the capped
-     * confidence would stop a new family from ever reaching its second agreeing window - and keeps the newest
-     * {@code max(3, persistenceWindows)}.
+     * Fuses {@code longD} and applies persistence against {@code priorFamilies} (this kind only; null = none; never
+     * changed). The next history adds the family as classified BEFORE the persistence cap - the capped confidence would stop
+     * a new family from ever reaching its second agreeing window - with the window's interval, and keeps the entries of the
+     * persistence span ({@code max(3, persistenceWindows)} window sizes; CHG-421, PersistenceHistory).
      *
      * @param profile the profile to apply; null = {@link #profileFor} (the live job passes that)
      */
@@ -76,10 +76,10 @@ public final class FusionStep {
         com.ams.flink.cplm.structure.PairAttribution.apply(fused);           // CHG-270: one problem per pair
         com.ams.flink.cplm.structure.TypeAttribution.apply(fused);           // CHG-364: split range, the valve named
 
-        List<String> next = new ArrayList<>(prior);
-        next.add(elevatedFamily);
-        int keep = Math.max(3, p.persistenceWindows);
-        while (next.size() > keep) next.remove(0);
+        // CHG-421 (R02 15.1 / 15.5): one entry per window with its interval, kept for the persistence span; a re-fired window
+        // replaces its own entry, so duplicates and checkpoint replays add no vote
+        List<String> next = com.ams.flink.cplm.fusion.PersistenceHistory.next(prior, elevatedFamily,
+                fused.windowStartMs, fused.windowEndMs, Math.max(3, p.persistenceWindows));
         return new Outcome(fused, next);
     }
 

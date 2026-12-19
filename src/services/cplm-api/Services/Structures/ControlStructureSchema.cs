@@ -11,6 +11,8 @@ public static class ControlStructureSchema
     public const string Ddl = """
         ALTER TABLE cpm.loop_registry ADD COLUMN IF NOT EXISTS normal_mode VARCHAR(8)
             CONSTRAINT ck_loop_registry_normal_mode CHECK (normal_mode IN ('AUT', 'CAS', 'RCAS', 'MAN'));
+        -- CHG-420 (SME review R02 D10): the normal mode's required duty (RequiredDuties); NULL = not declared
+        ALTER TABLE cpm.loop_registry ADD COLUMN IF NOT EXISTS required_duty JSONB;
         CREATE TABLE IF NOT EXISTS cpm.control_structure (
             structure_id UUID PRIMARY KEY,
             kind         VARCHAR(16)  NOT NULL CHECK (kind IN ('CASCADE', 'RATIO', 'SPLIT_RANGE', 'OVERRIDE', 'FEEDFORWARD')),

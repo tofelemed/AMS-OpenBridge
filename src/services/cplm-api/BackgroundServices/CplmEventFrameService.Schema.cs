@@ -112,6 +112,9 @@ public sealed partial class CplmEventFrameService
                     ADD COLUMN IF NOT EXISTS cause_loop_id     TEXT,
                     ADD COLUMN IF NOT EXISTS affected_loop_ids TEXT[],
                     ADD COLUMN IF NOT EXISTS partner_loop_id   TEXT;
+                -- CHG-422 (80_cplm_loop_types_r02.sql / cpm-32 parity): the partner an open episode's finding moved to.
+                ALTER TABLE analytics.cplm_event_frames
+                    ADD COLUMN IF NOT EXISTS linked_loop_id    TEXT;
                 -- CHG-375: an index left INVALID by a failed concurrent build (cpm-30 under lock_timeout) is dropped and rebuilt;
                 -- IF NOT EXISTS alone would keep the invalid one for good
                 DO $$

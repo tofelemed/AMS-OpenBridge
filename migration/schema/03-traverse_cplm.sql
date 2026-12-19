@@ -1555,3 +1555,11 @@ END $$;
 ALTER TABLE cpm.loop_tag_map DROP CONSTRAINT IF EXISTS loop_tag_map_signal_role_check;
 ALTER TABLE cpm.loop_tag_map ADD CONSTRAINT loop_tag_map_signal_role_check CHECK (signal_role IN
     ('PV','SP','OP','VP','MODE','STATUS','QUALITY','UPSTREAM','UTILITY','WILD_FLOW','RATIO_SP','VP_B','SEL','FF','FF_ON'));
+
+-- Loop types SME review R02 workstream D (80_cplm_loop_types_r02.sql / cpm-32, CHG-420/422): the loop's required duty for its
+-- normal mode (NULL = not declared, no compliance verdict) and the partner an open episode's finding moved to. Both are also
+-- cplm-api's start-up schema (ControlStructureSchema.cs, CplmEventFrameService.Schema.cs).
+ALTER TABLE cpm.loop_registry
+    ADD COLUMN IF NOT EXISTS required_duty  jsonb;           -- CHG-420: {"kind":"ALWAYS"} / {"kind":"EXCEPT_MODES","exceptModes":[..]}
+ALTER TABLE analytics.cplm_event_frames
+    ADD COLUMN IF NOT EXISTS linked_loop_id text;            -- CHG-422: the partner the open episode's finding moved to

@@ -37,16 +37,16 @@ public sealed class BackfillRecalcPlannerTests
         w.FirstMarkMs.Should().Be(Ms("2026-11-27T07:15Z"), "the window ending 07:00 holds nothing of the backfill");
         w.LastMarkMs.Should().Be(Ms("2026-11-27T16:00Z"), "12:00 + 24 h is later than now floored");
         w.PersistenceWindows.Should().Be(3, "P is at least 3");
-        w.ReadFromMs.Should().Be(Ms("2026-11-26T06:30Z"), "07:15 - 24 h - 3 x 15 min");
+        w.ReadFromMs.Should().Be(Ms("2026-11-24T07:15Z"), "07:15 - 24 h - (3 - 1) x 24 h: CHG-421 disjoint persistence warm-up");
         w.HistorianOnly.Should().BeFalse();
 
         BackfillRecalcPlanner.Window(Ms("2026-11-27T07:00Z"), Ms("2026-11-27T12:00Z"), Ms("2026-11-27T16:05Z"), persistenceWindows: 5)
-            .ReadFromMs.Should().Be(Ms("2026-11-26T06:00Z"), "P = the loops' largest persistenceWindows when above 3");
+            .ReadFromMs.Should().Be(Ms("2026-11-22T07:15Z"), "P = the loops' largest persistenceWindows when above 3: 24 h + 4 x 24 h");
 
         var plan = BackfillRecalcPlanner.Plan(Info("2026-11-27T07:00Z", "2026-11-27T12:00Z", "2026-11-27T16:05Z"),
             new[] { Loop("FIC-101") }, 0, BackfillBundleHistory.None, Array.Empty<StoredGateWindow>());
         var s = plan.Segments.Should().ContainSingle().Subject;
-        (s.Index, s.FirstMarkMs, s.LastMarkMs, s.ReadFromMs).Should().Be((0, Ms("2026-11-27T07:15Z"), Ms("2026-11-27T16:00Z"), Ms("2026-11-26T06:30Z")));
+        (s.Index, s.FirstMarkMs, s.LastMarkMs, s.ReadFromMs).Should().Be((0, Ms("2026-11-27T07:15Z"), Ms("2026-11-27T16:00Z"), Ms("2026-11-24T07:15Z")));
         s.BundleHash.Should().BeNull("no bundle was ever deployed: the job takes no bundle arguments");
         s.BundlePropertiesJson.Should().BeNull();
         s.TargetCount.Should().Be(2 * 34, "07:15 .. 15:30 for 12 h and 24 h (4 h is never fused); 15:45 and 16:00 are left to the live job");
@@ -60,7 +60,7 @@ public sealed class BackfillRecalcPlannerTests
 
         w.FirstMarkMs.Should().Be(Ms("2026-11-26T20:15Z"));
         w.LastMarkMs.Should().Be(Ms("2026-11-27T21:00Z"));
-        w.ReadFromMs.Should().Be(Ms("2026-11-25T19:30Z"));
+        w.ReadFromMs.Should().Be(Ms("2026-11-23T20:15Z"));
     }
 
     [Fact]
@@ -111,10 +111,10 @@ public sealed class BackfillRecalcPlannerTests
 
         plan.FirstMarkMs.Should().Be(Ms("2026-11-25T10:15Z"));
         plan.LastMarkMs.Should().Be(Ms("2026-11-28T14:00Z"));
-        plan.ReadFromMs.Should().Be(Ms("2026-11-24T09:30Z"));
+        plan.ReadFromMs.Should().Be(Ms("2026-11-22T10:15Z"));
         // CHG-233 (3.4b): 75.75 h of marks, at most 48 h per job (Cplm:Backfill:MaxMarkHoursPerJob): two chunks, each warmed up
         plan.Segments.Select(s => (s.Index, s.Chunk, s.ReadFromMs)).Should().Equal(
-            (0, 0, Ms("2026-11-24T09:30Z")), (0, 1, Ms("2026-11-26T09:30Z")));
+            (0, 0, Ms("2026-11-22T10:15Z")), (0, 1, Ms("2026-11-24T10:15Z")));
         plan.Segments.Should().OnlyContain(s => s.Loops.Select(l => l.LoopId).SequenceEqual(new[] { "FIC-101", "FIC-102" }));
 
         var marks = new List<long>();
@@ -141,7 +141,7 @@ public sealed class BackfillRecalcPlannerTests
         (first.Index, first.FirstMarkMs, first.LastMarkMs, first.BundleHash).Should().Be((0, Ms("2026-11-25T10:15Z"), Ms("2026-11-26T03:00Z"), "hash-a"));
         (second.Index, second.FirstMarkMs, second.LastMarkMs, second.BundleHash).Should().Be((1, Ms("2026-11-26T03:15Z"), Ms("2026-11-28T14:00Z"), "hash-b"),
             "a window decides at its end: the first end at or after 03:07 is 03:15");
-        second.ReadFromMs.Should().Be(Ms("2026-11-25T02:30Z"), "each segment warms up before its own first mark");
+        second.ReadFromMs.Should().Be(Ms("2026-11-23T03:15Z"), "each segment warms up before its own first mark");
         first.BundlePropertiesJson.Should().Be("""{"hash":"hash-a"}""", "the deployed bundle's own layer values, as the live engine gets them");
         second.BundlePropertiesJson.Should().Be("""{"hash":"hash-b"}""");
         first.Loops.Select(l => l.LoopId).Should().Equal("FIC-101", "LIC-201");

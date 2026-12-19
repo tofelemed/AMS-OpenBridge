@@ -40,6 +40,9 @@ final class GoldenDay {
     static final int PERSISTENCE = 3;
     static final long FIRST_MARK = READ_FROM + DAY + PERSISTENCE * MARK;
     static final long LAST_MARK = FIRST_MARK + 5 * HOUR;
+    /** CHG-421: where cplm-api's plan reads from (BackfillRecalcPlanner.WarmupMs): the first mark's day plus (P - 1) days of
+     *  warm-up, so the disjoint persistence windows live saw are in the recalculated history too (data starts at READ_FROM). */
+    static final long RECALC_READ_FROM = FIRST_MARK - DAY - (PERSISTENCE - 1) * DAY;
     static final String FIC = "FIC-101", PIC = "PIC-202", LIC = "LIC-303", MISSING_PEER = "TIC-909";
     static final List<String> LOOPS = Arrays.asList(FIC, PIC, LIC);
     static final String FIC_PROFILE = "FLOW_FAST_SELF_REG";
