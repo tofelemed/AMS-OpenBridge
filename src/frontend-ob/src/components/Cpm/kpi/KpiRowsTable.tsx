@@ -78,7 +78,7 @@ export const KpiRowsTable: React.FC<{ rows: FleetKpiRow[]; kpi: FleetKpiKey; typ
   const showTyped = hasTypedRows(rows, typedOf);
   const measured = (r: FleetKpiRow) => (!measure ? decidingText(r) : limit ? decidingNumber(r) ?? decidingValue(r) : decidingValue(r));
   return (
-    <table className="cpm-table cpm-kpi-table" aria-label="Loops behind this KPI">
+    <table className={`cpm-table cpm-kpi-table${showPair || showTyped ? ' cpm-kpi-table--pair' : ''}`} aria-label="Loops behind this KPI">
       <thead>
         <tr>
           <th scope="col">Loop</th>

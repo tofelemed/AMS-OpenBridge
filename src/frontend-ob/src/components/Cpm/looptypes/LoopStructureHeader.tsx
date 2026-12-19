@@ -39,7 +39,10 @@ const Header: React.FC<{ loopId: string; onLoop: (loopId: string) => void }> = (
       {memberships.map(m => (
         <React.Fragment key={m.structure.structureId}>
           <RoleBadge kind={m.kind} role={m.role} waiting={m.waiting} />
-          {m.partners.map(p => <PartnerLink key={p.loopId} loopId={loopId} partnerId={p.loopId} onOpen={onLoop} />)}
+          {m.partners.map((p, i) => (
+            <PartnerLink key={p.loopId} loopId={loopId} partnerId={p.loopId} onOpen={onLoop}
+              prefix={i === 0 ? 'with' : ''} suffix={i < m.partners.length - 1 ? ',' : undefined} />
+          ))}
         </React.Fragment>
       ))}
       {cascade && c && (

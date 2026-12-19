@@ -24,3 +24,5 @@
 /* a labelled block in a detail panel (the Window Inspector): the label over a full-width bar or band, the rows' rhythm kept */
 .pe-panel-block { display: grid; gap: var(--traverse-space-1); padding-block: var(--traverse-space-2); min-width: 0; }
 .pe-panel-block .lt6-band__row { grid-template-columns: minmax(0, 1fr); gap: var(--traverse-space-1); }
+/* the state pill keeps its own width, as every other pill of the panel (a grid item would stretch it across the panel) */
+.pe-panel-block > .cpm-pill { justify-self: start; }

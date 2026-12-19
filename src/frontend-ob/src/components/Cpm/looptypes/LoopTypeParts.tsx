@@ -41,13 +41,13 @@ export function partnerHref(path: string, search: string, loopId: string, partne
 }
 
 /** The partner loop; a plain click switches this page to it through `onOpen` (the page's own loop switch). */
-export const PartnerLink: React.FC<{ loopId: string; partnerId: string; onOpen: (id: string) => void; prefix?: string }> = ({
-  loopId, partnerId, onOpen, prefix = 'with',
+export const PartnerLink: React.FC<{ loopId: string; partnerId: string; onOpen: (id: string) => void; prefix?: string; suffix?: string }> = ({
+  loopId, partnerId, onOpen, prefix = 'with', suffix,
 }) => {
   const loc = useLocation();
   return (
     <span className="lt6-partner">
-      {prefix}{' '}
+      {prefix && <>{prefix}{' '}</>}
       <Link
         className="lt-link" to={partnerHref(loc.pathname, loc.search, loopId, partnerId)} title={`Open ${partnerId} on this page`}
         onClick={e => {
@@ -58,6 +58,7 @@ export const PartnerLink: React.FC<{ loopId: string; partnerId: string; onOpen: 
       >
         {partnerId}
       </Link>
+      {suffix}
     </span>
   );
 };

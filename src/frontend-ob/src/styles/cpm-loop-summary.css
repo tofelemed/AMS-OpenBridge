@@ -105,6 +105,8 @@
 .cpm-kpi-table__links { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; }
 .cpm-kpi-table__links a { white-space: nowrap; }
 @media (min-width: 1280px) { .cpm-kpi-table__links { flex-wrap: nowrap; } }
+/* the Cascade / Structure columns take the room: the proof links wrap again so the table stays inside its card */
+@media (min-width: 1280px) { .cpm-kpi-table--pair .cpm-kpi-table__links { flex-wrap: wrap; } }
 @media (max-width: 900px) {
   .cpm-kpi-table thead { display: none; }
   .cpm-kpi-table, .cpm-kpi-table tbody, .cpm-kpi-table tr, .cpm-kpi-table td { display: block; width: 100%; }

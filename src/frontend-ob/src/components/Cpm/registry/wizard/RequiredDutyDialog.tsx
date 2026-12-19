@@ -48,7 +48,7 @@ export const RequiredDutyDialog: React.FC<{
           </ReasonedButton>
         </>
       )}>
-      <div className="cpm-reg-form-grid">
+      <div className="cpm-reg-form-grid cpm-reg-form-grid--two">
         <div className="cpm-field cpm-reg-field">
           <span className="cpm-title-row">
             <label className="ui-field__label" htmlFor={`${id}-kind`}>Required</label>
