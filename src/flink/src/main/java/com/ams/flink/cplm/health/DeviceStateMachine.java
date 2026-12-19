@@ -106,12 +106,14 @@ public final class DeviceStateMachine implements Serializable {
             rev.toMs = current.fromMs;
             rev.boundaryKind = "NEWER_STATE";
             rev.revision = ++revisions;
-            return Collections.singletonList(new Transition("REVISION", rev));
+            return revisionAtEventTime(rev);
         }
 
         HealthInterval next = build(o, nowMs);
-        // CHG-412 (T30): a copy that brings no newer verification (retained / redelivered) never refreshes freshness
-        if (current != null && o.verifiedAtMs > 0 && o.verifiedAtMs <= current.verifiedAtMs && sameStateIgnoringCollection(current, next)) {
+        // CHG-412 (T30, fail-closed): a message that brings no newer verification (retained / redelivered) never refreshes
+        // or improves the state; anything that may be worse - impact, completeness, the source's collection state, a
+        // diagnostic - always goes on
+        if (current != null && o.verifiedAtMs > 0 && o.verifiedAtMs <= current.verifiedAtMs && neverWorse(current, next, o.collectionState)) {
             return Collections.emptyList();
         }
         if (!o.stateComplete && current != null) {
@@ -149,6 +151,57 @@ public final class DeviceStateMachine implements Serializable {
         if (current == null || current.changeOnly || !"VERIFIED".equals(current.collectionState)) return Collections.emptyList();
         if (current.verifiedAtMs <= 0 || nowMs - current.verifiedAtMs <= freshnessWindowMs()) return Collections.emptyList();
         return boundaryTo("FRESHNESS_EXPIRED", "STALE", Math.max(staleFromMs(), current.fromMs));
+    }
+
+    /**
+     * CHG-412 (fail-closed): a revision is VERIFIED only while its verification was fresh at event time - the part after
+     * {@code verified + window} is written as STALE (same revision number, its own start), never as a fresh state.
+     */
+    private List<Transition> revisionAtEventTime(HealthInterval rev) {
+        long staleAt = rev.verifiedAtMs + freshnessWindowMs() + 1;
+        if (rev.changeOnly || !"VERIFIED".equals(rev.collectionState) || rev.verifiedAtMs <= 0
+                || rev.toMs == null || staleAt >= rev.toMs) {
+            return Collections.singletonList(new Transition("REVISION", rev));
+        }
+        long cut = Math.max(staleAt, rev.fromMs);
+        HealthInterval stale = rev.copy();
+        stale.fromMs = cut;
+        stale.collectionState = "STALE";
+        stale.measurementImpact = "UNKNOWN";
+        if (HealthInterval.NO_ACTIVE_DIAGNOSTIC.equals(stale.healthStateId)) stale.healthStateId = "LAST_KNOWN_STALE";
+        List<Transition> out = new ArrayList<>(2);
+        if (cut > rev.fromMs) {
+            HealthInterval fresh = rev.copy();
+            fresh.toMs = cut;
+            fresh.boundaryKind = "FRESHNESS_EXPIRED";
+            out.add(new Transition("REVISION", fresh));
+        }
+        out.add(new Transition("REVISION", stale));
+        return out;
+    }
+
+    /**
+     * CHG-412 (T30, fail-closed): the message says nothing worse than the current state - same flags, diagnostics,
+     * variables and comm mark; an impact that is unchanged or VALID; not incomplete where the state was complete; each
+     * diagnostic with unchanged flags and an unchanged or VALID impact; a source collection state that is VERIFIED or
+     * already the current one. Only such a message is dropped without a newer verification - a possible degrade goes on.
+     */
+    static boolean neverWorse(HealthInterval cur, HealthInterval next, String sourceCollection) {
+        if (!sameStateIgnoringCollection(cur, next)) return false;
+        if (impactMayBeWorse(cur.measurementImpact, next.measurementImpact)) return false;
+        if (cur.stateComplete && !next.stateComplete) return false;
+        if (cur.diagnostics.size() != next.diagnostics.size()) return false;
+        for (int k = 0; k < cur.diagnostics.size(); k++) {
+            HealthInterval.DiagnosticFlags a = cur.diagnostics.get(k), b = next.diagnostics.get(k);
+            if (!a.flags.equals(b.flags) || !a.affectedVariableIds.equals(b.affectedVariableIds)
+                    || impactMayBeWorse(a.measurementImpact, b.measurementImpact)) return false;
+        }
+        String src = sourceCollection == null ? "UNKNOWN" : sourceCollection;
+        return "VERIFIED".equals(src) || src.equals(cur.collectionState);
+    }
+
+    private static boolean impactMayBeWorse(String cur, String next) {
+        return !java.util.Objects.equals(cur, next) && !"VALID".equals(next);
     }
 
     /** CHG-412: the first instant the current verification is older than the window (age > window: R02 14.1 example). */

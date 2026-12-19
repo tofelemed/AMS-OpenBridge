@@ -287,4 +287,49 @@ public class DeviceStateMachineTest {
         assertEquals("prm-1", back.mappingVersion);
         assertEquals("50 (F): Sensor failure", back.diagnostics.get(0).describe());
     }
+
+    /** Review fix (fail-closed): without a newer verification a refresh is dropped, a message that may say anything worse goes on. */
+    @Test
+    public void t30_aSameVerificationMessageThatSaysAnythingWorseIsNotDroppedAsACopy() {
+        HealthObservation[] worse = {
+                snapshot(T0, T0, 1, 1, true, Collections.emptyList(), "STALE", "VALID"),      // the source says stale
+                snapshot(T0, T0, 1, 1, true, Collections.emptyList(), "VERIFIED", "UNKNOWN"), // impact no longer known
+                snapshot(T0, T0, 1, 1, false, Collections.emptyList(), "VERIFIED", "VALID")   // incomplete
+        };
+        for (HealthObservation w : worse) {
+            DeviceStateMachine m = new DeviceStateMachine(2 * MIN);
+            m.apply(snapshot(T0, T0, 1, 0, true, Collections.emptyList(), "VERIFIED", "VALID"), T0);
+            assertFalse(m.apply(w, T0 + SEC).isEmpty());
+            assertFalse("never left looking healthier than the evidence",
+                    "VERIFIED".equals(m.current().collectionState) && "VALID".equals(m.current().measurementImpact));
+        }
+        // a true copy is still dropped
+        DeviceStateMachine m = new DeviceStateMachine(2 * MIN);
+        m.apply(snapshot(T0, T0, 1, 0, true, Collections.emptyList(), "VERIFIED", "VALID"), T0);
+        assertTrue(m.apply(snapshot(T0, T0, 1, 1, true, Collections.emptyList(), "VERIFIED", "VALID"), T0 + SEC).isEmpty());
+    }
+
+    /** Review fix (fail-closed): a late correction is VERIFIED only while its verification was fresh, STALE after. */
+    @Test
+    public void h8_aRevisionTurnsStaleAtItsOwnExpiry() {
+        DeviceStateMachine m = new DeviceStateMachine(2 * MIN);
+        m.apply(snapshot(T0, T0, 1, 0, true, Collections.emptyList(), "VERIFIED", "VALID"), T0);
+        m.apply(snapshot(T0 + 10 * MIN, T0 + 10 * MIN, 1, 1, true, Arrays.asList("F"), "VERIFIED", "INVALID"), T0 + 10 * MIN);
+        HealthObservation corr = event(snapshot(T0 + MIN, T0 + MIN, 1, 2, true, Arrays.asList("F"), "VERIFIED", "INVALID"),
+                1, 2, "LATE_CORRECTION", "obs-" + (T0 + 10 * MIN) + "-1");
+        List<DeviceStateMachine.Transition> t = m.apply(corr, T0 + 11 * MIN);
+        long staleAt = T0 + MIN + m.freshnessWindowMs() + 1;
+        assertEquals(2, t.size());
+        assertEquals("REVISION", t.get(0).kind);
+        assertEquals("VERIFIED", t.get(0).interval.collectionState);
+        assertEquals(T0 + MIN, t.get(0).interval.fromMs);
+        assertEquals(Long.valueOf(staleAt), t.get(0).interval.toMs);
+        assertEquals("REVISION", t.get(1).kind);
+        assertEquals("STALE", t.get(1).interval.collectionState);
+        assertEquals("UNKNOWN", t.get(1).interval.measurementImpact);
+        assertEquals(staleAt, t.get(1).interval.fromMs);
+        assertEquals(Long.valueOf(T0 + 10 * MIN), t.get(1).interval.toMs);
+        assertEquals(t.get(0).interval.revision, t.get(1).interval.revision);
+        assertEquals("the live state is untouched", T0 + 10 * MIN, m.current().fromMs);
+    }
 }
