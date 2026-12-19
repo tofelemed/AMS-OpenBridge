@@ -149,18 +149,28 @@ public sealed class CpmAnalyticsController : ControllerBase
                 longWindows = LongWindows
             });
 
-        var sql = isLong ? Traverse.CplmApi.Data.KpiSql.Long : Traverse.CplmApi.Data.KpiSql.Short;
-
         await using var conn = await _dataSource.OpenConnectionAsync(ct);
-        var pgRows = (await conn.QueryAsync(sql, new { loopId, resolution, from, to, limit, before })).Cast<object>().ToList();
+        // CHG-429 (R02 H4 / 12.4): a short window overlapping the loop's not-usable PV time (F / invalid or C on the PV)
+        // is left out, in Postgres and in the historian part alike. No such time = the unchanged KpiSql.Short.
+        IReadOnlyList<Traverse.CplmApi.Data.PvMaskSpan> pvMask = Array.Empty<Traverse.CplmApi.Data.PvMaskSpan>();
+        if (!isLong)
+        {
+            var (lo, hi) = Traverse.CplmApi.Data.KpiReads.MaskRange(resolution, from, to, before);
+            pvMask = await Traverse.CplmApi.Data.PvHealthMask.LoadAsync(conn, loopId, lo, hi, floorAtStoredRows: !_history.Tiered, ct);
+        }
+        var (sql, param) = isLong
+            ? ((string, object))(Traverse.CplmApi.Data.KpiSql.Long, new { loopId, resolution, from, to, limit, before })
+            : Traverse.CplmApi.Data.KpiReads.ShortQuery(pvMask, loopId, resolution, from, to, before, limit);
+        var pgRows = (await conn.QueryAsync(sql, param)).Cast<object>().ToList();
         // CHG-102 Phase 3: a short page whose range reaches older than the Postgres hot window is completed
         // from the IoTDB KPI history (layout v2), same row shape, each row tagged `source`.
-        var tiered = await _history.ExtendKpisAsync(loopId, resolution, isLong, from, to, before, limit, pgRows, ct);
+        var tiered = await _history.ExtendKpisAsync(loopId, resolution, isLong, from, to, before, limit, pgRows, ct, pvMask);
         var rows = tiered.Rows;
         // Keyset cursor: rows are newest-first, so the oldest window_end on a full
         // page is the `before` value for the next page. Null when this page is the
         // end of the data (or the caller's range). Works across the Postgres/historian seam.
-        var nextBefore = Traverse.CplmApi.Data.KpiHistoryReader.NextBefore(rows, limit, "window_end");
+        // CHG-429: a page left short by skipped masked windows carries its own cursor.
+        var nextBefore = tiered.Cursor ?? Traverse.CplmApi.Data.KpiHistoryReader.NextBefore(rows, limit, "window_end");
         return Ok(new
         {
             loopId,

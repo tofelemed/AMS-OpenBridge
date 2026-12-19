@@ -3,8 +3,12 @@ using Traverse.CplmApi.Services;
 
 namespace Traverse.CplmApi.Data;
 
-/// <summary>Merged newest-first rows; <see cref="Degraded"/> = the historian part was asked for and failed.</summary>
-public sealed record TieredRows(List<object> Rows, bool Degraded, int HistorianCount);
+/// <summary>
+/// Merged newest-first rows; <see cref="Degraded"/> = the historian part was asked for and failed. <see cref="Cursor"/>
+/// (CHG-429) = the next page's <c>before</c> when the page came back short only because masked windows were skipped
+/// and the historian holds more; null = use the usual full-page cursor (<see cref="KpiHistoryReader.NextBefore"/>).
+/// </summary>
+public sealed record TieredRows(List<object> Rows, bool Degraded, int HistorianCount, DateTimeOffset? Cursor = null);
 
 /// <summary>
 /// CHG-102 Phase 3 — one API, tiered behind it (plan-iotdb-postgres.md §2.3). Postgres keeps the hot window
@@ -39,10 +43,19 @@ public sealed class KpiHistoryReader
     /// <summary>True when an older range can be served from the historian at all.</summary>
     public bool Tiered => _opts.Enabled && _opts.IsLayoutV2;
 
-    /// <summary>GET loops/{id}/kpis — extends the Postgres page (KpiSql.Short / KpiSql.Long rows).</summary>
+    /// <summary>At most this many historian reads per page while masked windows are skipped (CHG-429).</summary>
+    public const int MaxMaskedReads = 4;
+
+    /// <summary>
+    /// GET loops/{id}/kpis — extends the Postgres page (KpiSql.Short / KpiSql.Long rows). CHG-429: with
+    /// <paramref name="pvMask"/> (short reads of a loop with not-usable PV time) a historian window that overlaps a
+    /// masked span is skipped like the Postgres query skips it, and the page is refilled below the oldest point read
+    /// (at most <see cref="MaxMaskedReads"/> reads). The historian keeps no window_start: it is window_end minus the
+    /// kind's length. No mask = one read, exactly as before.
+    /// </summary>
     public async Task<TieredRows> ExtendKpisAsync(string loopId, string resolution, bool isLong,
         DateTimeOffset? from, DateTimeOffset? to, DateTimeOffset? before, int limit,
-        IReadOnlyList<object> pgRows, CancellationToken ct)
+        IReadOnlyList<object> pgRows, CancellationToken ct, IReadOnlyList<PvMaskSpan>? pvMask = null)
     {
         var rows = Tag(pgRows);
         var kind = isLong ? KpiResultKind.Long : KpiResultKind.Short;
@@ -55,12 +68,29 @@ public sealed class KpiHistoryReader
 
         var db = isLong ? _opts.KpiDatabase : _opts.ShortKpiDatabase;
         var device = $"{db}.{family}.{IotDbWriteClient.SafeNode(loopId)}";
-        var read = await _iotdb.ReadNewestAsync(device, KpiHistorianRows.Columns(kind), fromMs, edge,
-            limit - rows.Count, null, ct);
-        if (read.Degraded) return new(rows, true, 0);
-        foreach (var r in read.Rows)
-            rows.Add(isLong ? KpiHistorianRows.Long(r) : KpiHistorianRows.Short(r));
-        return new(rows, false, read.Rows.Count);
+        var masked = !isLong && pvMask is { Count: > 0 };
+        var length = PvHealthMask.WindowLength(resolution) ?? TimeSpan.Zero;
+        var added = 0;
+        for (var reads = 1; ; reads++)
+        {
+            var want = limit - rows.Count;
+            var read = await _iotdb.ReadNewestAsync(device, KpiHistorianRows.Columns(kind), fromMs, edge, want, null, ct);
+            if (read.Degraded) return new(rows, true, added);
+            foreach (var r in read.Rows)
+            {
+                var row = isLong ? KpiHistorianRows.Long(r) : KpiHistorianRows.Short(r);
+                if (masked && PvHealthMask.Covers(pvMask!, DateTimeOffset.FromUnixTimeMilliseconds(r.TimestampMs).UtcDateTime - length,
+                        DateTimeOffset.FromUnixTimeMilliseconds(r.TimestampMs).UtcDateTime))
+                    continue;
+                rows.Add(row);
+                added++;
+            }
+            // done: no mask, a full page, or the historian has nothing older in the range
+            if (!masked || rows.Count >= limit || read.Rows.Count < want) return new(rows, false, added);
+            edge = read.Rows.Min(r => r.TimestampMs);
+            if (fromMs is long f2 && edge <= f2) return new(rows, false, added);
+            if (reads >= MaxMaskedReads) return new(rows, false, added, DateTimeOffset.FromUnixTimeMilliseconds(edge.Value));
+        }
     }
 
     /// <summary>

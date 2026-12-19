@@ -55,7 +55,28 @@ public static class KpiSql
     """;
 
     /// <summary>G0–G4 short-feature rows (1m…60m).</summary>
-    public const string Short = """
+    public const string Short = ShortSelect + "\n" + ShortOrder;
+
+    /// <summary>
+    /// CHG-429 (R02 H4 / 12.4): <see cref="Short"/> without the windows that overlap the loop's not-usable PV time
+    /// (Data/PvHealthMask: F / invalid or C on the PV). Extra parameters @maskFrom / @maskTo (timestamptz[], one entry
+    /// per masked span, an open span ends at PvHealthMask.OpenEnd). Used only when the loop has masked spans, so every
+    /// other loop is served by the unchanged <see cref="Short"/>. The filter is applied before the LIMIT, so a page
+    /// stays full and the keyset cursor keeps working.
+    /// </summary>
+    public const string ShortMasked = ShortSelect + "\n" + ShortMaskFilter + "\n" + ShortOrder;
+
+    /// <summary>The window [window_start, window_end) overlaps no masked span; same rule as PvHealthMask.Covers.</summary>
+    public const string ShortMaskFilter = """
+      AND NOT EXISTS (SELECT 1 FROM unnest(@maskFrom::timestamptz[], @maskTo::timestamptz[]) AS m(f, t)
+                      WHERE CASE WHEN COALESCE(window_start, window_end) < window_end
+                                 THEN m.f < window_end AND m.t > window_start
+                                 ELSE m.f <= window_end AND m.t > window_end END)
+    """;
+
+    private const string ShortOrder = "ORDER BY window_end DESC NULLS LAST LIMIT @limit";
+
+    private const string ShortSelect = """
     SELECT window_start, window_end, sample_count, iae, ise, mae, rmse,
            good_error_pct, effort_ratio, travel_per_day, reversals_per_hour,
            auto_pct, completeness, created_at,
@@ -90,6 +111,5 @@ public static class KpiSql
       AND (@from::timestamptz IS NULL OR window_end >= @from::timestamptz)
       AND (@to::timestamptz   IS NULL OR window_end <= @to::timestamptz)
       AND (@before::timestamptz IS NULL OR window_end < @before::timestamptz)
-    ORDER BY window_end DESC NULLS LAST LIMIT @limit
     """;
 }
