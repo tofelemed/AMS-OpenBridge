@@ -1,11 +1,11 @@
 # Loop types H2: instrument health in the engine (design)
 
 Part of [loop-types-implementation-plan.md](loop-types-implementation-plan.md), section 4, Phase H2. Branch
-`feat/loop-types-h2` (from abfbe1ce = Phase 1 + Phase 2 + H1 + lab fixes). CHG-300..307 (308-309 reserved for lab fixes).
+`feat/loop-types-h2` (from abfbe1ce = Phase 1 + Phase 2 + H1 + lab fixes). CHG-300..307; CHG-308..309 = the System
+Response hook (section 9, built 19 Dec 2026 on `feat/loop-types-fix` after Phase 3).
 Status: **built 18 Dec 2026**, unit tests listed in [loop-types-release-notes.md](loop-types-release-notes.md) (H2
 section); database and end-to-end tests pending the lab. Backend only (Flink jar + cplm-api + SQL); the screens come in
-Phase 6. **System Response is not part of this phase** (Phase 3 is being rebuilt in another worktree): the hook is in
-section 9.
+Phase 6. System Response was not part of this phase; its hook was wired after Phase 3 (section 9).
 
 ## In plain words
 
@@ -164,13 +164,32 @@ recalculation of a window range with watch-only health compares equal to the sam
   `POST /instruments/reseed-engine` re-sends each device's last state from `cpm.instrument_state` in the PRM adapter's
   record shape (gateway flag SEED; the mirror skips it), plus the comm-loss row when the No comm mark is set.
 
-## 9. System Response hook (not built; after Phase 3)
+## 9. System Response hook (CHG-308 live, CHG-309 recalculation; built after Phase 3)
 
-System Response must not learn models from windows where the PV transmitter or the positioner was in F or C. The pieces
-are ready: `HealthFusion.choose(timeline, start, end).applied` gives the lanes for any event window;
-`HealthEffects.pvFails`, `positionerFails` and the lane's `functionCheck` share answer "may this event teach a model";
-`response/event/CaptureStateMachine.onHealthIneligible` exists. Wire it in the Phase 3 code once it lands (one call per
-captured event, WATCH = record only, as here). Listed in the release notes.
+An event captured while the loop's PV transmitter or one of its own valve positioners was failed (F) or in a function
+check (C: calibration, simulation) must never teach a model (G12). One rule, `response/ResponseHealthGate`, used by the
+live Response job and by the bounded replay (response recalculation):
+
+| Step | Rule |
+|---|---|
+| Health read | the loop's H2 timeline across the event - from its pre-support (120 s before the step) to its end, or to now while it is open - through `HealthFusion.choose(timeline, from, to)` (the switch at the span's end decides WATCH / ENFORCE) |
+| Blocks | in this order: `HealthEffects.pvFails` (PV transmitter F >= 50 %), the PV transmitter in F or C for >= 10 % (`MATERIAL_SHARE`), `positionerFails` (own positioner F >= 50 %), an own positioner in F or C for >= 10 %. Reason `PV_TRANSMITTER_FAILED:<device>`, `PV_TRANSMITTER_FUNCTION_CHECK:<device>`, `POSITIONER_FAILED:<device>`, `POSITIONER_FUNCTION_CHECK:<device>` |
+| Does not block | a fault under 10 % of the span (the short-fault note), S / M / stale / not checked, a cascade partner's devices (they limit, section 4), records written before H2 |
+| ENFORCE | the open event is censored HEALTH_INELIGIBLE (`CaptureStateMachine.onHealthIneligible` through `ResponseCapture.setHealthIneligible`) and no new event opens while a block lasts (the span a new event would use = pre-support + step dwell); the result names the reason in `health_exclusions`; it never becomes the holdout and gives no model |
+| WATCH (default) | capture and results exactly as without health; a result whose event would have been excluded carries `health_watch_note` = `WOULD_EXCLUDE:<reason>` |
+
+Live (CHG-308): the Response job reads `traverse.cpa.context.instrument-health.v1` from the beginning at every start (the
+compacted topic, as Fusion does) with the new consumer group `<response group>-health-in`, keyed by loop and joined to
+the samples in the operator `cplm-response-capture-evaluate` (now a two-input operator, `ResponseHealthProcess`, wrapping
+the same per-loop step; new keyed map state `responseHealth`, one entry per lane interval, dropped after the 26 h horizon).
+The Response job is always resubmitted without state, so the operator change needs nothing at the swap.
+
+Recalculation (CHG-309): `RecalcResponse.replay` takes the loop's `HealthHistory` timeline (the one the recalculated Long and
+Fusion windows already use, CHG-306) and `BoundedResponseReplay.withHealth` applies the same rule per sample.
+
+Proof (`ResponseHealthGateTest`): no health, healthy devices under ENFORCE, a 10 s fault under ENFORCE and WATCH (note
+removed) all give the frozen Phase 3 standalone digests (results and evidence); ENFORCE with a 200 s function check inside
+one event censors exactly that event, and the replay decides the same events the same way.
 
 ## 10. Savepoint compatibility
 

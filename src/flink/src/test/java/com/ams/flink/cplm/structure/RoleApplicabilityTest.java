@@ -92,9 +92,10 @@ public class RoleApplicabilityTest {
         assertEquals(Rule.WHILE_CLOSED, RoleApplicability.rule("CASCADE", "MASTER", Check.CONTROL_ERROR));
         assertEquals(Rule.WHILE_CLOSED, RoleApplicability.rule("CASCADE", "MASTER", Check.OSCILLATION));
         assertEquals(Rule.AS_TODAY, RoleApplicability.rule("CASCADE", "MASTER", Check.SP_BEHAVIOUR));
-        // the slave: its SP is the master's output; valve and effort while the SP is quiet
+        // the slave: its SP is the master's output; valve shape while it controls (closed or SP quiet, CHG-274), effort
+        // while the SP is quiet
         assertEquals(Rule.OFF, RoleApplicability.rule("CASCADE", "SLAVE", Check.SP_BEHAVIOUR));
-        assertEquals(Rule.WHILE_SP_QUIET, RoleApplicability.rule("CASCADE", "SLAVE", Check.VALVE_SHAPE));
+        assertEquals(Rule.WHILE_CLOSED_OR_SP_QUIET, RoleApplicability.rule("CASCADE", "SLAVE", Check.VALVE_SHAPE));
         assertEquals(Rule.WHILE_SP_QUIET, RoleApplicability.rule("CASCADE", "SLAVE", Check.EFFORT));
         assertEquals(Rule.AS_TODAY, RoleApplicability.rule("CASCADE", "SLAVE", Check.CONTROL_ERROR));
         assertEquals(Rule.AS_TODAY, RoleApplicability.rule("CASCADE", "SLAVE", Check.OSCILLATION));

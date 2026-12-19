@@ -18,8 +18,8 @@ import com.ams.flink.cplm.structure.RoleApplicability.Rule;
  *   <li>{@link #exclude}: a loop its cascade state does not let be judged (a master waiting for its slave, a bypassed
  *       slave, a block not controlling) is EXCLUDED_&lt;reason&gt; instead of "not in automatic" - after the data-quality
  *       exclusions, before G1</li>
- *   <li>{@link #restrict}: families the role switches OFF, or whose periods (while closed, while the SP is quiet) do not
- *       cover the window, cannot be selected</li>
+ *   <li>{@link #restrict}: families the role switches OFF, or whose periods (while closed, while the SP is quiet, while
+ *       the slave controls - closed or SP quiet, CHG-274) do not cover the window, cannot be selected</li>
  *   <li>{@link #finish}: the role's checks are published as NOT_APPLICABLE (never passed or failed); a master's control
  *       error is re-judged on the closed periods only; the declared normal mode is flagged when it was not kept</li>
  * </ol>
@@ -143,8 +143,19 @@ public final class RoleVerdict {
             case OFF: return "NOT_APPLICABLE_FOR_ROLE";
             case WHILE_CLOSED: return p.closedShare >= RoleDefaults.MASK_FULL_SHARE ? null : "ROLE_MASK_CASCADE_NOT_CLOSED";
             case WHILE_SP_QUIET: return p.spQuietShare >= RoleDefaults.MASK_FULL_SHARE ? null : "ROLE_MASK_SP_NOT_QUIET";
+            case WHILE_CLOSED_OR_SP_QUIET:                            // CHG-274; a pre-CHG-274 record reads as before
+                if (valveMaskShare(p) >= RoleDefaults.MASK_FULL_SHARE) return null;
+                return Double.isFinite(p.slaveValveMaskShare) ? "ROLE_MASK_NOT_CLOSED_OR_SP_QUIET" : "ROLE_MASK_SP_NOT_QUIET";
             default: return null;
         }
+    }
+
+    /**
+     * CHG-274: the share a slave's valve shape is judged on - closed or SP quiet; a long record written before CHG-274 has
+     * no such share and keeps the old rule (SP quiet).
+     */
+    public static double valveMaskShare(PairAssessment p) {
+        return Double.isFinite(p.slaveValveMaskShare) ? p.slaveValveMaskShare : p.spQuietShare;
     }
 
     static void flag(CplmGateResult r, String f) {

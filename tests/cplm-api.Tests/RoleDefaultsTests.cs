@@ -68,6 +68,8 @@ public sealed class RoleDefaultsTests
         var slave = RoleDefaults.Roles["CASCADE/SLAVE"];
         slave.NormalModeDefault.Should().Be("CAS");
         slave.Checks["SP_BEHAVIOUR"].Should().Be("OFF");
+        slave.Checks["VALVE_SHAPE"].Should().Be("WHILE_CLOSED_OR_SP_QUIET");   // CHG-274
+        slave.Checks["EFFORT"].Should().Be("WHILE_SP_QUIET");
     }
 
     [Fact]
@@ -89,6 +91,7 @@ public sealed class RoleDefaultsTests
     [InlineData("speed_ratio_good", 4.0)]
     [InlineData("speed_ratio_preferred", 10.0)]
     [InlineData("speed_ratio_poor_max", 3.0)]
+    [InlineData("master_swing_min_pp", 10.0)]
     public void Pair_thresholds_carry_the_design_values(string name, double expected) =>
         RoleDefaults.PairThresholds[name].Should().Be(expected);
 

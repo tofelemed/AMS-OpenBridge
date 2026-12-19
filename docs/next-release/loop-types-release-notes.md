@@ -14,7 +14,7 @@ and `prod_decision.md` entries at release time.
 | 3 | Swap cplm-api and ingestion-service (PRM adapter); nothing subscribes to PRM until step 6 | Phase 1, H1 |
 | 4 | **Bulk re-publish evidence for all loops**, so typed links, `cplm.loop.structure` and the B3 value reach the engine at once | Phase 1 |
 | 5 | Swap the Flink jar: stop the Long and Fusion jobs **with a savepoint**, start them from it (no state change needs a fresh start) | Phase 2 |
-| 5b | Same jar swap: resubmit the System Response job **without state** (as always for that job); it now has two new operators (`cplm-response-partner-fanout`, `cplm-response-cascade-pair`). Long / Fusion still restore from their savepoints (POJO evolution of `Membership`) | Phase 3 |
+| 5b | Same jar swap: resubmit the System Response job **without state** (as always for that job); it now has two new operators (`cplm-response-partner-fanout`, `cplm-response-cascade-pair`) and (CHG-308) reads the instrument-health context topic with the new consumer group `<response group>-health-in` (source `cplm-response-health-source`). Long / Fusion still restore from their savepoints (POJO evolution of `Membership`) | Phase 3, CHG-308 |
 | 6 | PRM subscription, see "H1 at the plant" below | H1 |
 | 7 | Import the Instrumental device export: dry run, read the counts, then apply (Admin / SuperAdmin) | H1 |
 | 8 | After a cascade is confirmed, re-publish that pair's evidence (both loops), so the structure and the engineering ranges reach the fan-out and the Long job together | Phase 2 |
@@ -37,10 +37,12 @@ and `prod_decision.md` entries at release time.
 | Mode words | RCAS counts as automatic; TRK, PRD, O/S as not automatic. No effect at Marun until a mode code maps to them |
 | Cascade state (P2) | For a confirmed cascade only: the slave's mode decides closed / open; compound CENTUM modes by O/S > IMAN > TRK > MAN > AUT > CAS > PRD > RCAS > ROUT; master partner data older than 30 s = unknown (no pair claim) |
 | Role exclusions (P2) | A cascade member not judged for > 30 % of a window is EXCLUDED_WAITING_FOR_SLAVE / EXCLUDED_BYPASSED / EXCLUDED_NOT_CONTROLLING (not "in manual"); these count as "not judged" everywhere |
-| Role checks (P2) | Master: valve (G7-G9, G14) and effort (G4) N/A; control error (G3) on closed periods; oscillation only when closed >= 90 %. Slave: set point (G2) N/A; valve shape and effort only when its SP is quiet >= 90 % |
+| Role checks (P2) | Master: valve (G7-G9, G14) and effort (G4) N/A; control error (G3) on closed periods; oscillation only when closed >= 90 %. Slave: set point (G2) N/A; effort only when its SP is quiet >= 90 %; valve shape (CHG-274) while it controls - cascade closed or SP quiet - >= 90 % (a closed cascade's slave SP is almost never quiet: lab 0.7 %) |
+| Master swing (CHG-275) | A slave's limit time and follow error while the master's output swings (a cycle in the slave's period band, >= 10 pp peak to peak) are the master's: they no longer make "slave limited / not following"; limit time during the swing >= 5 % of the closed time = MASTER_TUNING_OR_DISTURBANCE counted on the master. New threshold `master_swing_min_pp` = 10 (23 pair values) |
+| Response and instrument health (CHG-308 / 309) | WATCH (default): System Response unchanged; a result whose event ran while the PV transmitter or the loop's own positioner was F or C for >= 10 % of it carries `health_watch_note` (WOULD_EXCLUDE:...). ENFORCE: such an event is censored HEALTH_INELIGIBLE, names the device in `health_exclusions`, teaches no model and is no holdout; no event opens while it lasts. A partner's devices never block. Same in response recalculation |
 | Normal mode (P2) | A loop with a declared normal mode publishes `normal_mode` / `normal_mode_pct` and the note NOT_IN_NORMAL_MODE; G1 unchanged |
 | One problem per pair (P2) | The pair's problem is counted on one loop; the other shows EXCLUDED_COUNTED_ON_PARTNER (own diagnosis kept); a clear counted loop gets DETECTED_<label> at the lowest band |
-| Pair thresholds (P2) | 22 values in `contracts/loop-roles/v1.json` (read-only, GET /api/v1/cpm/structures/role-defaults); not Gate Configuration properties, so the catalogue hash does not move |
+| Pair thresholds (P2) | 22 values (23 with CHG-275) in `contracts/loop-roles/v1.json` (read-only, GET /api/v1/cpm/structures/role-defaults); not Gate Configuration properties, so the catalogue hash does not move |
 | Standalone loops (P2) | Byte-identical results (verdicts, gates, hashes, run ids); proven by the frozen Long and Fusion digests and the parity test |
 | Cascade response (P3) | Confirmed cascade members only: the master's response is modelled against the slave set point (its own OP, path SLAVE_SP_TO_PV) and captured only while the cascade is closed (censor CASCADE_NOT_CLOSED when it opens); the slave is also captured in CAS / RCAS and a set-point step there is CASCADE_SP_STEP; every such event carries a `cascade` object with both loops' modes at start and end |
 | Speed ratio (P3) | From the two response models (outer / inner effective time); NOT_RESOLVABLE when a model is faster than 3 sample intervals (lower bound recorded); stored per pair in `analytics.cascade_response_pair` (RESPONSE retention, newest per structure kept) and put on both members' structure envelope; the Long job uses it when resolved, else the Phase 2 integral-time proxy with the model state shown |
@@ -70,7 +72,9 @@ and `prod_decision.md` entries at release time.
 | CHG-271 | 2 | Cascade partners added to the peer fan-out (G13 peers unchanged) | Flink jar |
 | CHG-272 | 2 | Role defaults contract `contracts/loop-roles/v1.json` + read-only endpoint `GET /api/v1/cpm/structures/role-defaults` | Flink jar, cplm-api |
 | CHG-273 | 2 | Lab fix: a cascade window with no slave samples read dominant state CLOSED; now UNKNOWN (`PairTimeline.dominant`) | Flink jar |
-| CHG-274..279 | 2 | Reserved for lab fixes | - |
+| CHG-274 | 2 (lab fix) | A closed cascade's slave valve shape is judged while it controls (closed or SP quiet), not only on a quiet SP; mask `WHILE_CLOSED_OR_SP_QUIET`, `slave_valve_mask_share`; test plant's sticking slave valve now sticks (stick-slip, VP lags OP) | Flink jar, cplm-api (embedded contract) |
+| CHG-275 | 2 (lab fix) | Master swing: slave limit time / follow error during the master's output swing count toward master tuning (rule 7b), not "slave limited" (rule 5); `master_swing_min_pp` | Flink jar, cplm-api (embedded contract) |
+| CHG-276..279 | 2 | Reserved for lab fixes | - |
 | CHG-290 | 3 | Response capture by cascade role: partner fan-out and partner track, master captured only while closed against the slave SP (path SLAVE_SP_TO_PV, censor CASCADE_NOT_CLOSED), slave captured in CAS / RCAS (CASCADE_SP_STEP), estimator legality for the master path | Flink jar |
 | CHG-291 | 3 | `cascade` object on cascade response events: role, partner, both modes and cascade state at start and end, closed share | Flink jar |
 | CHG-292 | 3 | Pair stage: inner model first, then outer; model-based speed ratio with the not-resolvable rule; pair record `CASCADE_PAIR_RESPONSE` on the response results topic | Flink jar |
@@ -221,7 +225,8 @@ design section 9). No new Kafka topic, Flink job or consumer group.
 | CHG-305 | `cplm.loop.binding` v2 from `cpm.instrument_link` (device = tag key, kind, partner devices of a cascade, the switch timeline); old `signal_device_binding_history` rows copied once, old POST = 410, old table read-only history (owner O-6); `POST /instruments/republish-bindings` | cplm-api, SQL |
 | CHG-306 | The same health in backfill recalculation, historical replay, evidence reconstruction and on-demand evaluation (device intervals read from the context topic) | Flink jar |
 | CHG-307 | `POST /instruments/reseed-engine`: re-sends each device's last state from `cpm.instrument_state` after a fresh start of the Instrument Context job | cplm-api |
-| CHG-308..309 | Reserved for lab fixes | - |
+| CHG-308 | System Response hook (H2 design section 9), live: health context joined to the Response job; ENFORCE censors HEALTH_INELIGIBLE + `health_exclusions`, WATCH `health_watch_note` | Flink jar |
+| CHG-309 | The same in response recalculation (`RecalcResponse` / `BoundedResponseReplay` with the loop's `HealthHistory` timeline) | Flink jar |
 
 ### H2 at the plant
 
@@ -275,9 +280,7 @@ Flink through Docker Maven (`maven:3.9-eclipse-temurin-11`, `-Dtest=<list>`), do
 
 ### After Phase 3 (System Response)
 
-Wire the health hook into the rebuilt System Response (design section 9): events captured while the PV transmitter or the
-positioner is in F or C must not teach a model (`HealthFusion.choose(...).applied`, `HealthEffects.pvFails` /
-`positionerFails` / the function-check share; `CaptureStateMachine.onHealthIneligible`). WATCH = record only.
+Built: CHG-308 / CHG-309, see "Lab fixes after Phase 2 and H2" below and H2 design section 9.
 
 ## Phase 6A screens (CHG-310..329)
 
@@ -369,6 +372,48 @@ run was killed by the out-of-memory killer while in them.
   pair assessment shows `speed_ratio_basis: MODEL`
 - Load: Response job state per cascade member (`PartnerTrack` <= 64 samples) and the extra peer copy per member sample
 
+## Lab fixes after Phase 2 and H2 (CHG-274, CHG-275, CHG-308, CHG-309)
+
+Built 19 Dec 2026 on `feat/loop-types-fix` (from a94e7eab). Images: Flink jar, cplm-api (embedded contract copy only). No
+SQL, no new topic; one new consumer group `<response group>-health-in` (CHG-308). Standalone loops unchanged (proofs below).
+
+| CHG | Lab finding (18 Dec) | Fix |
+|---|---|---|
+| CHG-274 | Sticking slave valve gave NO_PAIR_PROBLEM: the slave shape check ran only while the slave SP was quiet >= 90 %, and a closed cascade's slave SP is quiet 0.7 % of the time; the test plant's valve model also never let VP lag OP by more than its band | Slave valve shape (G7-G9, G14 and cause rule 3) judged while the slave controls - cascade closed or SP quiet >= 90 % (`WHILE_CLOSED_OR_SP_QUIET`, `slave_valve_mask_share`); effort keeps the SP-quiet mask; a long record from before keeps the old rule. Test plant: two-parameter stick-slip (`stiction(..., jump=)`; `cascade-slave-sticky` = sticks 8 %, jumps 3 %: VP lags OP > 5 pp ~1/3 of the time) |
+| CHG-275 | Badly tuned master gave SLAVE_LIMITED_OR_NOT_FOLLOWING (its swing held the slave at a limit 14 % of the time; rule 5 comes before rule 7) | `MasterSwing`: the master output (= slave SP) cycles in the slave's period band and moves >= `master_swing_min_pp` (10 pp) over one cycle; limit time and follow error during the swing are not the slave's (rule 5 reads only the rest, `follow_outside_calm_share`); limit time during the swing >= 5 % of closed = MASTER_TUNING_OR_DISTURBANCE (rule 7b). New pair fields `slave_limited_swing_share`, `master_swing_period_s`, `master_swing_share` |
+| CHG-308 / 309 | (H2 design section 9, waiting for Phase 3) | `ResponseHealthGate` in the live Response job (health context joined, `ResponseHealthProcess`) and in response recalculation (`BoundedResponseReplay.withHealth`, `RecalcResponse.replay(..., health, ...)`) |
+
+### Tests (build machine, 19 Dec 2026, targeted, Docker Maven `-Dtest=<list>`, dotnet `--filter`)
+
+| Run | Result |
+|---|---|
+| Structure / fusion batch: CascadeLabScenariosTest 4 (new), CauseRulesTest 5 (+1), PairEvaluatorTest 9, CascadeFusionTest 9 (+1), RoleApplicabilityTest 5, PairAttributionTest 5, CascadeStateTest 6, PairModelSpeedRatioTest 4, H2StructureHealthTest 5, LoopTypesPhase2ParityTest 4, H2WatchParityTest 3, LongMarkCalculatorTest 2 (frozen Long digest), FusionStepTest 2 (frozen Fusion digest) | 63 run, 1 failure: a test expectation (mask share 0.9997, not 1.0: the first instant has no partner sample yet); fixed, see the rerun |
+| ResponseHealthGateTest (new) | 5 run, 4 pass (no health, healthy ENFORCE, WATCH with the note removed and a 10 s fault under ENFORCE all equal the frozen Phase 3 standalone digests - results and evidence; the judge unit test). 1 failure in the test: it compared one record byte for byte including the wall-clock `fit_ms`; now compared by the digest that drops it, see the rerun |
+| Response / recalculation batch + rerun: CascadeLabScenariosTest 4, LoopTypesPhase3ParityTest 2 (frozen Phase 3 digests through the refactored one-input operator and the replay), CascadeResponseLiveTest 4, CplmResponseAnalysisJobTest 6, ResponseCaptureModesTest 9, ResponseCaptureEvaluatorTest 15, ResponseCaptureTuningTest 7, CaptureStateMachineTest 6, G12ResultTest 3, LoopTypesPhase3StateTest 5, EventGuardsCaptureTest 11, CensoredStepReopenTest 2, CplmBackfillRecalcJobTest 9 | 83 run, 0 failures |
+| ResponseHealthGateTest rerun of the failed method (`enforcedFunctionCheckCensorsTheEventAndTheReplayAgrees`) | 1 run, 0 failures (ENFORCE with a 200 s function check: exactly the event over it censored HEALTH_INELIGIBLE with `PV_TRANSMITTER_FUNCTION_CHECK:TT-1`, no watch note, the event before it unchanged, the replay decides the same events) |
+| Test plant offline (`python -m unittest test_lt_plant`) | 9 run, OK (new: the sticky slave valve lags its output > 5 pp for > 10 % of 30 min; the old model never did - max 3.9 pp) |
+| cplm-api `RoleDefaultsTests` | 19 passed (new `master_swing_min_pp` value, slave VALVE_SHAPE rule, byte-identical embedded copy). Three endpoint tests had been failing since Phase 3 (the test host did not register `CascadePairStore`); the host now registers it |
+
+Red first: on the Phase 2 rules the same scenarios gave slave shape NOT_EVALUATED (SP quiet 0 %) and, for the lab's
+master (PB 5, Ti 25: an 80 s swing, no master PV period in the TIC band), SLAVE_LIMITED_OR_NOT_FOLLOWING (limited 21 %,
+not following 90 %) - recorded with the diagnostic run of the same simulator before the rule change. After: shape
+evaluated (mask 1.0), MASTER_TUNING_OR_DISTURBANCE counted on the master (lab master and a slow 400 s master), the slave
+at its limit stays SLAVE_LIMITED_OR_NOT_FOLLOWING, the healthy pair is never blamed on the slave.
+
+### Left for the lab (CHG-274 / 275 / 308)
+
+- Re-run `cascade-slave-sticky` and `cascade-master-tuning` (`loop-types-test-plant.md`): expect SLAVE_VALVE (VP does not
+  follow) and MASTER_TUNING_OR_DISTURBANCE counted on the master; `cascade-slave-at-limit` still SLAVE_LIMITED.
+- A sticking slave valve WITHOUT a positioner reading: the shape check now runs in a closed cascade, but on the Java copy
+  of the test plant the standalone shape engine found no shape (NO_SHAPE: the slave's cycle is not regular enough at a
+  5 s grid while the master moves its SP). Such a pair stays NOT_DECIDED; for the SME: is a VP-less sticking inner valve
+  expected to be found?
+- Response + health: link a PV device of a lab loop, set it to C (calibration) during a set-point step: WATCH gives
+  `health_watch_note`, ENFORCE (one lab unit) gives HEALTH_INELIGIBLE with `health_exclusions`; the consumer group
+  `<response group>-health-in` appears; Response job resubmitted without state.
+- Owner questions: (1) master swing uses the slave's period band and 10 pp - right threshold? (2) the response model
+  block uses the 10 % material share of F or C over the event (a shorter fault is only the H2 short-fault note).
+
 ## Phase 5: ratio, split range, override, feedforward (CHG-355..366)
 
 Design: [loop-types-phase5-design.md](loop-types-phase5-design.md). Images: Flink jar, cplm-api, ingestion-service. SQL:
@@ -382,7 +427,7 @@ and tested on the lab test plant's simulated signals; the plant names are mapped
 | Step | Detail |
 |---|---|
 | SQL | `cpm-31-member-signal-roles.sql` before the cplm-api swap (PRE_SWAP, idempotent): replaces the `cpm.loop_tag_map` role CHECK with one that adds WILD_FLOW, RATIO_SP, VP_B, SEL, FF, FF_ON. cplm-api also widens it at start-up when it can. Rollback: `cpm-31-member-signal-roles.rollback.sql` (deletes tag rows with the six roles, restores the nine-role CHECK) |
-| Images | Swap ingestion-service and cplm-api; Flink jar: Long / Fusion from the savepoint (POJO evolution of `Membership`), Response **without state** (new state `responseTypeContext`, `responseSideHoldout`) |
+| Images | Swap ingestion-service and cplm-api; Flink jar: Long / Fusion from the savepoint (POJO evolution of `Membership`), Response **without state** (new state `responseTypeContext`, `responseSideHoldout`; with the lab fixes also `responseHealth` and the second input, CHG-308) |
 | Without signals | Nothing changes: no `param_roles` entry = the leaves still dead-letter as UNKNOWN_PARAMETER; unconfirmed / signal-less structures are judged as today |
 | Go-live, per signal | 1. DCS engineer names the leaves. 2. Add them to the data source `param_roles` (e.g. `{"<valve B leaf>":"vp_b","<selected leaf>":"sel","<FF leaf>":"ff"}`). 3. Declare the tag on the judged loop in the Loop Registry (role VP_B / SEL / FF / FF_ON / WILD_FLOW / RATIO_SP). 4. Create the structure with its settings, check readiness, confirm. 5. Re-publish the members' evidence |
 | Check | `GET /api/v1/cpm/structures/{id}/readiness` says ready; the next Long window of the judged loop has `structure.signal_state` OK; standalone and cascade results unchanged |

@@ -96,6 +96,11 @@ public final class G12Result implements Serializable {
      */
     public ObjectNode structure;
     public List<String> healthExclusions = new ArrayList<>();
+    /**
+     * CHG-308: under the WATCH switch, what instrument health WOULD have done to this event ("WOULD_EXCLUDE:" + reason,
+     * ResponseHealthGate); null otherwise - and then absent from the JSON, so a result without it is unchanged.
+     */
+    public String healthWatchNote;
     public String methodRunId = "", bundleHash = "legacy", datasetHash = "", purpose = "LIVE", analysisRunId = "";
     public int contextRevision, resultRevision = 1;
     public String sourceCommit = "", jarSha256 = "", contractVersion = "v1";
@@ -153,6 +158,7 @@ public final class G12Result implements Serializable {
         if (structure != null) n.set("structure", structure);
         ArrayNode hx = n.putArray("health_exclusions");
         for (String h : healthExclusions) hx.add(h);
+        if (healthWatchNote != null) n.put("health_watch_note", healthWatchNote);
         n.put("method_run_id", methodRunId);
         n.put("bundle_hash", bundleHash);
         n.put("dataset_hash", datasetHash);
@@ -201,6 +207,7 @@ public final class G12Result implements Serializable {
             if (n.path("cascade").isObject()) g.cascade = (ObjectNode) n.get("cascade");
             if (n.path("structure").isObject()) g.structure = (ObjectNode) n.get("structure");
             for (JsonNode h : n.path("health_exclusions")) g.healthExclusions.add(h.asText());
+            if (n.path("health_watch_note").isTextual()) g.healthWatchNote = n.get("health_watch_note").asText();
             g.methodRunId = n.path("method_run_id").asText("");
             g.bundleHash = n.path("bundle_hash").asText("legacy");
             g.datasetHash = n.path("dataset_hash").asText("");

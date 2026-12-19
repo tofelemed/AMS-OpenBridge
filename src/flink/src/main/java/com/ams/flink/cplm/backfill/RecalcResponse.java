@@ -103,7 +103,15 @@ public final class RecalcResponse {
      */
     public static Counts replay(RecalcPlan plan, String loopId, List<CplmNormalizedSample> warmup, List<CplmNormalizedSample> samples,
                                 CplmLoopDynamicsProfile profile, Consumer<String> sink, Seen seen) {
-        BoundedResponseReplay replay = new BoundedResponseReplay(plan.responseConfig, CplmBackfillRecalcJob.PURPOSE, plan.analysisRunId);
+        return replay(plan, loopId, warmup, samples, profile, null, sink, seen);
+    }
+
+    /** CHG-309: as above with the loop's instrument health ({@code health} null = none), read as the live Response job reads it. */
+    public static Counts replay(RecalcPlan plan, String loopId, List<CplmNormalizedSample> warmup, List<CplmNormalizedSample> samples,
+                                CplmLoopDynamicsProfile profile, com.ams.flink.cplm.health.HealthTimeline health,
+                                Consumer<String> sink, Seen seen) {
+        BoundedResponseReplay replay = new BoundedResponseReplay(plan.responseConfig, CplmBackfillRecalcJob.PURPOSE, plan.analysisRunId)
+                .withHealth(health);
         if (plan.gapGiven) replay.evaluateOnly(new Selection(plan));         // an event it leaves out is captured, never fitted
         int sent = 0, closed = 0;
         for (List<CplmNormalizedSample> part : java.util.Arrays.asList(warmup, samples)) {

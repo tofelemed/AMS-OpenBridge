@@ -13,8 +13,8 @@ import java.util.List;
 /**
  * CHG-268 (loop types Phase 2, item 2.5): the pair measures - cascade closed share, link check, slave follows, speed
  * ratio, slave limited, who leads - plus the evidence the cause rules read (each loop's cycle period, the slave cycling
- * on its own, the slave's valve position against its output, the slave's valve shape while its SP is quiet, each
- * loop's measurement validity).
+ * on its own, the slave's valve position against its output, the slave's valve shape while it controls, each
+ * loop's measurement validity; CHG-275: the slave's limit time while the master swings, see {@link MasterSwing}).
  *
  * Everything is computed from the two loops' samples, the structure's scales and each loop's CLASS-DEFAULT profile
  * (CplmDynamicsParameterSetSupport.resolveDefault from the loop id, type and asset the samples carry) - never from the
@@ -57,13 +57,23 @@ public final class PairMeasures {
         a.slaveBadShare = badShare(t.slave);
 
         List<Integer> closed = new ArrayList<>();
-        for (int i = 0; i < t.size(); i++) if (t.state[i] == CascadeState.CLOSED) closed.add(i);
+        int controlling = 0;
+        for (int i = 0; i < t.size(); i++) {
+            if (t.state[i] == CascadeState.CLOSED) closed.add(i);
+            if (t.state[i] == CascadeState.CLOSED || t.spQuiet[i]) controlling++;
+        }
+        // CHG-274: the slave's valve shape is judged while it controls - closed (its SP moves with the master, as usual for
+        // an inner flow loop) or on a quiet SP; the SP-quiet mask alone never held for a closed cascade (lab: 0.7 %)
+        a.slaveValveMaskShare = t.size() == 0 ? 0 : (double) controlling / t.size();
         double tsSec = SignalMath.inferSamplePeriodSec(t.slave);
         link(a, t, sc, closed);
-        follow(a, t, closed, tsSec);
-        limited(a, t, sc, closed);
         speedRatio(a, t, sc);
         cycles(a, t, masterDefault, slaveDefault, tsSec);
+        // CHG-275: while the master swings, the slave's limit time is the master's (tuning), and so is its follow error (its
+        // SP moves faster and further than a follow band can judge): the slave's own evidence (rule 5) reads the rest
+        boolean[] swing = MasterSwing.swinging(a, t, sc, closed, slaveDefault);
+        limited(a, t, sc, closed, swing);
+        follow(a, t, closed, tsSec, swing);
         vp(a, t, sc, closed, slaveDefault);
         a.slaveShapeState = "NOT_EVALUATED";                      // evaluated on demand by the cause rules (rule 3)
     }
@@ -97,11 +107,18 @@ public final class PairMeasures {
         a.linkState = a.linkMismatchShare > RoleDefaults.LINK_MISMATCH_MAX_SHARE ? "CHECK_LINK_OR_SCALING" : "OK";
     }
 
-    static void follow(PairAssessment a, PairTimeline t, List<Integer> closed, double tsSec) {
+    static void follow(PairAssessment a, PairTimeline t, List<Integer> closed, double tsSec, boolean[] swing) {
         if (!(t.slaveSpan > 0) || closed.size() < RoleDefaults.MIN_PAIR_SAMPLES) return;
         double band = RoleDefaults.FOLLOW_BAND_PCT_OF_SPAN / 100.0 * t.slaveSpan;
-        int out = 0;
-        for (int i : closed) if (Math.abs(t.slave.get(i).sp - t.slave.get(i).pv) > band) out++;
+        int out = 0, calm = 0, calmOut = 0;
+        for (int i : closed) {
+            boolean outside = Math.abs(t.slave.get(i).sp - t.slave.get(i).pv) > band;
+            if (outside) out++;
+            if (swing[i]) continue;                                   // CHG-275: the master's swing, not the slave's following
+            calm++;
+            if (outside) calmOut++;
+        }
+        if (calm >= RoleDefaults.MIN_PAIR_SAMPLES) a.followOutsideCalmShare = (double) calmOut / calm;
         a.followOutsideShare = (double) out / closed.size();
         a.followState = a.followOutsideShare > RoleDefaults.FOLLOW_OUTSIDE_MAX_SHARE ? "NOT_FOLLOWING" : "FOLLOWS";
         if (tsSec > 0) {
@@ -115,22 +132,39 @@ public final class PairMeasures {
         }
     }
 
-    static void limited(PairAssessment a, PairTimeline t, Scale sc, List<Integer> closed) {
+    /**
+     * The share of closed instants at a limit (slave output, or master output = slave SP, within the tolerance of a range
+     * end). CHG-275: "slave limited" (cause rule 5) counts only the limit time while the master is NOT swinging; the
+     * rest is {@link PairAssessment#slaveLimitedSwingShare} and goes to master tuning (rule 7). With no master swing the
+     * figures are the Phase 2 ones.
+     */
+    static void limited(PairAssessment a, PairTimeline t, Scale sc, List<Integer> closed, boolean[] swing) {
         if (closed.size() < RoleDefaults.MIN_PAIR_SAMPLES) return;
-        double tol = RoleDefaults.LIMIT_TOLERANCE_PP;
-        int at = 0;
+        int at = 0, atSwing = 0;
         for (int i : closed) {
-            double s = pct(t.slave.get(i).op, sc.slaveOpLow, sc.slaveOpHigh);
-            boolean lim = s <= tol || s >= 100 - tol;
-            CplmNormalizedSample m = t.masterAt[i];
-            if (m != null) {
-                double mp = pct(m.op, sc.masterOpLow, sc.masterOpHigh);
-                lim |= mp <= tol || mp >= 100 - tol;
-            }
-            if (lim) at++;
+            if (!atLimit(t, sc, i)) continue;
+            at++;
+            if (swing[i]) atSwing++;
         }
+        int swinging = 0;
+        for (int i : closed) if (swing[i]) swinging++;
+        a.masterSwingShare = (double) swinging / closed.size();
         a.slaveLimitedShare = (double) at / closed.size();
-        a.slaveLimited = a.slaveLimitedShare >= RoleDefaults.SLAVE_LIMITED_MIN_SHARE;
+        a.slaveLimitedSwingShare = (double) atSwing / closed.size();
+        a.slaveLimited = (double) (at - atSwing) / closed.size() >= RoleDefaults.SLAVE_LIMITED_MIN_SHARE;
+    }
+
+    /** The slave output, or the master output (= the slave SP), within {@link RoleDefaults#LIMIT_TOLERANCE_PP} of a range end. */
+    static boolean atLimit(PairTimeline t, Scale sc, int i) {
+        double tol = RoleDefaults.LIMIT_TOLERANCE_PP;
+        double s = pct(t.slave.get(i).op, sc.slaveOpLow, sc.slaveOpHigh);
+        boolean lim = s <= tol || s >= 100 - tol;
+        CplmNormalizedSample m = t.masterAt[i];
+        if (m != null) {
+            double mp = pct(m.op, sc.masterOpLow, sc.masterOpHigh);
+            lim |= mp <= tol || mp >= 100 - tol;
+        }
+        return lim;
     }
 
     /**
@@ -221,12 +255,13 @@ public final class PairMeasures {
     }
 
     /**
-     * Rule 3's shape evidence, on demand (it runs a whole standalone evaluation): only when the slave's SP was quiet for
-     * the mask share - the slave's window judged as a standalone loop under its class-default profile selects a
-     * final-element family (stiction / geometry) at a band (DETECTED or stronger).
+     * Rule 3's shape evidence, on demand (it runs a whole standalone evaluation): only when the slave controlled for the
+     * mask share - CHG-274: closed or on a quiet SP (before: SP quiet only, which a closed cascade never reaches) - the
+     * slave's window judged as a standalone loop under its class-default profile selects a final-element family
+     * (stiction / geometry) at a band (DETECTED or stronger).
      */
     public static boolean slaveShape(PairAssessment a, PairTimeline t, CplmLoopDynamicsProfile sd, long start, long end, String kind) {
-        if (a.spQuietShare < RoleDefaults.MASK_FULL_SHARE || t.slave.size() < RoleDefaults.MIN_PAIR_SAMPLES || sd == null) {
+        if (RoleVerdict.valveMaskShare(a) < RoleDefaults.MASK_FULL_SHARE || t.slave.size() < RoleDefaults.MIN_PAIR_SAMPLES || sd == null) {
             a.slaveShapeState = "NOT_EVALUATED";
             return false;
         }

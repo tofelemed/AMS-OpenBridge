@@ -108,6 +108,7 @@ public class CascadeFusionTest {
         assertEquals("NOT_APPLICABLE", q.gate2Status);
         assertEquals("a slave keeps G14 (it has a valve)", fuse(stiction()).gate14Status, q.gate14Status);
 
+        // a record written before CHG-274 (no valve mask share): the old rule, SP quiet only
         CplmLongDiagnosticsResult moving = stiction();
         moving.cascade = cascade("SLAVE");
         moving.cascade.spQuietShare = 0.5;
@@ -115,6 +116,28 @@ public class CascadeFusionTest {
         assertFalse(valve(m));
         assertTrue(m.familyDisqualifiers.contains("stiction:ROLE_MASK_SP_NOT_QUIET"));
         assertEquals("NOT_APPLICABLE", m.gate7Status);
+    }
+
+    /** CHG-274: in a closed cascade the slave's SP moves with the master; its valve shape is judged while it controls. */
+    @Test
+    public void aClosedCascadeSlavesValveIsJudgedWhileItControls() {
+        CplmLongDiagnosticsResult closed = stiction();
+        closed.cascade = cascade("SLAVE");
+        closed.cascade.spQuietShare = 0.007;                       // the lab: SP quiet 0.7 % of a closed window
+        closed.cascade.slaveValveMaskShare = 1.0;                  // closed the whole window
+        CplmGateResult c = fuse(closed);
+        assertTrue("closed: the valve check runs: " + c.diagnosis, valve(c));
+        assertFalse(c.familyDisqualifiers.contains("stiction:ROLE_MASK_NOT_CLOSED_OR_SP_QUIET"));
+        assertEquals("effort keeps the SP-quiet mask", "NOT_APPLICABLE", c.gate4Status);
+
+        CplmLongDiagnosticsResult open = stiction();
+        open.cascade = cascade("SLAVE");
+        open.cascade.spQuietShare = 0.5;
+        open.cascade.slaveValveMaskShare = 0.6;                    // neither closed nor quiet for 40 % of the window
+        CplmGateResult o = fuse(open);
+        assertFalse(valve(o));
+        assertTrue(o.familyDisqualifiers.contains("stiction:ROLE_MASK_NOT_CLOSED_OR_SP_QUIET"));
+        assertEquals("NOT_APPLICABLE", o.gate7Status);
     }
 
     @Test

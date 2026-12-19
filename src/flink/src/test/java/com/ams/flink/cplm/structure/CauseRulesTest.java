@@ -115,6 +115,61 @@ public class CauseRulesTest {
         assertEquals(M, a.affectedLoopId);
     }
 
+    /**
+     * CHG-275 (lab 18 Dec: a badly tuned master read "slave limited"): limit time during the master's swing is the master's.
+     * The measures leave it out of {@code slaveLimited} and put it in {@code slaveLimitedSwingShare}; rule 7 takes it.
+     */
+    @Test
+    public void limitTimeDuringTheMastersSwingCountsTowardMasterTuning() {
+        PairAssessment a = everything();
+        a.masterBadShare = 0;
+        a.slaveVpState = "VP_FOLLOWS";
+        a.slaveCyclesAlone = "FALSE";
+        a.speedRatioState = "GOOD";
+        a.slaveLimited = false;                       // the limit time is all during the swing
+        a.slaveLimitedShare = 0.14;
+        a.slaveLimitedSwingShare = 0.14;
+        a.masterSwingShare = 0.9;
+        a.masterSwingPeriodS = 80;                    // the lab: an 80 s swing, below the TIC band (no master period)
+        a.masterPeriodS = Double.NaN;
+        a.slavePeriodS = 80;
+        a.followState = "NOT_FOLLOWING";              // the slave cannot chase the swing ...
+        a.followOutsideCalmShare = 0.02;              // ... but follows when the master is calm
+        decide(a, false);
+        assertEquals(Cause.MASTER_TUNING_OR_DISTURBANCE, Cause.valueOf(a.cause));
+        assertEquals(M, a.countedOnLoopId);
+        assertEquals(S, a.affectedLoopId);
+        assertTrue(a.causeReason, a.causeReason.contains("swings (period 80 s)"));
+
+        // the slave does not follow even when the master is calm: its own problem (rule 5)
+        a.followOutsideCalmShare = 0.4;
+        a.cause = null;
+        assertEquals(Cause.SLAVE_LIMITED_OR_NOT_FOLLOWING, Cause.valueOf(decide(a, false).cause));
+
+        // limit time outside the swing stays the slave's (rule 5 before rule 7)
+        a = everything();
+        a.masterBadShare = 0;
+        a.slaveVpState = "VP_FOLLOWS";
+        a.slaveCyclesAlone = "FALSE";
+        a.speedRatioState = "GOOD";
+        a.slaveLimited = true;
+        a.slaveLimitedSwingShare = 0.14;
+        a.masterSwingShare = 0.3;
+        assertEquals(Cause.SLAVE_LIMITED_OR_NOT_FOLLOWING, Cause.valueOf(decide(a, false).cause));
+
+        // a swing share under the limited threshold is not master tuning by itself
+        a = everything();
+        a.masterBadShare = 0;
+        a.slaveVpState = "VP_FOLLOWS";
+        a.slaveCyclesAlone = "FALSE";
+        a.speedRatioState = "GOOD";
+        a.slaveLimited = false;
+        a.slaveLimitedSwingShare = 0.01;
+        a.masterSwingShare = 0.5;
+        a.slavePeriodS = Double.NaN;
+        assertEquals(Cause.NOT_DECIDED, Cause.valueOf(decide(a, false).cause));
+    }
+
     @Test
     public void aHealthyClosedPairHasNoPairProblem() {
         PairAssessment a = new PairAssessment();
