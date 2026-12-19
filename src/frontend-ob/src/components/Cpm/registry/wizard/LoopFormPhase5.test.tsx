@@ -50,6 +50,9 @@ vi.mock('../../../../hooks/useLoopTypes', () => {
 vi.mock('../../../../hooks/useLoopTypeSettings', () => ({
   useRequiredDuty: () => ({ data: undefined, isSuccess: false, isError: true }),
   useSetRequiredDuty: () => ({ mutate: () => undefined, isPending: false }),
+  // CHG-428: the loop class beside it
+  useLoopClass: () => ({ data: undefined, isSuccess: false, isError: true }),
+  useSetLoopClass: () => ({ mutate: () => undefined, isPending: false }),
 }));
 vi.mock('../../../../hooks/useCpm', () => ({
   useCpmRegistryContract: () => ({ data: undefined }),

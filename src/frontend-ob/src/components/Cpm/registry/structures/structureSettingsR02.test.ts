@@ -98,9 +98,20 @@ describe('cascade link settings (R02 L2)', () => {
     expect(settingsProblems('CASCADE', { linkBias: 'a', linkRateLimit: '0' })).toEqual([
       ['linkBias', 'The link bias must be a number'], ['linkRateLimit', 'The link rate limit must be a number above 0'],
     ]);
-    // a stored cascade's levels (no field this round) survive a Change
+    // a stored cascade's levels survive a Change
     expect(settingsOf('CASCADE', draftSettingsOf('CASCADE', { cascadeLevels: 3, linkBias: 1 }))).toEqual({ linkBias: 1, cascadeLevels: 3 });
     expect(settingLabel('linkRateLimit')).toBe('Link rate limit (per s)');
     expect(settingText('ratioBasis', 'MOLAR')).toBe('Molar');
+  });
+
+  it('CHG-428: checks the cascade levels (whole number 2 to 6, empty = not declared) and shows them on the Settings card', () => {
+    const msg = 'The cascade levels must be a whole number from 2 to 6';
+    for (const bad of ['1', '7', '2.5', 'x']) expect(settingsProblems('CASCADE', { cascadeLevels: bad })).toEqual([['cascadeLevels', msg]]);
+    expect(settingsProblems('CASCADE', { cascadeLevels: '6' })).toEqual([]);
+    expect(settingsOf('CASCADE', { cascadeLevels: '' })).toBeNull();
+    expect(settingsOf('CASCADE', { cascadeLevels: '4' })).toEqual({ cascadeLevels: 4 });
+    expect(storedSettings('CASCADE', { cascadeLevels: 3 })).toEqual([['cascadeLevels', 3]]);
+    expect(settingLabel('cascadeLevels')).toBe('Cascade levels');
+    expect(settingText('cascadeLevels', 3)).toBe('3');
   });
 });

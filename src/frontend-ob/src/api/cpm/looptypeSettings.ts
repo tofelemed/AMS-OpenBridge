@@ -7,6 +7,9 @@
  * - CHG-436..438 structure settings (cplm-api StructureSettings / StructureSettingsReader, R02 B; CASCADE link settings R02 L2):
  *   the value types of the new keys (they ride in the structure's `parameters`).
  * - CHG-439 instrument freshness (cplm-api CHG-412): the fields the instrument list adds to a device's state.
+ * - CHG-428 loop class (cplm-api CHG-415, LoopClasses.cs): GET / PUT /loops/{loopId}/loop-class. The measurement kind and the
+ *   operation class; DIRECT / CONTINUOUS = not declared (GET answers them when nothing is). Reading needs analytics.view, setting
+ *   cpm.manage; an unknown loop is 404.
  */
 import { apiJson } from '../apiFetch';
 import { CPM_BASE } from './base';
@@ -29,6 +32,22 @@ export const getRequiredDuty = (loopId: string) => apiJson<RequiredDuty>(dutyUrl
 
 export const setRequiredDuty = ({ loopId, req }: { loopId: string; req: RequiredDutyRequest }) =>
   apiJson<RequiredDuty>(dutyUrl(loopId), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req) });
+
+/** CHG-428: the measurement kinds and operation classes cplm-api accepts (the first of each is the default). */
+export const MEASUREMENT_KINDS = ['DIRECT', 'VOTED_2OO3', 'MEDIAN_SELECTED', 'COMPENSATED'] as const;
+export const OPERATION_CLASSES = ['CONTINUOUS', 'BATCH_RECIPE'] as const;
+
+/** CHG-428: GET / PUT answer, always the effective words. */
+export interface LoopClass { loopId: string; measurementKind: string; operationClass: string }
+/** CHG-428: PUT body; the default word (or blank) clears that half. */
+export interface LoopClassRequest { measurementKind: string | null; operationClass: string | null }
+
+const classUrl = (loopId: string) => `${CPM_BASE}/loops/${encodeURIComponent(loopId)}/loop-class`;
+
+export const getLoopClass = (loopId: string) => apiJson<LoopClass>(classUrl(loopId));
+
+export const setLoopClass = ({ loopId, req }: { loopId: string; req: LoopClassRequest }) =>
+  apiJson<LoopClass>(classUrl(loopId), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req) });
 
 /** CHG-437: one valve of a split range's list (used instead of the valve A / B points). */
 export interface SplitBranch { name: string; closedAt: number; openAt: number; available?: boolean }

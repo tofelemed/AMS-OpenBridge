@@ -7,6 +7,7 @@
  * CHG-436..438 (loop types R02, screens UI-2): the R02 keys (structureSettingsR02.ts): the ratio's bias, basis, conversion or
  * densities, set point limits and reverse flow; a split range's valve available, valve position branch and list of valves (held
  * apart from the text keys, `branches`); a cascade's link bias and link rate limit. Words go upper case, yes / no as true / false.
+ * CHG-428 (loop types R02 18): a cascade's levels is a field now (it was only kept through a Change).
  */
 import type { StructureKind, StructureSettingsValues } from '../../../../api/cpm/structures';
 import {
@@ -17,17 +18,15 @@ export type SettingsDraft = Partial<Record<string, string>>;
 
 /** The known keys per kind, in the order the form shows them (the contract's order). */
 export const SETTING_KEYS: Record<StructureKind, string[]> = {
-  CASCADE: ['linkBias', 'linkRateLimit'],
+  CASCADE: ['linkBias', 'linkRateLimit', 'cascadeLevels'],   // CHG-428: cascadeLevels
   RATIO: ['ratio', 'ratioLowWildFlow', 'ratioBias', 'ratioBasis', 'ratioConversion', 'wildDensity', 'controlledDensity', 'ratioSpLow', 'ratioSpHigh', 'reverseFlow'],
   SPLIT_RANGE: ['aClosedAt', 'aOpenAt', 'bClosedAt', 'bOpenAt', 'splitDeadBand', 'aAvailable', 'bAvailable', 'vpBranch'],
   OVERRIDE: ['selector'],
   FEEDFORWARD: [],
 };
 
-/** CHG-438: keys the form does not show but keeps through a Change (a cascade's levels: a multi-stage cascade is not supported
- * yet, no field this round). */
-const KEPT: Partial<Record<StructureKind, string[]>> = { CASCADE: ['cascadeLevels'] };
-const formKeys = (kind: StructureKind): string[] => [...(SETTING_KEYS[kind] ?? []), ...(KEPT[kind] ?? [])];
+// CHG-428: no hidden kept keys any more (a cascade's levels has its field)
+const formKeys = (kind: StructureKind): string[] => SETTING_KEYS[kind] ?? [];
 
 /** The four split points: all are needed before a split range can be confirmed (readiness says so; saving does not need them). */
 export const SPLIT_POINTS = ['aClosedAt', 'aOpenAt', 'bClosedAt', 'bOpenAt'];

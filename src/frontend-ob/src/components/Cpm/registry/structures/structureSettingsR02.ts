@@ -7,6 +7,7 @@
  *   (unique names of 1 to 8 letters, digits or _, closed and fully open points 0..100 and not equal, available yes / no) used
  *   instead of the A / B points, never both (the form offers one at a time).
  * - CASCADE (R02 L2, engine CplmLoopStructureParser): link bias any number; link rate limit above 0 (per second).
+ *   CHG-428 (R02 18): cascade levels a whole number from 2 to 6 (empty = 2 levels, not declared).
  * A problem keyed '_save' has no field of its own (an empty required point of a listed valve): it is said beside Save only.
  */
 import type { SplitBranch } from '../../../../api/cpm/looptypeSettings';
@@ -19,6 +20,9 @@ export interface BranchDraft { name: string; closedAt: string; openAt: string; a
 
 export const MIN_BRANCHES = 2;
 export const MAX_BRANCHES = 8;
+/** CHG-428: a cascade's levels (cplm-api StructureSettings.Min/MaxCascadeLevels). */
+export const MIN_LEVELS = 2;
+export const MAX_LEVELS = 6;
 
 /** The words a setting may take (stored upper case). */
 export const WORD_CHOICES: Record<string, string[]> = {
@@ -56,6 +60,9 @@ export function ratioProblems(s: SettingsText, out: Problem[]): void {
 export function cascadeProblems(s: SettingsText, out: Problem[]): void {
   if (bad(num(s.linkBias), () => true)) out.push(['linkBias', 'The link bias must be a number']);
   if (bad(num(s.linkRateLimit), v => v > 0)) out.push(['linkRateLimit', 'The link rate limit must be a number above 0']);
+  // CHG-428: as cplm-api StructureSettingsReader
+  if (bad(num(s.cascadeLevels), v => Number.isInteger(v) && v >= MIN_LEVELS && v <= MAX_LEVELS))
+    out.push(['cascadeLevels', `The cascade levels must be a whole number from ${MIN_LEVELS} to ${MAX_LEVELS}`]);
 }
 
 /** The problems of a list of valves, keyed `branches.<i>.<field>` (or 'branches' / '_save'). */

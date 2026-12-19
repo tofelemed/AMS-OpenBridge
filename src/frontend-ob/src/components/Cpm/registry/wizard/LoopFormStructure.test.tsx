@@ -43,6 +43,9 @@ vi.mock('../../../../hooks/useLoopTypes', () => {
 vi.mock('../../../../hooks/useLoopTypeSettings', () => ({
   useRequiredDuty: () => ({ data: { loopId: 'TIC20601', kind: 'EXCEPT_MODES', exceptModes: ['AUT'] }, isSuccess: true, isError: false }),
   useSetRequiredDuty: () => ({ mutate: () => undefined, isPending: false }),
+  // CHG-428: the loop class beside it
+  useLoopClass: () => ({ data: { loopId: 'TIC20601', measurementKind: 'VOTED_2OO3', operationClass: 'CONTINUOUS' }, isSuccess: true, isError: false }),
+  useSetLoopClass: () => ({ mutate: () => undefined, isPending: false }),
 }));
 vi.mock('../../../../hooks/useCpm', () => ({
   useCpmRegistryContract: () => ({ data: undefined }),
@@ -86,6 +89,12 @@ describe('loop form Structure tab', () => {
     expect((screen.getByRole('checkbox', { name: 'Automatic' }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Normal mode required' })).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog', { name: 'Normal mode required' })).toBeNull();
+    // CHG-428: Loop class beside it, changed in its centred dialog
+    expect(screen.getByText('Voted measurement (2 of 3)')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Change' })[1]);
+    expect((screen.getByRole('combobox', { name: 'Measurement' }) as HTMLSelectElement).value).toBe('VOTED_2OO3');
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Loop class' })).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Loop class' })).toBeNull();
     expect(screen.getByText('Single loop')).toBeTruthy();
     expect(screen.getByText(/Earlier setting:/)).toBeTruthy();
   });
