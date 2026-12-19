@@ -1,6 +1,7 @@
 package com.ams.flink.cplm.fusion;
 
 import com.ams.flink.cplm.health.HealthEffects;
+import com.ams.flink.cplm.health.HealthMask;
 import com.ams.flink.cplm.health.HealthTimeline;
 import com.ams.flink.cplm.health.LaneShare;
 import com.ams.flink.cplm.health.LoopHealthContextRecord;
@@ -41,6 +42,23 @@ public final class HealthLanes implements Serializable {
     public long windowEndMs;
     /** lane -> its share of the window under each state (only when {@link #windowed}). */
     public Map<String, LaneShare> shares = new TreeMap<>();
+    /**
+     * CHG-410 (R02 12.3): true for the watch-only reading that is applied anyway - only the used PV's lane, so unusable
+     * (F / BAD) or simulated (C) PV time is excluded while every other health effect stays watch-only.
+     */
+    public boolean mandatory;
+    /**
+     * CHG-414: the timeline the window was read from, kept for span and interval queries ({@link #shareOver},
+     * {@link #mask}) inside the same step; transient (never serialized, absent after a chained copy - then the window
+     * reading answers).
+     */
+    public transient HealthTimeline timeline;
+    /**
+     * CHG-410: the used PV's masked intervals over the window ({@link HealthMask#toJson}), computed when the window is
+     * read so the published JSON never depends on whether the transient timeline survived a copy; null = no PV lane.
+     */
+    public String pvMaskJson;
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     public HealthLanes() {}
 
@@ -53,7 +71,42 @@ public final class HealthLanes implements Serializable {
         h.windowStartMs = start;
         h.windowEndMs = end;
         h.shares.putAll(t.shares(start, end));
+        h.timeline = t;
+        if (HealthEffects.pvLane(h) != null) h.pvMaskJson = t.mask("PV", start, end).toJson(JSON.createObjectNode()).toString();
         return h;
+    }
+
+    /**
+     * CHG-410 (R02 12.3, H4/H10): the part of a watch-only reading that is applied anyway - the used PV's lane, when that
+     * PV was invalid (F / BAD) or in a function check / simulation (C) in the window; null when it was not.
+     */
+    public static HealthLanes mandatory(HealthLanes w) {
+        if (w == null || !w.windowed || !HealthEffects.pvExcluded(w)) return null;
+        HealthLanes h = new HealthLanes();
+        h.windowed = true;
+        h.mandatory = true;
+        h.windowStartMs = w.windowStartMs;
+        h.windowEndMs = w.windowEndMs;
+        h.shares.put("PV", w.share("PV"));
+        LoopHealthContextRecord pv = w.roles().get("PV");
+        if (pv != null) h.byRole.put("PV", pv);
+        h.timeline = w.timeline;
+        h.pvMaskJson = w.pvMaskJson;
+        return h;
+    }
+
+    /** CHG-414: a lane over [start, end) - from the timeline when held, else the window reading. */
+    public LaneShare shareOver(String lane, long start, long end) {
+        if (timeline != null && end > start && (start != windowStartMs || end != windowEndMs)) {
+            return timeline.shares(start, end).get(lane);
+        }
+        return share(lane);
+    }
+
+    /** CHG-414: the unusable intervals of a lane over [start, end) ({@link HealthMask#unknown} without a timeline). */
+    public HealthMask mask(String lane, long start, long end) {
+        if (timeline == null || lane == null) return HealthMask.unknown(lane, start, end);
+        return timeline.mask(lane, start, end);
     }
 
     public Map<String, LaneShare> laneShares() {
@@ -85,7 +138,7 @@ public final class HealthLanes implements Serializable {
 
     /** The measurement itself is under a fault affecting it: the window cannot be diagnosed. */
     public boolean pvIneligible() {
-        if (windowed) return HealthEffects.pvFails(this);
+        if (windowed) return HealthEffects.pvExcluded(this);
         LoopHealthContextRecord pv = pv();
         return pv != null && pv.isIneligible();
     }
@@ -142,6 +195,16 @@ public final class HealthLanes implements Serializable {
             ObjectNode lanes = n.putObject("lanes");
             for (Map.Entry<String, LaneShare> e : laneShares().entrySet()) e.getValue().toJson(lanes.putObject(e.getKey()));
             com.ams.flink.cplm.health.HealthEffects.writeEffects(n, this);
+            // CHG-410..414: applied in watch-only (used PV unusable), the PV's masked intervals, simulation coverage (D11)
+            if (mandatory) n.put("mandatory", true);
+            if (pvMaskJson != null) {
+                try {
+                    n.set("pv_mask", m.readTree(pvMaskJson));
+                } catch (java.io.IOException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            n.put("simulation_coverage", HealthMask.SIMULATION_COVERAGE);
         }
         return n;
     }

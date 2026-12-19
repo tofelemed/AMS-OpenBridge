@@ -56,7 +56,7 @@ public final class HealthVerdict {
 
     /** Before fusion: the pair's cause from the device states (both loops hold both devices, so both agree). */
     public static boolean applyToPair(PairAssessment pair, HealthLanes h, String loopId, long start, long end) {
-        if (!active(h) || pair == null) return false;
+        if (!active(h) || pair == null || h.mandatory) return false;   // CHG-410: watch-only - no new pair attribution
         return CauseRules.applyHealth(pair, HealthEffects.pairInput(h, loopId), start, end);
     }
 }

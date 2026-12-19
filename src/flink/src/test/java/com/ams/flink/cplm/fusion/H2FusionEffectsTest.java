@@ -116,7 +116,8 @@ public class H2FusionEffectsTest {
         assertEquals(Collections.singletonList(HealthEffects.WINDOW_EXCLUDED), effects(states(HealthModes.ENFORCE, "F", "OK")).subList(0, 1));
         assertTrue(effects(states(HealthModes.ENFORCE, "C", "OK")).contains(HealthEffects.FUNCTION_CHECK));
         assertTrue(effects(states(HealthModes.ENFORCE, "C", "OK")).contains(HealthEffects.LIMITED));
-        assertFalse(effects(states(HealthModes.ENFORCE, "C", "OK")).contains(HealthEffects.WINDOW_EXCLUDED));
+        // R02 12.2 / 12.3 (CHG-410, H4): a function check / simulation on the used PV excludes its time (E13)
+        assertTrue(effects(states(HealthModes.ENFORCE, "C", "OK")).contains(HealthEffects.WINDOW_EXCLUDED));
         assertEquals(Collections.singletonList(HealthEffects.LIMITED), effects(states(HealthModes.ENFORCE, "S", "OK")));
         assertEquals(Collections.singletonList(HealthEffects.MAINTENANCE), effects(states(HealthModes.ENFORCE, "M", "OK")));
         assertEquals(Collections.emptyList(), effects(states(HealthModes.ENFORCE, "OK", "OK")));
@@ -158,19 +159,37 @@ public class H2FusionEffectsTest {
         assertTrue(nc.observabilityFlags.contains("HEALTH_NOT_CHECKED"));
     }
 
+    /**
+     * R02 12.3 (CHG-414, H10) replaced the window weighting for the USED PV: its one minute of F is not usable, and the
+     * window's figures hold it, so this window gives no verdict (it was a "short fault" note before). Windows that do not
+     * hold the minute keep their verdict (R02InstrumentHealthTest). A short F on another lane is still a short-fault note.
+     */
     @Test
-    public void windowWeighting_aOneMinuteFaultAtTheEndIsAShortFault_notAnExclusion() {
+    public void windowWeighting_aOneMinuteFOnTheUsedPvExcludesThisWindow_aShortFaultElsewhereIsANote() {
         LoopBindings lb = pvVp(HealthModes.ENFORCE);
         HealthTimeline t = HealthTimeline.of(list(
                 lane(lb, 0, interval("TT-1", "OK", T0, END - 60_000L), T0),
                 lane(lb, 0, interval("TT-1", "F", END - 60_000L, null), END - 60_000L),
                 lane(lb, 1, interval("ZV-1", "OK", T0, null), T0)));
-        assertEquals(Collections.singletonList(HealthEffects.SHORT_FAULT), effects(t));
+        assertEquals(Collections.singletonList(HealthEffects.WINDOW_EXCLUDED), effects(t));
         CplmGateResult r = fuse(HealthFusion.choose(t, START, END).applied);
-        assertFalse(r.diagnosis.startsWith("EXCLUDED_"));
-        assertTrue(r.observabilityFlags.contains("HEALTH_SHORT_FAULT"));
+        assertEquals("EXCLUDED_INSTRUMENT_HEALTH", r.diagnosis);
+        // a redundant transmitter's minute of F: a short-fault note, the verdict stands
+        LoopBindings red = bindings(LOOP, of(binding("pv", "PV", "PRIMARY", "TT-1", T0, null, null),
+                binding("pv2", "PV", "REDUNDANT", "TT-2", T0, null, null)), HealthModes.ENFORCE, T0);
+        HealthTimeline rt = HealthTimeline.of(list(lane(red, 0, interval("TT-1", "OK", T0, null), T0),
+                lane(red, 1, interval("TT-2", "OK", T0, END - 60_000L), T0),
+                lane(red, 1, interval("TT-2", "F", END - 60_000L, null), END - 60_000L)));
+        assertEquals(Collections.singletonList(HealthEffects.SHORT_FAULT), effects(rt));
+        CplmGateResult rr = fuse(HealthFusion.choose(rt, START, END).applied);
+        assertFalse(rr.diagnosis.startsWith("EXCLUDED_"));
+        assertTrue(rr.observabilityFlags.contains("HEALTH_SHORT_FAULT"));
     }
 
+    /**
+     * WATCH: the verdict is byte-identical to no health for every new-policy state. R02 12.3 (CHG-410): the exclusion of
+     * an unusable (F) or simulated (C) used PV is not new policy and applies in WATCH too - only the PV lane is applied.
+     */
     @Test
     public void watchOnly_theVerdictIsByteIdenticalToNoHealth_forEveryState() {
         String none = none();
@@ -179,7 +198,14 @@ public class H2FusionEffectsTest {
                 HealthFusion.Choice c = HealthFusion.choose(states(HealthModes.WATCH, pv, vp), START, END);
                 assertFalse(c.enforced);
                 assertNotNull("the state is still read", c.watched);
-                assertEquals(pv + "/" + vp, none, fuse(c.applied).toJson());
+                CplmGateResult r = fuse(c.applied);
+                if ("F".equals(pv) || "C".equals(pv)) {
+                    assertEquals(pv + "/" + vp, "EXCLUDED_INSTRUMENT_HEALTH", r.diagnosis);
+                    assertTrue(c.applied.mandatory);
+                    assertFalse("the positioner stays watch-only", r.familyDisqualifiers.contains("stiction:" + HealthVerdict.POSITIONER));
+                } else {
+                    assertEquals(pv + "/" + vp, none, r.toJson());
+                }
             }
         }
         // ENFORCE on a loop with no linked lane in the window: also identical

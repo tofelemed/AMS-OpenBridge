@@ -45,6 +45,12 @@ public final class LoopHealthContextRecord implements Serializable {
     public String linkKind = "";
     public String partnerLoopId;
     public boolean noComm;
+    /** CHG-413: every condition on the signal, worst first (H2 records after R02; empty before). */
+    public List<String> conditions = new ArrayList<>();
+    /** CHG-411: the interval's diagnostics as written by the source ("code (category): text"), never only the letter. */
+    public List<String> diagnostics = new ArrayList<>();
+    /** CHG-412: CHANGE_ONLY | OBSERVATION_AGE | NOT_REPORTED ("" before R02). */
+    public String freshnessBasis = "";
 
     public LoopHealthContextRecord() {}
 
@@ -72,6 +78,8 @@ public final class LoopHealthContextRecord implements Serializable {
                 r.linkKind = n.path("link_kind").asText("");
                 r.partnerLoopId = n.path("partner_loop_id").isTextual() ? n.path("partner_loop_id").asText() : null;
                 r.noComm = n.path("no_comm").asBoolean(false);
+                for (JsonNode c : n.path("conditions")) r.conditions.add(c.asText());
+                r.freshnessBasis = n.path("freshness_basis").asText("");
             }
             JsonNode i = n.get("interval");
             if (i != null && i.isObject()) {
@@ -85,6 +93,11 @@ public final class LoopHealthContextRecord implements Serializable {
                 r.measurementImpact = i.path("measurement_impact").asText("UNKNOWN");
                 r.healthStateId = i.path("health_state_id").asText("");
                 r.revision = i.path("revision").asInt(0);
+                for (JsonNode d : i.path("diagnostics")) {
+                    String text = new HealthInterval.DiagnosticFlags().withText(d.path("native_code").asText(""),
+                            d.path("native_category").asText(""), d.path("message").asText("")).describe();
+                    if (!text.isEmpty()) r.diagnostics.add(text);
+                }
             }
             return r;
         } catch (Exception e) {

@@ -77,9 +77,27 @@ public final class LoopHealthContext {
         n.put("link_kind", b.kind);
         if (b.partnerLoopId == null) n.putNull("partner_loop_id"); else n.put("partner_loop_id", b.partnerLoopId);
         n.put("no_comm", clipped.noComm);
+        // CHG-413: every condition on the signal (the worst is "reason"); CHG-412: how freshness is known
+        org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.node.ArrayNode cs = n.putArray("conditions");
+        for (String c : r.conditions) cs.add(c);
+        n.put("freshness_basis", freshnessBasis(clipped, device != null));
         n.put("health_mode", lb.healthMode);
         n.put("health_mode_history", HealthModes.toJson(lb.modeHistory));
         return n.toString();
+    }
+
+    /**
+     * CHG-412 (R02 14, D12 pending): how the lane's freshness is known. CHANGE_ONLY = the source sends changes only and no
+     * heartbeat (PRM): the last real state holds, its freshness is NOT verified (never "fresh", never STALE by age);
+     * OBSERVATION_AGE = judged from the last successful observation (a heartbeat source); NOT_REPORTED = no state yet.
+     */
+    public static final String FRESHNESS_CHANGE_ONLY = "CHANGE_ONLY";
+    public static final String FRESHNESS_OBSERVATION_AGE = "OBSERVATION_AGE";
+    public static final String FRESHNESS_NOT_REPORTED = "NOT_REPORTED";
+
+    static String freshnessBasis(HealthInterval i, boolean reported) {
+        if (!reported) return FRESHNESS_NOT_REPORTED;
+        return i.changeOnly ? FRESHNESS_CHANGE_ONLY : FRESHNESS_OBSERVATION_AGE;
     }
 
     /** The signal id the policy matches variables against: the partner's signal for a partner lane. */

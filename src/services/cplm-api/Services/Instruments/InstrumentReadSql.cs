@@ -57,11 +57,26 @@ public static class InstrumentReadSql
         return map;
     }
 
-    /// <summary>The device state as the API shows it; null = never reported and nothing imported ("not checked").</summary>
-    public static InstrumentStateView? View(DeviceState? s) => s is null || (s.State is null && !s.NoComm) && s.FirstSeenAt is null
-        ? null
-        : new InstrumentStateView(s.State, s.StateSince, s.StateSource, s.NoComm, s.NoCommSince, s.FaultCode, s.FaultDescription,
-            s.FaultCause, s.FaultRemedy, s.FirstSeenAt, s.LastReceivedAt);
+    /// <summary>The device state as the API shows it; null = never reported and nothing imported ("not checked").
+    /// CHG-412: observation time apart from receipt time, the freshness basis and - with <paramref name="now"/> - the
+    /// wall-clock age of the last observation (live screen only).</summary>
+    public static InstrumentStateView? View(DeviceState? s, DateTime? now = null)
+    {
+        if (s is null || (s.State is null && !s.NoComm) && s.FirstSeenAt is null) return null;
+        var observed = s.StateSource == PrmStateRule.SourcePrm ? s.LastRealAt : s.StateSince;
+        return new InstrumentStateView(s.State, s.StateSince, s.StateSource, s.NoComm, s.NoCommSince, s.FaultCode, s.FaultDescription,
+            s.FaultCause, s.FaultRemedy, s.FirstSeenAt, s.LastReceivedAt)
+        {
+            LastObservedAt = observed,
+            FreshnessBasis = s.StateSource switch
+            {
+                PrmStateRule.SourcePrm => "CHANGE_ONLY",
+                PrmStateRule.SourceImport => "IMPORTED",
+                _ => null,
+            },
+            ObservationAgeSeconds = now is { } n && observed is { } o ? Math.Max(0, (n - o).TotalSeconds) : null,
+        };
+    }
 
     private sealed class DeviceRow
     {

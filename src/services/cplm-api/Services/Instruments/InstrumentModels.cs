@@ -65,7 +65,21 @@ public sealed record InstrumentRecord(
 /// <summary>A device's current state as CPA knows it (null fields: never reported, "not checked").</summary>
 public sealed record InstrumentStateView(
     string? State, DateTime? StateSince, string? StateSource, bool NoComm, DateTime? NoCommSince, string? FaultCode,
-    string? FaultDescription, string? FaultCause, string? FaultRemedy, DateTime? FirstSeenAt, DateTime? LastReceivedAt);
+    string? FaultDescription, string? FaultCause, string? FaultRemedy, DateTime? FirstSeenAt, DateTime? LastReceivedAt)
+{
+    /// <summary>CHG-412 (R02 14, H8): when the source last OBSERVED a real state (PRM ts_start, corrected) - kept apart from
+    /// <see cref="LastReceivedAt"/>, when CPA received a message.</summary>
+    public DateTime? LastObservedAt { get; init; }
+
+    /// <summary>CHG-412: how freshness is known. CHANGE_ONLY = PRM sends changes only and no heartbeat (D12 pending): the
+    /// state holds until the next change, its age says when the device last reported, not that it is unchecked now.
+    /// IMPORTED = from the device list only.</summary>
+    public string? FreshnessBasis { get; init; }
+
+    /// <summary>CHG-412: wall-clock age of the last observation, for the live screen only (the engine judges history at
+    /// event time, never by this age).</summary>
+    public double? ObservationAgeSeconds { get; init; }
+}
 
 public sealed record InstrumentLinkView(
     Guid LinkId, string LoopId, string SignalRole, string TagKey, string LinkKind, DateTime ValidFrom, DateTime? ValidTo,

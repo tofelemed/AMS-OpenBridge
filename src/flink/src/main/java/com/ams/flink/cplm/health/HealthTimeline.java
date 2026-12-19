@@ -89,6 +89,54 @@ public final class HealthTimeline {
     }
 
     /**
+     * CHG-410 / CHG-414 (R02 12.3, H4, H10): the intervals of {@code [start, end)} in which the lane's device made the
+     * signal unusable (F / invalid, or C function check), swept exactly as {@link #share} sweeps - the record in force at
+     * each instant decides. {@link HealthMask#unknown} when the loop has no such lane.
+     */
+    public HealthMask mask(String lane, long start, long end) {
+        List<LoopHealthContextRecord> records = new ArrayList<>();
+        for (LoopHealthContextRecord r : h2) {
+            if (r.hasInterval && !r.isNotConfigured() && lane.equals(r.role)) records.add(r);
+        }
+        if (records.isEmpty() || end <= start) return HealthMask.unknown(lane, start, end);
+        TreeSet<Long> cuts = cuts(records, start, end);
+        List<HealthMask.Span> spans = new ArrayList<>();
+        long unknown = 0;
+        Long prev = null;
+        for (Long cut : cuts) {
+            if (prev != null) {
+                LoopHealthContextRecord r = at(records, prev);
+                String condition = r == null ? null : maskCondition(r);
+                if (r == null || "UNKNOWN".equals(r.eligibility)) unknown += cut - prev;
+                if (condition != null) {
+                    List<String> conditions = r.conditions.isEmpty() ? java.util.Collections.singletonList(r.reason) : r.conditions;
+                    HealthMask.add(spans, new HealthMask.Span(prev, cut, condition, r.reason, r.deviceId, conditions, r.diagnostics));
+                }
+            }
+            prev = cut;
+        }
+        return new HealthMask(lane, start, end, true, spans, unknown);
+    }
+
+    /** INVALID for F / an invalid measurement, FUNCTION_CHECK for C; null for any usable state. */
+    static String maskCondition(LoopHealthContextRecord r) {
+        if (!"INELIGIBLE".equals(r.eligibility)) return null;
+        return "LIMITED".equals(r.descriptiveEligibility) ? HealthMask.FUNCTION_CHECK : HealthMask.INVALID;
+    }
+
+    private static TreeSet<Long> cuts(List<LoopHealthContextRecord> records, long start, long end) {
+        TreeSet<Long> cuts = new TreeSet<>();
+        cuts.add(start);
+        cuts.add(end);
+        for (LoopHealthContextRecord r : records) {
+            if (!overlaps(r, start, end)) continue;
+            if (r.fromMs > start && r.fromMs < end) cuts.add(r.fromMs);
+            if (r.toMs != null && r.toMs > start && r.toMs < end) cuts.add(r.toMs);
+        }
+        return cuts;
+    }
+
+    /**
      * Per lane, the record in force at the window's last instant (what the verdict's health_lanes shows); a lane that
      * ended inside the window shows its latest record. A revision of an earlier part of the window never displaces it.
      */
@@ -146,6 +194,7 @@ public final class HealthTimeline {
                     worst = rank;
                     s.worstReason = r.reason;
                 }
+                if (r != null && !r.isNotConfigured()) s.collect(r);              // CHG-412/413: conditions, freshness basis
             }
             prev = cut;
         }

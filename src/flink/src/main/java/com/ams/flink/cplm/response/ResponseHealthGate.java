@@ -9,20 +9,23 @@ import com.ams.flink.cplm.response.event.ResponseEvent;
 
 /**
  * CHG-308 / CHG-309 (loop types H2 design section 9, the System Response hook): an event captured while the loop's PV
- * transmitter or one of its valve positioners was in F (failed) or C (function check: calibration, simulation) must never
- * teach a model (G12). One rule for the live Response job and the bounded replay (response recalculation):
+ * measurement or one of its valve positioners was not usable must never teach a model (G12). One rule for the live
+ * Response job and the bounded replay (response recalculation), read from the loop's H2 timeline across the event - from
+ * its pre-support to its end (or to now while it is open):
  * <ul>
- *   <li>the health is the loop's H2 timeline read across the event - from its pre-support to its end (or to now while it is
- *       open) - through the fusion stage's own choice ({@link HealthFusion#choose}: the switch at the span's end decides);</li>
- *   <li>blocking: the PV transmitter lane, or a positioner lane of this loop, in F or C for at least
- *       {@link HealthEffects#MATERIAL_SHARE} of the span ({@link HealthEffects#pvFails} / {@link HealthEffects#positionerFails}
- *       - F for half the span - are the strongest cases); a shorter fault is the H2 "short fault" note and changes nothing;
- *       a cascade partner's devices do not block (they limit, H2 section 4);</li>
- *   <li>ENFORCE: the open event is censored HEALTH_INELIGIBLE ({@code CaptureStateMachine.onHealthIneligible}, through
+ *   <li>CHG-410 / CHG-414 (R02 12.2, 12.3; H4, H10): the PV transmitter invalid (F / BAD) or in a function check /
+ *       simulation (C) for ANY time of the span blocks - the event's samples hold that time (E13: a simulated PV equal to
+ *       SP would teach a perfect model). This applies in WATCH too: watching validates new policy, it never lets
+ *       unusable or simulated data teach a model. Reason {@code PV_MEASUREMENT_INVALID:<device>} or
+ *       {@code PV_FUNCTION_CHECK:<device>} (the measurement, never "transmitter failed");</li>
+ *   <li>an own valve positioner invalid (F) or in C for any time of the span: {@code POSITIONER_INVALID:<device>} /
+ *       {@code POSITIONER_FUNCTION_CHECK:<device>} - H2 policy, applied under ENFORCE, a note under WATCH;</li>
+ *   <li>a cascade partner's devices do not block (they limit, H2 section 4); S / M / stale / not checked do not block;</li>
+ *   <li>applied: the open event is censored HEALTH_INELIGIBLE ({@code CaptureStateMachine.onHealthIneligible}, through
  *       {@link ResponseCapture#setHealthIneligible}) and no new event opens while it lasts; the result names the reason in
  *       {@code health_exclusions};</li>
- *   <li>WATCH (the default) or no linked device: the capture and the result are exactly as without health; under WATCH a
- *       result whose event would have been excluded carries {@code health_watch_note} ("WOULD_EXCLUDE:" + reason).</li>
+ *   <li>not applied (a positioner under WATCH): the capture and the result are exactly as without health; the result
+ *       carries {@code health_watch_note} ("WOULD_EXCLUDE:" + reason).</li>
  * </ul>
  * Records written before H2 (no switch on them) never block here: the Response job had no health before.
  */
@@ -32,7 +35,7 @@ public final class ResponseHealthGate {
     private ResponseHealthGate() {
     }
 
-    /** What health does to a span: the reason it blocks learning, and whether the switch enforces it. */
+    /** What health does to a span: the reason it blocks learning, and whether it is applied (enforced). */
     public static final class Decision {
         public final String reason;
         public final boolean enforced;
@@ -43,40 +46,43 @@ public final class ResponseHealthGate {
         }
     }
 
-    /** The decision over [fromMs, toMs); null when nothing blocks (no H2 health, no linked device, or healthy enough). */
+    /** The decision over [fromMs, toMs); null when nothing blocks (no H2 health, no linked device, or all usable). */
     public static Decision judge(HealthTimeline t, long fromMs, long toMs) {
         if (t == null || !t.isH2() || toMs <= fromMs) return null;
         HealthFusion.Choice c = HealthFusion.choose(t, fromMs, toMs);
-        String reason = blockReason(c.enforced ? c.applied : c.watched);
-        return reason == null ? null : new Decision(reason, c.enforced);
+        HealthLanes h = c.watched != null ? c.watched : c.applied;
+        String pv = pvReason(h);
+        if (pv != null) return new Decision(pv, true);                      // CHG-410: the used PV - in WATCH too
+        String positioner = positionerReason(h);
+        return positioner == null ? null : new Decision(positioner, c.enforced);
     }
 
-    /**
-     * Why these lanes may not teach a model, or null: the PV transmitter, then the positioners, each failed (F) or in a
-     * function check (C) for at least the material share of the span.
-     */
-    static String blockReason(HealthLanes h) {
+    /** The PV transmitter invalid or in a function check for any time of the span, or null. */
+    static String pvReason(HealthLanes h) {
         if (h == null || !h.windowed) return null;
-        LaneShare pv = h.share("PV");
-        if (HealthEffects.pvFails(h)) return "PV_TRANSMITTER_FAILED:" + pv.deviceId;
-        String r = pv != null && pv.transmitter() ? material(pv, "PV_TRANSMITTER") : null;
-        if (r != null) return r;
-        if (HealthEffects.positionerFails(h)) {
-            for (LaneShare s : h.laneShares().values()) {
-                if (s.positioner() && s.fail >= HealthEffects.BLOCK_SHARE) return "POSITIONER_FAILED:" + s.deviceId;
-            }
+        LaneShare pv = HealthEffects.pvLane(h);
+        if (pv == null) return null;
+        if (pv.fail > 0) return "PV_MEASUREMENT_INVALID:" + pv.deviceId;
+        if (pv.functionCheck > 0) return "PV_FUNCTION_CHECK:" + pv.deviceId;
+        return null;
+    }
+
+    /** An own positioner invalid, then one in a function check, for any time of the span, or null. */
+    static String positionerReason(HealthLanes h) {
+        if (h == null || !h.windowed) return null;
+        for (LaneShare s : h.laneShares().values()) {
+            if (!s.partner() && s.positioner() && s.fail > 0) return "POSITIONER_INVALID:" + s.deviceId;
         }
         for (LaneShare s : h.laneShares().values()) {
-            if (s.partner() || !s.positioner()) continue;
-            r = material(s, "POSITIONER");
-            if (r != null) return r;
+            if (!s.partner() && s.positioner() && s.functionCheck > 0) return "POSITIONER_FUNCTION_CHECK:" + s.deviceId;
         }
         return null;
     }
 
-    private static String material(LaneShare s, String what) {
-        if (s.fail + s.functionCheck < HealthEffects.MATERIAL_SHARE) return null;
-        return what + (s.fail >= s.functionCheck ? "_FAILED:" : "_FUNCTION_CHECK:") + s.deviceId;
+    /** Why these lanes may not teach a model (PV first, then the positioners), or null. */
+    static String blockReason(HealthLanes h) {
+        String pv = pvReason(h);
+        return pv != null ? pv : positionerReason(h);
     }
 
     /**

@@ -65,8 +65,13 @@ public class H2WatchParityTest {
 
     /** The PV transmitter failed and the positioner failed, for the whole scenario. */
     private static List<LoopHealthContextRecord> failedDevices(LoopBindings lb) {
-        HealthInterval pv = H2Fixtures.interval("TT-L1", "F", FROM, null);
-        HealthInterval vp = H2Fixtures.interval("ZV-L1", "F", FROM, null);
+        return devices(lb, "F", "F");
+    }
+
+    /** The PV transmitter in {@code pv} and the positioner in {@code vp}, for the whole scenario. */
+    private static List<LoopHealthContextRecord> devices(LoopBindings lb, String pvState, String vpState) {
+        HealthInterval pv = H2Fixtures.interval("TT-L1", pvState, FROM, null);
+        HealthInterval vp = H2Fixtures.interval("ZV-L1", vpState, FROM, null);
         return H2Fixtures.list(H2Fixtures.lane(lb, 0, pv, FROM), H2Fixtures.lane(lb, 1, vp, FROM));
     }
 
@@ -75,10 +80,11 @@ public class H2WatchParityTest {
                 binding("vp", "VP", "PRIMARY", "ZV-L1", FROM, null, null)), modes);
     }
 
+    /** New policy (a failed positioner) under WATCH: byte-identical to no health, and the watch review is written. */
     @Test
     public void watchOnly_isByteIdenticalToNoHealth_throughTheLiveOperator() throws Exception {
         Run none = run(new ArrayList<>());
-        Run watch = run(failedDevices(lb()));
+        Run watch = run(devices(lb(), "OK", "F"));
         assertEquals(10, none.verdicts.size());
         assertEquals("verdict for verdict", none.verdicts, watch.verdicts);
         assertEquals(FrozenOutput.digest(none.verdicts), FrozenOutput.digest(watch.verdicts));
@@ -86,7 +92,25 @@ public class H2WatchParityTest {
         assertFalse("the watch review is written", watch.effects.isEmpty());
         for (String e : watch.effects) {
             assertTrue(e.contains("\"applied\":false"));
-            assertTrue(e.contains("WINDOW_EXCLUDED"));
+            assertTrue(e.contains("POSITIONER_FAILED"));
+        }
+    }
+
+    /**
+     * R02 12.3 (CHG-410, H4/H10): watch-only never suspends the exclusion of an unusable (F) or simulated (C) used PV -
+     * through the live operator, every window is excluded in WATCH as in ENFORCE, while the positioner stays watch-only.
+     */
+    @Test
+    public void watchOnly_stillExcludesTheUnusableOrSimulatedUsedPv() throws Exception {
+        Run none = run(new ArrayList<>());
+        for (String pv : new String[]{"F", "C"}) {
+            Run watch = run(devices(lb(), pv, "F"));
+            assertEquals(none.verdicts.size(), watch.verdicts.size());
+            assertNotEquals(pv, none.verdicts, watch.verdicts);
+            assertTrue(pv, watch.verdicts.stream().anyMatch(v -> v.contains("EXCLUDED_INSTRUMENT_HEALTH")));
+            for (String v : watch.verdicts) {
+                assertFalse(pv + ": the positioner rule stays watch-only", v.contains("INSTRUMENT_POSITIONER_FAILED"));
+            }
         }
     }
 
@@ -105,7 +129,8 @@ public class H2WatchParityTest {
     public void aSwitchStepInsideTheScenario_appliesFromTheWindowWhoseEndIsAfterIt() throws Exception {
         long step = T0 + 4 * 3_600_000L + 1;                  // after the windows ending at T0+4h
         Run none = run(new ArrayList<>());
-        Run mixed = run(failedDevices(lb(HealthModes.WATCH, 0L, HealthModes.ENFORCE, step)));
+        // CHG-410: a failed PV is excluded in WATCH too (R02 12.3), so the switch is shown on the positioner (new policy)
+        Run mixed = run(devices(lb(HealthModes.WATCH, 0L, HealthModes.ENFORCE, step), "OK", "F"));
         List<String> before = new ArrayList<>(), after = new ArrayList<>();
         List<String> noneBefore = new ArrayList<>(), noneAfter = new ArrayList<>();
         for (int i = 0; i < none.verdicts.size(); i++) {
@@ -117,6 +142,6 @@ public class H2WatchParityTest {
         assertFalse(noneAfter.isEmpty());
         assertEquals("watched windows: identical", noneBefore, before);
         assertNotEquals("enforced windows: changed", noneAfter, after);
-        assertTrue(after.stream().anyMatch(v -> v.contains("EXCLUDED_INSTRUMENT_HEALTH")));
+        assertTrue(after.stream().anyMatch(v -> v.contains("INSTRUMENT_POSITIONER_FAILED")));
     }
 }

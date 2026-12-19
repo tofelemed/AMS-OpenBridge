@@ -23,5 +23,20 @@ public interface PairHealthInput extends Serializable {
         return Validity.UNKNOWN;
     }
 
+    /**
+     * CHG-414 (R02 12.3, 12.4; H1, H10): the intervals of [start, end) in which the loop's PV measurement is not usable
+     * (F / BAD, or C function check / simulation), each with the source's own diagnostic. A dependent calculation removes
+     * exactly that time; the rest of the span stays usable (a slave's local tracking while its master's PV is invalid).
+     * {@link HealthMask#unknown} (known = false) when health does not know the signal - never "healthy".
+     */
+    default com.ams.flink.cplm.health.HealthMask measurementMask(String loopId, long start, long end) {
+        return com.ams.flink.cplm.health.HealthMask.unknown("PV", start, end);
+    }
+
+    /** CHG-414: the same for the loop's valve positioner(s) - the union over its valves (split range: one lane each). */
+    default com.ams.flink.cplm.health.HealthMask positionerMask(String loopId, long start, long end) {
+        return com.ams.flink.cplm.health.HealthMask.unknown("VP", start, end);
+    }
+
     PairHealthInput NONE = (loopId, start, end) -> Validity.UNKNOWN;
 }
