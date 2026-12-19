@@ -36,9 +36,9 @@ describe('CascadeEventBlock', () => {
     expect(within(block).getByRole('link', { name: 'LT_TIC10101' }).getAttribute('href')).toBe('/cpm/response?loop=LT_TIC10101');
     expect(block.textContent).toContain('Own output · Set point from the master');
     expect(block.textContent).toContain('Cascade closed');
-    expect(block.textContent).toContain('This loop CAS · partner AUT');
+    expect(block.textContent).toContain('This loop Cascade · partner Automatic');
     expect(block.textContent).toContain('Cascade open');
-    expect(block.textContent).toContain('This loop AUT · partner —');
+    expect(block.textContent).toContain('This loop Automatic · partner —');
     expect(block.textContent).toContain('82 % of the event');
   });
 });

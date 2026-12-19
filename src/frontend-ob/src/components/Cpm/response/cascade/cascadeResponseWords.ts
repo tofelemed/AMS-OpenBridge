@@ -7,6 +7,7 @@ import type { CpmResponseCascade, PairResponseRecord, RoleDefaults } from '../..
 import { plainNumber } from '../../evidence/format';
 import { responseTypeWord } from '../../looptypes/structureTypeWords';
 import { healthCensorWord } from '../../looptypes/r02Words';
+import { dutyModeWord } from '../../registry/wizard/requiredDuty';
 import { RESPONSE_WORD, SPEED_BASIS_WORD, SPEED_RATIO_REASON, SPEED_RATIO_WORD, wordOf, type LtTone } from '../../looptypes/cascadeWords';
 
 /** The cascade codes of System Response (event type, censor reason) in plain words; null for any other code. CHG-389 (round 2b):
@@ -75,4 +76,5 @@ export function speedRatioText(r: Pick<PairResponseRecord, 'speedRatio' | 'speed
 }
 
 /** A DCS mode as the plant writes it (CAS, AUT, MAN); "—" when the partner had no fresh data. */
-export const modeText = (mode: string | null | undefined): string => (mode && mode !== 'UNKNOWN' ? mode : '—');
+// browser round 20 Dec: the same mode words as the Normal mode fields (Automatic, Cascade ...), not the DCS codes
+export const modeText = (mode: string | null | undefined): string => (mode && mode !== 'UNKNOWN' ? dutyModeWord(mode) : '—');

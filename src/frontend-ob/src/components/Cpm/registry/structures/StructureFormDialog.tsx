@@ -89,7 +89,6 @@ export const StructureFormDialog: React.FC<{
       <StructureFields draft={draft} onChange={setDraft} loops={loops} />
       <ReadinessList readiness={ready.readiness} loading={ready.loading} error={ready.error} draftNote />
       {change?.status === 'CONFIRMED' && <p className="lt-note">The current structure ends on the new start day.</p>}
-      <p className="lt-note">Normal modes are set in each loop’s form.</p>
       {error && <p className="cpm-field__error" role="alert">{error}</p>}
     </Dialog>
   );

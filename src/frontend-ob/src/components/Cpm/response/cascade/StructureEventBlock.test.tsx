@@ -27,7 +27,7 @@ describe('StructureEventBlock', () => {
     expect(screen.getByText('Controller')).toBeTruthy();
     expect(screen.getByText('Valve B').getAttribute('title')).toMatch(/own model.*Valve A 50–100 % · valve B 50–0 %/);
     expect(screen.getByText('Controller output, per valve side')).toBeTruthy();
-    expect(screen.getByText('AUT → AUT')).toBeTruthy();
+    expect(screen.getByText('Automatic → Automatic')).toBeTruthy();
   });
 
   it('words the other kinds and a missing signal', () => {
