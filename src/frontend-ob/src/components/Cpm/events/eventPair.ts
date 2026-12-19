@@ -4,12 +4,13 @@
  * (Phase 4 CHG-343). Pure, so every phrase is tested. A pair problem is ONE episode, stored on the loop the engine counted it on;
  * filtering by the other (affected) loop lists the same episode with thisLoopRole AFFECTED - nothing is merged or repeated here.
  * The cause words come from looptypes/cascadeWords (one source).
+ * CHG-434 (loop types R02): "slave at a limit or not following" is not decided between the two loops, so it names no cause loop.
  */
 import type { CpmEventFrame } from '../../../api/cpmApi';
 import { causeWords } from '../looptypes/cascadeWords';
 
 /** Causes that sit on no single loop (the words say the pair), as in pairEvidence/pairWords. */
-const PAIR_WIDE = new Set(['CASCADE_NOT_CLOSED', 'TOO_CLOSE_IN_SPEED', 'NOT_DECIDED']);
+const PAIR_WIDE = new Set(['CASCADE_NOT_CLOSED', 'TOO_CLOSE_IN_SPEED', 'NOT_DECIDED', 'SLAVE_LIMITED_OR_NOT_FOLLOWING' /* CHG-434 */]);
 
 const same = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toUpperCase() === b.toUpperCase();
 

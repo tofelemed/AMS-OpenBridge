@@ -36,6 +36,11 @@ vi.mock('../../../../hooks/useLoopTypes', () => {
 const mutate = vi.fn();
 let readiness: Partial<CpmReadiness> | undefined;
 let activateError: Error | null = null;
+// CHG-435 (loop types R02): Normal mode required reads its own hook (quietly absent here)
+vi.mock('../../../../hooks/useLoopTypeSettings', () => ({
+  useRequiredDuty: () => ({ data: undefined, isSuccess: false, isError: true }),
+  useSetRequiredDuty: () => ({ mutate: () => undefined, isPending: false }),
+}));
 vi.mock('../../../../hooks/useCpm', () => ({
   useCpmRegistryContract: () => ({ data: undefined }),
   useActivateLoop: () => ({ mutate, isPending: false, isError: !!activateError, error: activateError }),

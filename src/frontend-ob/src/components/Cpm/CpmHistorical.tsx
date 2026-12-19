@@ -134,7 +134,8 @@ export const CpmHistorical: React.FC = () => {
     [healthHistory.data, from, to]);
 
   // CHG-334: the cascade state and the linked devices' states, as lanes; empty for a loop in no structure and with no device
-  const extraLanes = useStructureLanes(loopId, windows, from, to);
+  // CHG-432 (R02 screens): + the PV time each window's result left out, from the full rows already loaded
+  const extraLanes = useStructureLanes(loopId, windows, from, to, full);
 
   const theme = useChartTheme();
   const normalize = params.get('normalize') === '1';

@@ -26,7 +26,7 @@ const devices: InstrumentListItem[] = [
   { device: { tagKey: 'FT10406', tagName: 'FT10406', deviceTypeCode: 'Flow Transmitter', unitId: 'U-1001' },
     inLastImport: true, health: { state: 'F', noComm: false, stateSince: '2026-12-17T21:05:00Z' }, links: [] },
   { device: { tagKey: 'PT60278', tagName: 'PT60278', deviceTypeCode: 'Pressure Transmitter', manufacturerName: 'Rosemount', modelNumber: '2088', unitId: 'U-6002', protocol: 'HART', deviceId: 'DEV-0412' },
-    inLastImport: true, health: { state: 'S', noComm: true, noCommSince: '2026-12-17T09:00:00Z', stateSince: '2026-12-16T06:40:00Z', faultDescription: 'Sensor value out of range', faultCause: 'Process pressure above the limit', faultRemedy: 'Check the sensor range' },
+    inLastImport: true, health: { state: 'S', noComm: true, noCommSince: '2026-12-17T09:00:00Z', stateSince: '2026-12-16T06:40:00Z', faultDescription: 'Sensor value out of range', faultCode: '62', lastObservedAt: '2026-12-16T06:40:00Z', freshnessBasis: 'CHANGE_ONLY', faultCause: 'Process pressure above the limit', faultRemedy: 'Check the sensor range' } as InstrumentListItem['health'],
     links: [{ linkId: 'l2', loopId: 'PIC60278', signalRole: 'PV', linkKind: 'PRIMARY' }] },
   { device: { tagKey: 'LT_40101', tagName: 'LT_40101', deviceTypeCode: 'Level Transmitter', unitId: 'U-4001' }, inLastImport: true, health: null, links: [] },
 ];
@@ -88,6 +88,7 @@ describe('InstrumentsTab', () => {
     expect(tile('Never reported').textContent).toContain('0 of them linked to a loop');
     expect(tile('Tags not in the list').textContent).toContain('1');
     expect(rowTags()).toEqual(['FT10405', 'FT10406', 'PT60278', 'LT_40101']);
+    expect(screen.getByRole('columnheader', { name: /Last report/ })).toBeTruthy();   // CHG-439
 
     fireEvent.click(tile('Never reported'));
     expect(tile('Never reported').getAttribute('aria-pressed')).toBe('true');
@@ -145,6 +146,10 @@ describe('InstrumentsTab', () => {
     expect(screen.getByText('Process pressure above the limit')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'PIC60278' })).toBeTruthy();
     expect(screen.getByText('DEV-0412')).toBeTruthy();
+    // CHG-439: the last report, how freshness is known, and the exact diagnostic on the state chip
+    expect(screen.getByText('Changes only')).toBeTruthy();
+    expect(screen.getByText(/^16 Dec · \d\d:\d\d · .+ ago$/)).toBeTruthy();
+    expect(document.querySelector('.lt-ne[title="62 (S): Sensor value out of range"]')).toBeTruthy();
     expect(screen.getByText(/model 3051 → 2088, from the device list file/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /End link/ }));
     expect(screen.getByRole('dialog', { name: 'End link' })).toBeTruthy();

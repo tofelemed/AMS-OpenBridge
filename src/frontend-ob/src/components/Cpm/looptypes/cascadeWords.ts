@@ -17,6 +17,7 @@ export const CASCADE_STATE_WORD: Record<CascadeState, string> = {
   PRIMARY_DIRECT: 'Master drives the valve',
   SLAVE_NOT_CONTROLLING: 'Slave not controlling',
   UNKNOWN: 'Cascade state unknown',
+  SUPERVISORY_SP: 'Set point from supervisory control',   // CHG-430 (R02 H5)
 };
 
 /** One sentence per state, for the tooltip. */
@@ -29,15 +30,21 @@ export const CASCADE_STATE_HELP: Record<CascadeState, string> = {
   PRIMARY_DIRECT: 'The master’s output goes straight to the valve; the slave is bypassed.',
   SLAVE_NOT_CONTROLLING: 'The slave is not controlling (initialisation, tracking or out of service).',
   UNKNOWN: 'No recent data from one of the two loops.',
+  SUPERVISORY_SP: 'The slave takes its set point from a supervisory computer, not from the master, so the pair is not judged as closed.',
 };
 
 export const cascadeStateWord = (s: string | null | undefined): string =>
   CASCADE_STATE_WORD[(s ?? 'UNKNOWN') as CascadeState] ?? CASCADE_STATE_WORD.UNKNOWN;
 export const cascadeStateHelp = (s: string | null | undefined): string =>
   CASCADE_STATE_HELP[(s ?? 'UNKNOWN') as CascadeState] ?? CASCADE_STATE_HELP.UNKNOWN;
-/** Closed is normal (neutral); unknown is muted; every other state needs a look. */
+/** Closed is normal (neutral); unknown is muted; every other state needs a look. CHG-430: a supervisory set point is muted
+ * (the pair is not judged, never a fault). */
 export const cascadeStateTone = (s: string | null | undefined): LtTone =>
-  s === 'CLOSED' ? 'plain' : !s || s === 'UNKNOWN' ? 'muted' : 'warn';
+  s === 'CLOSED' ? 'plain' : !s || s === 'UNKNOWN' || s === 'SUPERVISORY_SP' ? 'muted' : 'warn';
+
+/** CHG-430 (R02 H5): the tooltip line for modes the engine did not recognise (the state read unknown). */
+export const unmappedModesHelp = (modes: readonly string[] | null | undefined): string | null =>
+  modes?.length ? `Mode not recognised: ${modes.join(', ')}. The state counts as unknown.` : null;
 
 /**
  * CHG-376: the engine's cause CASCADE_NOT_CLOSED (closed < 90 % of the window: the pair is not judged) in words that cannot
@@ -54,7 +61,8 @@ export function causeWords(cause: string | null | undefined, causeLoop?: string 
     case 'CASCADE_NOT_CLOSED': return NOT_CLOSED_CAUSE_WORD;   // CHG-376: never "not closed" beside a closed share
     case 'SLAVE_VALVE': return `Slave valve${on}`;
     case 'SLAVE_CYCLES': return `Slave cycles on its own${on}`;
-    case 'SLAVE_LIMITED_OR_NOT_FOLLOWING': return `Slave at a limit or not following${on}`;
+    // CHG-430 (R02 M2): an observation with candidate explanations, never a firm cause
+    case 'SLAVE_LIMITED_OR_NOT_FOLLOWING': return `Not decided — slave at a limit or not following${on}`;
     case 'TOO_CLOSE_IN_SPEED': return 'Master and slave too close in speed';
     case 'MASTER_TUNING_OR_DISTURBANCE': return `Master tuning or a disturbance${on}`;
     case 'NOT_DECIDED': return 'Cause not decided';
@@ -84,11 +92,24 @@ export const SPEED_RATIO_REASON: Record<string, string> = {
 /** Where the ratio came from: the two response models, or the two integral times while no model pair exists. */
 export const SPEED_BASIS_WORD: Record<string, string> = { MODEL: 'From the response models', INTEGRAL_TIME: 'From the integral times' };
 
-export const LINK_WORD: Record<string, string> = { OK: 'Linked', CHECK_LINK_OR_SCALING: 'Check link or scaling', NOT_RESOLVABLE: 'Not resolvable' };
+export const LINK_WORD: Record<string, string> = {
+  OK: 'Linked', CHECK_LINK_OR_SCALING: 'Check link or scaling', NOT_RESOLVABLE: 'Not resolvable',
+  UNEXPLAINED_DEMAND_MISMATCH: 'Demand does not match',   // CHG-430 (R02 L2)
+};
+/** CHG-430: the link states that count as a bad link (the pre-R02 code and its R02 replacement). */
+export const BAD_LINK_STATES = ['CHECK_LINK_OR_SCALING', 'UNEXPLAINED_DEMAND_MISMATCH'];
 export const FOLLOW_WORD: Record<string, string> = { FOLLOWS: 'Follows', NOT_FOLLOWING: 'Not following', NOT_RESOLVABLE: 'Not resolvable' };
 export const WHO_LEADS_WORD: Record<string, string> = { MASTER: 'Master leads', SLAVE: 'Slave leads', NOT_DECIDED: 'Not decided' };
-export const VP_WORD: Record<string, string> = { VP_FOLLOWS: 'Valve follows', VP_NOT_FOLLOWING: 'Valve not following', NO_VP: 'No valve position' };
-export const SHAPE_WORD: Record<string, string> = { SHAPE_FOUND: 'Valve shape found', NO_SHAPE: 'No valve shape', NOT_EVALUATED: 'Not checked' };
+export const VP_WORD: Record<string, string> = {
+  VP_FOLLOWS: 'Valve follows', VP_NOT_FOLLOWING: 'Valve not following', NO_VP: 'No valve position',
+  // CHG-430 (R02 H2 / H3)
+  VP_BRANCH_UNCONFIRMED: 'Valve position not confirmed for this valve',
+  FEEDBACK_FAULT: 'Position feedback not usable — not a sticking valve',
+};
+/** CHG-430 (R02 H6): a shape alone is a description (muted); only several checks together confirm sticking. */
+export const SHAPE_WORD: Record<string, string> = {
+  SHAPE_FOUND: 'Valve shape seen, not confirmed', STICTION_QUALIFIED: 'Sticking confirmed by several checks', NO_SHAPE: 'No valve shape', NOT_EVALUATED: 'Not checked',
+};
 export const CYCLES_WORD: Record<string, string> = { TRUE: 'Yes', FALSE: 'No', NOT_RESOLVABLE: 'Not resolvable' };
 
 /** A word from one of the tables above, the code itself when the engine sends a new one. */
@@ -110,8 +131,9 @@ export const ROLE_MASK_WORD: Record<string, string> = {
 
 /** Instrument health effects (H2 HEALTH_EFFECT records). */
 export const HEALTH_EFFECT_WORD: Record<string, string> = {
-  WINDOW_EXCLUDED: 'No result: measurement failed',
-  POSITIONER_FAILED: 'No valve finding: positioner failed',
+  // CHG-432 (R02 H10): "not usable", never "failed"
+  WINDOW_EXCLUDED: 'No result: measurement not usable',
+  POSITIONER_FAILED: 'No valve finding: positioner not usable',
   LIMITED: 'Result limited',
   LIMITED_BY_PARTNER: 'Limited by the partner’s device',
   NOT_CHECKED: 'Device never reported',

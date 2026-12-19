@@ -6,11 +6,17 @@
  * independent: a loop whose data went bad has an OPEN condition that is UNOBSERVABLE — it has
  * not recovered, we just cannot see it. Rows written before v2.5 carry neither column and are
  * shown as LEGACY availability rather than assumed observed.
+ * CHG-434 (loop types R02): plain help for the close reasons DIAGNOSIS_CORRECTED / DEVICE_REPLACED / DEVICE_DECOMMISSIONED and
+ * for a valve episode's recovery.
  */
 import type { CpmEventFrame } from '../../../api/cpmApi';
 import type { CpmTone } from '../shared';
 import { diagnosisLabel, phrase } from '../vocabulary';
 import { COUNTED_ON_HELP, COUNTED_ON_PARTNER, countedOnWord } from './eventPair';
+import { CLOSE_REASON_HELP, VALVE_RECOVERED_HELP } from '../looptypes/r02Words';
+
+/** CHG-434: the valve families (cplm-api EventFrameLifecycle.IsValve), whose recovery needs a window in which the valve moved. */
+const VALVE_FAMILY = new Set(['FINAL_ELEMENT_NONLINEARITY', 'STICTION']);
 
 export type ConditionState = 'OPEN' | 'CLOSED';
 export type AvailabilityState = 'OBSERVED' | 'UNOBSERVABLE' | 'LEGACY';
@@ -61,6 +67,9 @@ export function availabilityCopy(e: CpmEventFrame): string {
   const c = conditionOf(e);
   if (a === 'LEGACY') return 'An older record: availability was not tracked separately from the condition.';
   if (c === 'CLOSED') {
+    // CHG-434 (loop types R02): the device / correction close reasons and a valve episode's recovery (it needs the valve to move)
+    if (e.close_reason && CLOSE_REASON_HELP[e.close_reason]) return CLOSE_REASON_HELP[e.close_reason];
+    if (e.close_reason === 'RECOVERED' && VALVE_FAMILY.has(e.family)) return VALVE_RECOVERED_HELP;
     return e.close_reason === 'RECOVERED'
       ? 'Closed by an evaluable, fault-free result with enough qualified support.'
       : e.close_reason === 'FAMILY_CHANGED'

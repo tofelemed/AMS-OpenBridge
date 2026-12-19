@@ -13,6 +13,8 @@
  * CHG-388 (round 2b): a confirmed ratio / split range / override / feedforward member gains a Structure block with the
  * window's figures from the engine's `structure` object (the window's full row; StructureFigures, the block the Explorer
  * uses); nothing when the row carries no such object.
+ * CHG-432 (loop types R02 screens): the band gains a "PV left out" row - the PV time the window's result excluded (not usable or
+ * in function check), the exact device text in its tooltip - only for a loop with a device link and a result that left time out.
  */
 import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
@@ -28,6 +30,7 @@ import { diagnosisLabel } from '../vocabulary';
 import { cascadeRunRow, useCascadeWindow } from './useCascadeWindow';
 import { WindowStateBands } from './StateBands';
 import { PAIR_KINDS } from './WindowPairContext';
+import { usePvMaskRow } from './usePvMaskRow';
 import './pairEvidence.css';
 
 interface Props { loopId: string; kind: string; windowStart: string | null; windowEnd: string | null }
@@ -49,7 +52,8 @@ const Inner: React.FC<Props> = ({ loopId, kind, windowStart, windowEnd }) => {
     return Number.isFinite(from) && Number.isFinite(to) && to > from ? { from, to } : null;
   }, [windowStart, windowEnd]);
   const runRow = useMemo(() => cascadeRunRow(cw.data, range), [cw.data, range]);
-  const lead = useMemo(() => (runRow ? [runRow] : []), [runRow]);
+  const maskRow = usePvMaskRow(loopId, kind, windowEnd, range);   // CHG-432
+  const lead = useMemo(() => [runRow, maskRow].filter((r): r is NonNullable<typeof r> => !!r), [runRow, maskRow]);
   const partner = cw.data?.partner;
   return (
     <>

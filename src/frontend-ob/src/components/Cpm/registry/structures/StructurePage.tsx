@@ -11,6 +11,8 @@
  * CHG-382 (loop types Phase 6B round 2b): a ratio, split range, override or feedforward shows "Ready to confirm" (each item:
  * where it comes from, or what is missing with a link to that loop's signals) and its settings; Confirm says "Not ready: …"
  * until it is ready (cplm-api refuses it with 409 and the same sentences).
+ * CHG-436..438 (loop types R02, screens UI-2): the Settings card reads the R02 settings too (a cascade's link, the ratio's basis
+ * and limits, a split range's valves) in plain words (settingWords).
  */
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -30,7 +32,7 @@ import { StructureFormDialog } from './StructureFormDialog';
 import { StructureReasonDialog } from './StructureReasonDialog';
 import { ReadinessList } from './ReadinessList';
 import { storedSettings } from './structureSettings';
-import { settingValue, settingWord } from '../../looptypes/structureTypeWords';
+import { settingLabel, settingText } from './settingWords';
 import { STATUS_PILL } from './StructuresTab';
 import {
   confirmBlock, isElevated, isMine, kindWord, normalModeWord, outputWord, rejectBlock, roleShort, statusOf, structureTitle,
@@ -144,7 +146,7 @@ export const StructurePage: React.FC = () => {
       )}
       {settings.length > 0 && (
         <Section title="Settings">
-          {settings.map(([k, v]) => <Kv key={k} label={settingWord(k)}>{settingValue(k, v)}</Kv>)}
+          {settings.map(([k, v]) => <Kv key={k} label={settingLabel(k)}>{settingText(k, v)}</Kv>)}
         </Section>
       )}
       <Section title="Period">

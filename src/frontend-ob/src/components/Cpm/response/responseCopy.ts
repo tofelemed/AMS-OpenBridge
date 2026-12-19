@@ -8,14 +8,14 @@
 import type { ResponseEventDetail, ResponseEventSummary, ResponseQuantity, ResponseRetention, ResponseSubgate } from '../../../api/cpm/response';
 import type { CpmTone } from '../shared';
 import { fmt, metricOf, quantityText, stateTone, typographicUnit } from './responseSupport';
-import { codeLabel, phrase } from '../vocabulary';
+import { codeLabel, lowerFirst, phrase } from '../vocabulary';
 import { cascadeCodeWord } from './cascade/cascadeResponseWords';
 
 export const humanise = (code: string | null | undefined): string => (code ?? '').trim() ? phrase(code) : '';
 /** CHG-337: a censor reason in words, the cascade's own ("cascade opened") included. */
 const censorWords = (code: string | null | undefined): string => {
   const w = cascadeCodeWord(code);
-  return w ? w.charAt(0).toLowerCase() + w.slice(1) : humanise(code);
+  return w ? lowerFirst(w) : humanise(code);   // CHG-432: "PV measurement not usable" keeps its acronym
 };
 const sentence = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 

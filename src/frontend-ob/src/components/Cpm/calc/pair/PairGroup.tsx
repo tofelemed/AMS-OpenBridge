@@ -45,7 +45,7 @@ export const PairGroup: React.FC<{
                   <div className="cpm-event-row__sub">{v.sub}</div>
                 </span>
                 <span>{v.value ?? <span className="cpm-metric-na">—</span>}</span>
-                <span><LtPill tone={v.result.tone} glyph={v.result.tone === 'warn' ? '!' : undefined}>{v.result.word}</LtPill></span>
+                <span><LtPill tone={v.result.tone} glyph={v.result.tone === 'warn' ? '!' : undefined} title={v.result.help /* CHG-430 */}>{v.result.word}</LtPill></span>
               </div>
             </div>
           );

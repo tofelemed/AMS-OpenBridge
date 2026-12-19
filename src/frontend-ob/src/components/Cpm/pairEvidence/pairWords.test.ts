@@ -89,7 +89,7 @@ describe('instrumentCausesOf', () => {
       cascade: pair({}),
     }, 'TIC1');
     expect(out).toEqual([
-      { loopId: 'TIC1', signals: ['PV', 'VP'], why: 'No result: measurement failed' },
+      { loopId: 'TIC1', signals: ['PV', 'VP'], why: 'No result: measurement not usable' },
       { loopId: 'FIC2', signals: ['PV', 'VP'], why: 'Limited by the partner’s device' },
     ]);
   });

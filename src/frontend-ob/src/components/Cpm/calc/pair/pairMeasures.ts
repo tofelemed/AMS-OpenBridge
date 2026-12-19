@@ -3,14 +3,23 @@
  * in a confirmed cascade, as the Calculations page lists them. Every number is the engine's (the window's `cascade` object on
  * the fused result); nothing is re-derived. The limits each one was compared with come from the read-only role defaults
  * (GET /structures/role-defaults, `pair`). The names are fixed, so the page can filter and select them before the values load.
+ * CHG-430 (loop types R02 screens, R02 workstream A): a link mismatch counts as bad under its R02 code too
+ * (UNEXPLAINED_DEMAND_MISMATCH); a valve shape alone is a description (muted), sticking confirmed by several checks needs a
+ * look; the speed ratio says its method (authority in the tooltip), an unavailable ratio says why and is never a fault, a ratio
+ * from the integral times alone never reads as a confirmed "too close"; a check a bad signal stopped reads "Not checked:
+ * measurement not usable"; the pair dynamics list the usable time and the time left out by reason; modes the engine did not
+ * recognise are named. A record from before R02 reads exactly as before.
  */
 import type { CpmCascade, RoleDefaults } from '../../../../api/cpm/looptypes';
 import { plainNumber } from '../../evidence/format';
 import {
   CYCLES_WORD, FOLLOW_WORD, LINK_WORD, SHAPE_WORD, SPEED_BASIS_WORD, SPEED_RATIO_REASON, SPEED_RATIO_WORD, VP_WORD, WHO_LEADS_WORD,
-  cascadeStateWord, pct, secs, wordOf, type LtTone,
+  BAD_LINK_STATES, cascadeStateWord, pct, secs, unmappedModesHelp, wordOf, type LtTone,
 } from '../../looptypes/cascadeWords';
 import { cascadeClosure } from '../../looptypes/cascadeClosure';
+import {
+  INHIBITED_HELP, INHIBITED_WORD, SPEED_METHOD_WORD, eligibleTimeText, excludedTimeRows, isInhibited, speedEvidenceTip, speedUnavailableWord,
+} from '../../looptypes/cascadeEvidenceWords';
 
 export type PairMeasureId =
   | 'pair-closed' | 'pair-link' | 'pair-follow' | 'pair-speed' | 'pair-limit' | 'pair-cycles' | 'pair-leads' | 'pair-valve' | 'pair-shape';
@@ -51,7 +60,8 @@ export interface PairLimit { label: string; value: string; meaning: string }
 export interface PairMeasureView extends PairMeasureDef {
   /** The number as the list writes it; null when the measure has none. */
   value: string | null;
-  result: { word: string; tone: LtTone };
+  /** CHG-430: `help` is the result's tooltip (speed authority, why a check was stopped); absent before R02. */
+  result: { word: string; tone: LtTone; help?: string };
   inputs: PairInput[];
   /** The limits it was compared with; empty when the role defaults could not be read. */
   limits: PairLimit[];
@@ -106,7 +116,14 @@ const period = (v: number | null | undefined) => (has(v) ? secs(v) : 'No cycle')
 /** The speed ratio's inputs: the ratio, where it came from, and why it could not be told when it could not. */
 function speedInputs(c: CpmCascade): { inputs: PairInput[]; note?: string } {
   const inputs: PairInput[] = [];
-  if (c.speed_ratio_basis) inputs.push({ label: 'Basis', value: wordOf(SPEED_BASIS_WORD, c.speed_ratio_basis) });
+  // CHG-430 (R02 M1): the method names the basis itself, so the older "Basis" row is left out when it is there (each fact once)
+  if (c.speed_estimation_method) {
+    inputs.push({ label: 'Method', value: wordOf(SPEED_METHOD_WORD, c.speed_estimation_method) });
+    if (c.speed_estimation_method === 'UNAVAILABLE') {
+      const why = speedUnavailableWord(c.speed_unavailable_reason);
+      return { inputs, note: why ? `${why}. Not a fault.` : 'No speed could be estimated. Not a fault.' };
+    }
+  } else if (c.speed_ratio_basis) inputs.push({ label: 'Basis', value: wordOf(SPEED_BASIS_WORD, c.speed_ratio_basis) });
   const reason = c.speed_ratio_model_reason ? wordOf(SPEED_RATIO_REASON, c.speed_ratio_model_reason) : null;
   // the integral times stood in: the model pair's own state says why the models were not used
   if (c.speed_ratio_basis === 'INTEGRAL_TIME' && c.speed_ratio_model_state) {
@@ -115,6 +132,27 @@ function speedInputs(c: CpmCascade): { inputs: PairInput[]; note?: string } {
   const note = c.speed_ratio_state === 'NOT_RESOLVABLE' ? (reason ?? 'The two speeds could not be told apart.') : undefined;
   return { inputs, note };
 }
+
+/** CHG-430 (R02 M1): the speed ratio's result - unavailable is muted (never a fault); "too close" needs a look only when the
+ * evidence can confirm it (an identified model with both models validated). */
+function speedResult(c: CpmCascade): PairMeasureView['result'] {
+  const help = speedEvidenceTip(c) ?? undefined;
+  if (c.speed_estimation_method === 'UNAVAILABLE') return { word: 'Unavailable', tone: 'muted', help };
+  const base = pick(c.speed_ratio_state, SPEED_RATIO_WORD, ['GOOD', 'ACCEPTABLE'], ['POOR']);
+  if (c.speed_ratio_state === 'POOR' && c.speed_evidence_authority && c.speed_evidence_authority !== 'CONFIRMING')
+    return { word: 'Possibly too close', tone: 'muted', help };
+  return help ? { ...base, help } : base;
+}
+
+/** CHG-430 (R02 H9): the time the pair dynamics read, and the time left out by reason (records before R02: nothing). */
+function dynamicsInputs(c: CpmCascade): PairInput[] {
+  const usable = eligibleTimeText(c);
+  return [...(usable ? [{ label: 'Usable time', value: usable }] : []), ...excludedTimeRows(c)];
+}
+
+/** CHG-430 (R02 H1): a check a bad signal stopped reads so, whatever its old code said. */
+const stopped = (c: CpmCascade, id: PairMeasureId, r: PairMeasureView['result']): PairMeasureView['result'] =>
+  isInhibited(c, id) ? { word: INHIBITED_WORD, tone: 'muted', help: INHIBITED_HELP } : r;
 
 /** Every pair measure of the window, with its inputs and the limits it was compared with. */
 export function pairViews(c: CpmCascade, defaults?: RoleDefaults | null): PairMeasureView[] {
@@ -125,6 +163,8 @@ export function pairViews(c: CpmCascade, defaults?: RoleDefaults | null): PairMe
     .sort((a, b) => b[1] - a[1])
     .map(([s, v]) => ({ label: cascadeStateWord(s), value: pct(v) }));
   const speed = speedInputs(c);
+  const dynamics = dynamicsInputs(c);
+  const unmapped = unmappedModesHelp(c.unmapped_modes);
   const limited = c.slave_limited == null ? NOT_REPORTED
     : c.slave_limited ? { word: 'At a limit', tone: 'warn' as LtTone } : { word: 'Within range', tone: 'plain' as LtTone };
   const cycles = !c.slave_cycles_alone ? NOT_REPORTED
@@ -136,60 +176,63 @@ export function pairViews(c: CpmCascade, defaults?: RoleDefaults | null): PairMe
       result: closure.closedOfKnown != null ? { word: closure.word, tone: closure.tone } : NOT_REPORTED,
       inputs: [...shares, ...(has(c.samples) ? [{ label: 'Samples', value: c.samples.toLocaleString('en-GB') }] : [])],
       limits: limitsOf(defaults, ['closed_target_share', 'cause_min_closed_share']),
+      note: unmapped ?? undefined,
     },
     'pair-link': {
       value: num(c.link_mismatch_share, pct),
-      result: pick(c.link_state, LINK_WORD, ['OK'], ['CHECK_LINK_OR_SCALING']),
+      result: pick(c.link_state, LINK_WORD, ['OK'], BAD_LINK_STATES),   // CHG-430: the R02 code is a bad link too
       inputs: [{ label: 'Samples off the link', value: pct(c.link_mismatch_share) }],
       limits: limitsOf(defaults, ['link_tolerance_pct_of_span', 'link_mismatch_max_share']),
       note: c.link_state === 'NOT_RESOLVABLE' ? 'The slave’s range is not set in the Loop Registry.' : undefined,
     },
     'pair-follow': {
       value: num(c.follow_outside_share, pct),
-      result: pick(c.follow_state, FOLLOW_WORD, ['FOLLOWS'], ['NOT_FOLLOWING']),
-      inputs: [{ label: 'Samples outside the band', value: pct(c.follow_outside_share) }, { label: 'Slave lag', value: secs(c.follow_lag_s) }],
+      result: stopped(c, 'pair-follow', pick(c.follow_state, FOLLOW_WORD, ['FOLLOWS'], ['NOT_FOLLOWING'])),
+      inputs: [{ label: 'Samples outside the band', value: pct(c.follow_outside_share) }, { label: 'Slave lag', value: secs(c.follow_lag_s) }, ...dynamics],
       limits: limitsOf(defaults, ['follow_band_pct_of_span', 'follow_outside_max_share', 'follow_max_lag_s']),
     },
     'pair-speed': {
       value: num(c.speed_ratio, v => plainNumber(v, 2)),
-      result: pick(c.speed_ratio_state, SPEED_RATIO_WORD, ['GOOD', 'ACCEPTABLE'], ['POOR']),
+      result: speedResult(c),
       inputs: [{ label: 'Speed ratio', value: has(c.speed_ratio) ? plainNumber(c.speed_ratio, 2) : '—' }, ...speed.inputs],
       limits: limitsOf(defaults, ['speed_ratio_good', 'speed_ratio_preferred', 'speed_ratio_poor_max']),
       note: speed.note,
     },
     'pair-limit': {
       value: num(c.slave_limited_share, pct),
-      result: limited,
+      result: stopped(c, 'pair-limit', limited),
       inputs: [{ label: 'Samples at a limit', value: pct(c.slave_limited_share) }],
       limits: limitsOf(defaults, ['limit_tolerance_pp', 'slave_limited_min_share']),
     },
     'pair-cycles': {
       value: has(c.master_period_s) || has(c.slave_period_s) ? `${period(c.master_period_s)} / ${period(c.slave_period_s)}` : null,
-      result: cycles,
+      result: stopped(c, 'pair-cycles', cycles),
       inputs: [
         { label: 'Master period', value: period(c.master_period_s) },
         { label: 'Slave period', value: period(c.slave_period_s) },
         { label: 'Slave cycles on its own', value: wordOf(CYCLES_WORD, c.slave_cycles_alone) },
+        ...dynamics,
       ],
       limits: limitsOf(defaults, ['same_period_tolerance']),
     },
     'pair-leads': {
       value: num(c.who_leads_lag_s, secs),
-      result: pick(c.who_leads, WHO_LEADS_WORD, ['MASTER', 'SLAVE'], []),
-      inputs: [{ label: 'Lag', value: secs(c.who_leads_lag_s) }],
+      result: stopped(c, 'pair-leads', pick(c.who_leads, WHO_LEADS_WORD, ['MASTER', 'SLAVE'], [])),
+      inputs: [{ label: 'Lag', value: secs(c.who_leads_lag_s) }, ...dynamics],
       limits: limitsOf(defaults, ['who_leads_min_xcorr', 'follow_max_lag_s']),
     },
     'pair-valve': {
       value: num(c.slave_vp_mismatch_share, pct),
-      result: pick(c.slave_vp_state, VP_WORD, ['VP_FOLLOWS'], ['VP_NOT_FOLLOWING']),
+      result: stopped(c, 'pair-valve', pick(c.slave_vp_state, VP_WORD, ['VP_FOLLOWS'], ['VP_NOT_FOLLOWING'])),
       inputs: [{ label: 'Samples off the output', value: pct(c.slave_vp_mismatch_share) }],
       limits: limitsOf(defaults, ['vp_mismatch_pp', 'vp_mismatch_min_share']),
       note: c.slave_vp_state === 'NO_VP' ? 'The slave has no valve position signal.' : undefined,
     },
     'pair-shape': {
       value: null,
-      result: pick(c.slave_shape_state, SHAPE_WORD, ['NO_SHAPE'], ['SHAPE_FOUND']),
-      inputs: [{ label: 'Slave set point quiet', value: pct(c.sp_quiet_share) }],
+      // CHG-430 (R02 H6): a shape alone is a description (muted); sticking confirmed by several checks needs a look
+      result: stopped(c, 'pair-shape', pick(c.slave_shape_state, SHAPE_WORD, ['NO_SHAPE'], ['STICTION_QUALIFIED'])),
+      inputs: [{ label: 'Slave set point quiet', value: pct(c.sp_quiet_share) }, ...dynamics],
       limits: limitsOf(defaults, ['mask_full_share', 'sp_quiet_band_pct_of_span', 'sp_quiet_hold_s']),
       note: c.slave_shape_state === 'NOT_EVALUATED' ? 'Checked only when the set point was quiet long enough and no earlier cause was found.' : undefined,
     },

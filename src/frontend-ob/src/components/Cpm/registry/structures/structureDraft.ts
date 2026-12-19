@@ -7,10 +7,13 @@
  * wild flow may be a signal of the ratio loop); split range = the controller + optional valve A / valve B loops (the controller,
  * or both valve loops); override = two or more competing loops; feedforward = the corrected loop + an optional input loop. The
  * structure settings (structureSettings.ts) ride as `parameters`, only the filled keys. A cascade's request is unchanged.
+ * CHG-437 (loop types R02, screens UI-2): a split range's list of valves rides beside the settings (`branches`; absent = the
+ * valve A / B points), and is sent inside `parameters`. CHG-438: a cascade now has settings too (link bias, link rate limit).
  */
 import type { ControlStructure, MemberRole, OutputDrives, StructureKind, StructureRequest } from '../../../../api/cpm/structures';
 import { dayToSend, todayInput } from '../looptypes/ltTime';
 import { draftSettingsOf, settingsOf, settingsProblem, type SettingsDraft } from './structureSettings';
+import { draftBranchesOf, type BranchDraft } from './structureSettingsR02';
 import { roleWord } from './structureWords';
 
 export interface StructureDraft {
@@ -28,6 +31,8 @@ export interface StructureDraft {
   note: string;
   /** CHG-381: the structure settings as typed. */
   settings?: SettingsDraft;
+  /** CHG-437: a split range's list of valves; absent = given as the valve A / B points. */
+  branches?: BranchDraft[];
 }
 
 /** CHG-381: every role slot of a kind, in form order (an override's further loops are `extra`). */
@@ -98,11 +103,11 @@ export function draftProblem(d: StructureDraft): string | null {
   const ids = membersOf(d).map(m => m.loopId.toUpperCase());
   if (new Set(ids).size !== ids.length) return ids.length === 2 ? 'Choose two different loops' : 'Choose a different loop for each role';
   if (d.day > todayInput()) return 'The start cannot be in the future';
-  return settingsProblem(d.kind, d.settings ?? {});
+  return settingsProblem(d.kind, d.settings ?? {}, d.branches);
 }
 
 export function requestOf(d: StructureDraft): StructureRequest {
-  const parameters = settingsOf(d.kind, d.settings ?? {});
+  const parameters = settingsOf(d.kind, d.settings ?? {}, d.branches);
   return {
     kind: d.kind,
     validFrom: dayToSend(d.day),
@@ -122,6 +127,7 @@ export function draftOf(s: ControlStructure, firstLoop?: string): StructureDraft
   const base = {
     kind: s.kind, slaveDrives: (slave?.outputDrives === 'VFD' ? 'VFD' : 'VALVE') as StructureDraft['slaveDrives'],
     day: todayInput(), note: '', settings: draftSettingsOf(s.kind, s.parameters),
+    ...(s.kind === 'SPLIT_RANGE' && draftBranchesOf(s.parameters) ? { branches: draftBranchesOf(s.parameters) } : {}),
   };
   const isFirst = (loopId: string) => !!firstLoop && loopId.toUpperCase() === firstLoop.toUpperCase();
   if (s.kind === 'OVERRIDE') {

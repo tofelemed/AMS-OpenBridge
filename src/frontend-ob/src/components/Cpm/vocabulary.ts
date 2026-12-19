@@ -11,6 +11,7 @@
 import { HYPOTHESIS_LABEL, OBSERVATION_LABEL } from '../../api/cpm/verdict';
 import { reasonLabel } from './kpi/fleetKpiView';
 import { NOT_SELECTED_WORD, PHASE5_MASK_WORD, structureFlagWord, structureReasonWord } from './looptypes/structureTypeWords';
+import { r02CodeWord } from './looptypes/r02Words';
 
 /** Abbreviations that stay upper case when a code is humanised. */
 const ACRONYMS = new Set(['op', 'pv', 'sp', 'vp', 'acf', 'fft', 'pid', 'vfd', 'eu', 'sse', 'dcs', 'opc', 'id', 'ne107', 'cpa', 'pem', 'psd']);
@@ -115,6 +116,9 @@ export function codeLabel(code: string | null | undefined): string {
   // CHG-387 (loop types Phase 6B round 2b): the Phase 5 notes, masks and reasons (SELECTED:<loop>, VALVE_B_STUCK, ...)
   const p5 = PHASE5_MASK_WORD[c] ?? (structureFlagWord(c) !== c ? structureFlagWord(c) : null) ?? (structureReasonWord(c) !== c ? structureReasonWord(c) : null);
   if (p5) return p5;
+  // CHG-433 (loop types R02 screens): the R02 notes, eligibility statuses, close reasons and "not supported yet"
+  const r02 = r02CodeWord(c);
+  if (r02) return r02;
   if (FAMILY[c]) return FAMILY[c];
   if (/^(HIGH|MEDIUM|LOW|CRITICAL)$/.test(c)) return humanise(c);
   if (METHOD[bareMethod(c)]) return METHOD[bareMethod(c)];

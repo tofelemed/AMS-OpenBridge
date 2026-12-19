@@ -7,6 +7,9 @@
  *
  * The decision uses only what the row already carries: the window's diagnosis, its gate statuses, its flags
  * and disqualifiers — plus the `period_status` / `*_qualified` fields when a raw KPI row has them.
+ * CHG-433 (loop types R02 screens, R02 M9): a row with the engine's per-gate `eligibility` says why a gate did not run; a
+ * metric of such a gate that is null (the engine no longer stores 0) shows "—" with that reason in the tooltip, never a 0.
+ * A loop class not built yet (#42) shows "Not supported yet" with its reason. Rows without `eligibility` read as before.
  */
 import { gateMeaning, isNoResult } from './gateStatus';
 import { conditionOf } from './explorer/summary/summaryText';
@@ -14,6 +17,9 @@ import { METRICS } from './calcCatalogue';
 import { disqualifierLabel, lowerFirst, phrase } from './vocabulary';
 import type { CpmGateMatrix } from '../../api/cpm/gates';
 import type { CpmKpiRow } from '../../api/cpm/kpis';
+import type { GateEligibility } from '../../api/cpm/looptypes';
+import { NOT_SUPPORTED_WORD, eligibilityOf, eligibilityText, isNotSupported } from './looptypes/r02Words';
+import { eligibilityMapOf } from './looptypes/r02Read';
 
 export type MetricState = 'measured' | 'not-applicable' | 'insufficient' | 'not-calculated';
 
@@ -35,6 +41,8 @@ export interface MetricContext {
   declined: string | null;
   /** A raw string / boolean field when the row carries one (period_status, effort_qualified, …). */
   field: (name: string) => string | boolean | null;
+  /** CHG-433: the engine's per-gate eligibility (absent = every gate evaluated, or a row from before R02). */
+  eligibility?: GateEligibility | null;
 }
 
 /** The gate whose method produces each metric (the calculation catalogue, plus the fused-only fields). */
@@ -63,6 +71,8 @@ const MEASURED: MetricAvailability = { state: 'measured', short: '', reason: nul
 
 export function metricAvailability(ctx: MetricContext, field: string, value: unknown): MetricAvailability {
   const d = (ctx.diagnosis ?? '').toUpperCase();
+  // CHG-433 (#42): a loop class not built yet is never shown as a number
+  if (isNotSupported(d)) return { state: 'not-applicable', short: NOT_SUPPORTED_WORD, reason: 'this loop type is not supported in this version' };
   if (d.startsWith('EXCLUDED'))
     return { state: 'not-applicable', short: 'N/A', reason: 'loop not in automatic — the window was excluded' };
   // CHG-092: INSUFFICIENT_EVIDENCE is a verdict (no fault reached the threshold), not a window short of samples; its values stand
@@ -73,6 +83,12 @@ export function metricAvailability(ctx: MetricContext, field: string, value: unk
   // CHG-098 (SME 2 #24): an EXCLUDED G0 has its own mark now, but the window is still not usable for a metric
   if (gate !== 'G0' && (g0 === 'unusable' || g0 === 'excluded'))
     return { state: 'insufficient', short: 'Insufficient data', reason: 'the window failed data qualification' };
+  // CHG-433 (R02 M9): the gate did not run - "—" with the engine's reason, never a 0
+  const elig = gate ? eligibilityOf(ctx.eligibility, gate) : null;
+  if (elig && isNotSupported(elig.status))
+    return { state: 'not-applicable', short: NOT_SUPPORTED_WORD, reason: eligibilityText(elig) };
+  if (elig && (typeof value !== 'number' || !Number.isFinite(value)))
+    return { state: elig.status === 'NOT_APPLICABLE' ? 'not-applicable' : elig.status === 'INSUFFICIENT_DATA' ? 'insufficient' : 'not-calculated', short: '—', reason: eligibilityText(elig) };
   if (typeof value !== 'number' || !Number.isFinite(value))
     return { state: 'not-calculated', short: 'Not calculated', reason: 'not in this result' };
 
@@ -101,7 +117,7 @@ export function metricAvailability(ctx: MetricContext, field: string, value: unk
   return MEASURED;
 }
 
-export function contextOfMatrix(m: Pick<CpmGateMatrix, 'diagnosis' | 'gates' | 'observabilityFlags' | 'familyDisqualifiers'>): MetricContext {
+export function contextOfMatrix(m: Pick<CpmGateMatrix, 'diagnosis' | 'gates' | 'observabilityFlags' | 'familyDisqualifiers'> & Partial<Pick<CpmGateMatrix, 'eligibility'>>): MetricContext {
   return {
     diagnosis: m.diagnosis,
     status: g => m.gates.find(c => c.key.toLowerCase() === g.toLowerCase())?.status ?? null,
@@ -109,6 +125,7 @@ export function contextOfMatrix(m: Pick<CpmGateMatrix, 'diagnosis' | 'gates' | '
     disqualifiers: m.familyDisqualifiers ?? [],
     declined: null,
     field: () => null,
+    eligibility: eligibilityMapOf(m),   // CHG-433
   };
 }
 
@@ -126,5 +143,6 @@ export function contextOfRow(row: CpmKpiRow, tier: 'short' | 'long'): MetricCont
       ? (row.sufficient_data === false ? 'the engine declined the window (too few samples or G0 failed)' : null)
       : (row.long_metrics_qualified === false ? 'computed on a window that failed data qualification' : null),
     field: k => (typeof row[k] === 'string' || typeof row[k] === 'boolean' ? (row[k] as string | boolean) : null),
+    eligibility: eligibilityMapOf(row),   // CHG-433
   };
 }

@@ -8,12 +8,15 @@
  *   history (deviceSegments: "No comm" keeps the last real state and says so). Drawn only when the device has a state in the
  *   range; a device that never reported, or a read that failed, gets no lane (a missing state never looks healthy).
  * These sit BESIDE the older PV eligibility lane (the engine's own judgement of whether the PV could be used), which stays.
+ * CHG-432 (loop types R02 screens): a "PV left out" lane after Cascade - the PV spans each window's result excluded (not usable
+ * or in function check, health_lanes.pv_mask), from the full rows the page already loads; drawn only when a window left time out.
  */
 import { useMemo } from 'react';
 import type { CpmCascadeCompact } from '../../../api/cpm/looptypes';
 import type { PrmHistoryRow } from '../../../api/cpm/instruments';
 import { useDeviceHealthHistories, useLoopDevices, type SignalDevice } from '../../../hooks/useLoopRelations';
-import { cascadeSegments, deviceSegments } from '../looptypes/stateSegments';
+import { cascadeSegments, deviceSegments, maskSegments } from '../looptypes/stateSegments';
+import { pvMaskSpansOf, simulationCoverageOf } from '../looptypes/r02Read';
 import type { ExtraLane } from './chartOption';
 
 export interface LaneDevice { tagKey: string; tagName: string; roles: string[] }
@@ -37,16 +40,23 @@ export function laneDevices(bySignal: Map<string, SignalDevice[]>): LaneDevice[]
 export interface LaneInputs {
   windows: Array<{ windowEnd: string | null; cascade?: CpmCascadeCompact | null }>;
   devices: Array<{ device: LaneDevice; rows: PrmHistoryRow[] }>;
+  /** CHG-432: the full window rows (their health lanes); absent or empty = no PV mask lane. */
+  fullRows?: ReadonlyArray<object>;
   from: number;
   to: number;
   now?: number;
 }
 
 /** The extra lanes in order: Cascade first, then one per device; a lane with nothing in the range is left out. */
-export function structureLanes({ windows, devices, from, to, now }: LaneInputs): ExtraLane[] {
+export function structureLanes({ windows, devices, fullRows, from, to, now }: LaneInputs): ExtraLane[] {
   const lanes: ExtraLane[] = [];
   const cascade = cascadeSegments(windows, { from, to });
   if (cascade.length > 0) lanes.push({ key: 'cascade', name: 'Cascade', title: 'Cascade', segments: cascade });
+  // CHG-432: overlapping windows name the same spans; maskSegments merges equal neighbours, so each span is drawn once
+  const spans = (fullRows ?? []).flatMap(r => pvMaskSpansOf(r));
+  const sim = (fullRows ?? []).map(r => simulationCoverageOf(r)).find(Boolean) ?? null;
+  const mask = maskSegments(spans, { from, to }, sim);
+  if (mask.length > 0) lanes.push({ key: 'pv-mask', name: 'PV left out', title: 'PV time left out of the calculations', segments: mask });
   for (const { device, rows } of devices) {
     const segments = deviceSegments(rows, { from, to }, now);
     if (segments.length === 0) continue;
@@ -56,7 +66,8 @@ export function structureLanes({ windows, devices, from, to, now }: LaneInputs):
 }
 
 /** The lanes for the page: two shared reads for the devices (links, device list) plus one PRM history per linked device. */
-export function useStructureLanes(loopId: string | undefined, windows: LaneInputs['windows'], from: Date, to: Date): ExtraLane[] {
+export function useStructureLanes(loopId: string | undefined, windows: LaneInputs['windows'], from: Date, to: Date,
+  fullRows?: ReadonlyArray<object>): ExtraLane[] {
   const { bySignal } = useLoopDevices(loopId);
   const devices = useMemo(() => laneDevices(bySignal), [bySignal]);
   const histories = useDeviceHealthHistories(devices.map(d => d.tagKey));
@@ -67,9 +78,9 @@ export function useStructureLanes(loopId: string | undefined, windows: LaneInput
     .join('|');
   return useMemo(
     () => structureLanes({
-      windows, from: from.getTime(), to: to.getTime(),
+      windows, fullRows, from: from.getTime(), to: to.getTime(),
       devices: devices.flatMap((device, i) => (histories[i] && !histories[i].isError ? [{ device, rows: histories[i].rows }] : [])),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- rowsSig stands for `histories` (see above)
-    [windows, devices, from, to, rowsSig]);
+    [windows, fullRows, devices, from, to, rowsSig]);
 }

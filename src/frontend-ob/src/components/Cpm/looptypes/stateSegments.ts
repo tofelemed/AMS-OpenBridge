@@ -6,9 +6,13 @@
  *   neighbouring windows never overlap and a silence stays a silence. Nothing is re-derived from the modes here.
  * - Device: each PRM row starts a run of its state until the next row; "No comm" keeps the last real state (H1 rule) and is
  *   named beside it; before the first row the state is unknown and nothing is drawn.
+ * CHG-432 (loop types R02 screens, R02 workstream C): the PV time the engine left out of a window (health_lanes.pv_mask - "PV
+ * not usable" / "PV in function check", the exact PRM text in the detail) as segments of the same shape, for the existing
+ * bands and lanes. CHG-430: a supervisory set point is muted, like unknown (never a fault).
  */
 import type { CpmTone } from '../shared';
-import type { CascadeStateRun, CpmCascadeCompact } from '../../../api/cpm/looptypes';
+import type { CascadeStateRun, CpmCascadeCompact, HealthMaskSpan } from '../../../api/cpm/looptypes';
+import { maskSpanDetail, maskSpanLabel } from './r02Words';
 import type { PrmHistoryRow } from '../../../api/cpm/instruments';
 import { NE107_WORD } from '../registry/instruments/deviceWords';
 import { cascadeStateHelp, cascadeStateWord, pct } from './cascadeWords';
@@ -29,7 +33,7 @@ export const WINDOW_STEP_MS = 15 * 60_000;
 export interface CascadeWindow { windowEnd: string | null; cascade?: CpmCascadeCompact | null }
 
 /** Closed is neutral (owner rule: normal is never green), unknown muted, every other state amber. */
-const cascadeTone = (s: string | null | undefined): CpmTone => (s === 'CLOSED' ? 'muted' : !s || s === 'UNKNOWN' ? 'muted' : 'warn');
+const cascadeTone = (s: string | null | undefined): CpmTone => (s === 'CLOSED' || s === 'SUPERVISORY_SP' ? 'muted' : !s || s === 'UNKNOWN' ? 'muted' : 'warn');
 
 export function cascadeSegments(windows: CascadeWindow[], range: { from: number; to: number }): StateSegment[] {
   const dated = windows
@@ -119,5 +123,24 @@ export function deviceSegments(rows: PrmHistoryRow[], range: { from: number; to:
     if (head && head.label === label && head.endMs >= s) { head.endMs = e; return; }
     out.push({ startMs: s, endMs: e, tone: deviceTone(state, r.commLoss), label, detail });
   });
+  return out;
+}
+
+/**
+ * CHG-432: the PV spans a window's result left out (any order), clipped to the range; neighbours with one label merge. A
+ * function check is amber, a not-usable measurement red (the device-lane tones); every span says it was left out.
+ */
+export function maskSegments(spans: readonly HealthMaskSpan[] | null | undefined, range: { from: number; to: number }, simulationCoverage?: string | null): StateSegment[] {
+  const out: StateSegment[] = [];
+  for (const sp of [...(spans ?? [])].sort((a, b) => a.from_ms - b.from_ms)) {
+    const s = Math.max(sp.from_ms, range.from);
+    const e = Math.min(sp.to_ms, range.to);
+    if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) continue;
+    const label = maskSpanLabel(sp);
+    const detail = maskSpanDetail(sp, simulationCoverage);
+    const head = out[out.length - 1];
+    if (head && head.label === label && head.endMs >= s) { head.endMs = Math.max(head.endMs, e); continue; }
+    out.push({ startMs: s, endMs: e, tone: label === 'PV not usable' ? 'bad' : 'warn', label, detail });
+  }
   return out;
 }

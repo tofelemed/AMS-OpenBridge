@@ -153,3 +153,12 @@ button.cpm-pill[aria-pressed='true'] { background: var(--traverse-surface-select
 .lt-ready__mark { font-weight: 600; }
 .lt-ready__item--missing { color: var(--traverse-status-warning-fg); }
 .lt-ready__item--optional { color: var(--traverse-text-secondary); }
+
+/* CHG-435..439 (loop types R02 SME fixes, screens UI-2): the approved modes of Normal mode required, the settings' groups (each
+   group its own row of the field grid), a split range's list of valves and the value beside a Change button in the loop form. */
+.lt-fieldset { min-width: 0; margin: var(--traverse-space-3) 0 0; padding: 0; border: 0; }
+.lt-fieldset legend { margin-bottom: var(--traverse-space-1); padding: 0; }
+.lt-settings__groups { display: grid; gap: var(--traverse-space-3); }
+.lt-branches td .cpm-input, .lt-branches td .cpm-select { width: 100%; min-width: 0; }
+.lt-branches td.lt-branches__name { width: 7rem; }
+.lt-duty { min-height: var(--traverse-size-control-min-height); }

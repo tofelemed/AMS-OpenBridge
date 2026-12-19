@@ -12,6 +12,10 @@
  * (`kind` in the context): the Phase 5 masks (ROLE_MASK_NOT_SELECTED, ROLE_MASK_FF_MOVING, SPLIT_RANGE_BOTH_SIDES) and
  * "Not applicable for this role" with the kind's reason; a split-range controller (role MASTER) is never read as a cascade
  * master. Without `kind` the cascade rules are exactly as before.
+ * CHG-430 (loop types R02 screens, R02 workstream A): an unresolved cause reads "Not decided — possible causes: ..." (never a
+ * firm cause, no loop named), its tooltip says what was seen and each candidate's evidence; the partner's second, separate issue
+ * is its own line; every loop whose instrument was not usable is named; SELECTION_UNKNOWN (override, selector's choice not
+ * known) reads as a role check.
  */
 import type { CpmCascade, CpmCascadeCompact } from '../../../api/cpm/looptypes';
 import {
@@ -20,15 +24,17 @@ import {
 } from '../looptypes/cascadeWords';
 import { diagnosisLabel } from '../vocabulary';
 import { PHASE5_MASK_WORD, isPhase5Kind, phase5NotApplicableHelp } from '../looptypes/structureTypeWords';
+import { independentIssueText, isUnresolved, pairCauseText, pairCauseTip } from '../looptypes/cascadeEvidenceWords';
+import { r02CodeWord } from '../looptypes/r02Words';
 
 // ── checks that do not apply to the role ─────────────────────────────────────
 
 export type RoleCode = 'NOT_APPLICABLE_FOR_ROLE' | 'ROLE_MASK_CASCADE_NOT_CLOSED' | 'ROLE_MASK_SP_NOT_QUIET'
-  | 'ROLE_MASK_NOT_SELECTED' | 'ROLE_MASK_FF_MOVING' | 'SPLIT_RANGE_BOTH_SIDES';
+  | 'ROLE_MASK_NOT_SELECTED' | 'ROLE_MASK_FF_MOVING' | 'SPLIT_RANGE_BOTH_SIDES' | 'SELECTION_UNKNOWN';
 export interface RoleCheck { code: RoleCode; word: string; help: string }
 
 const ROLE_CODES: readonly RoleCode[] = ['NOT_APPLICABLE_FOR_ROLE', 'ROLE_MASK_CASCADE_NOT_CLOSED', 'ROLE_MASK_SP_NOT_QUIET',
-  'ROLE_MASK_NOT_SELECTED', 'ROLE_MASK_FF_MOVING', 'SPLIT_RANGE_BOTH_SIDES'];
+  'ROLE_MASK_NOT_SELECTED', 'ROLE_MASK_FF_MOVING', 'SPLIT_RANGE_BOTH_SIDES', 'SELECTION_UNKNOWN'];
 const isRoleCode = (v: string | null | undefined): v is RoleCode => !!v && (ROLE_CODES as readonly string[]).includes(v);
 
 /** The families whose disqualifier carries a gate's role reason (RoleVerdict.restrict). */
@@ -44,13 +50,15 @@ const MASK_HELP: Record<string, string> = {
   ROLE_MASK_NOT_SELECTED: 'A competing controller is checked only while the selector takes its output, and it was not selected for enough of this window. This is not a fault.',
   ROLE_MASK_FF_MOVING: 'The valve shape counts only while the feedforward part is steady, and it moved for much of this window.',
   SPLIT_RANGE_BOTH_SIDES: 'The valve shape on the whole output counts only when one valve did the work, and both valves worked in this window. Each valve is checked on its own.',
+  // CHG-430 (R02 H7 / D08)
+  SELECTION_UNKNOWN: 'A competing controller is checked only while the selector takes its output, and which output it took is not known. This is not a fault.',
 };
 
 function wordsOf(code: RoleCode, role: string | null | undefined, kind?: string | null): RoleCheck {
   if (code === 'NOT_APPLICABLE_FOR_ROLE') {
     return { code, word: NOT_APPLICABLE_FOR_ROLE, help: (isPhase5Kind(kind) ? phase5NotApplicableHelp(kind, role) : null) ?? notApplicableHelp(role) };
   }
-  return { code, word: ROLE_MASK_WORD[code] ?? PHASE5_MASK_WORD[code] ?? code, help: MASK_HELP[code] };
+  return { code, word: ROLE_MASK_WORD[code] ?? PHASE5_MASK_WORD[code] ?? r02CodeWord(code) ?? code, help: MASK_HELP[code] };
 }
 
 /** CHG-388: the role context of a loop for roleCheckOf - its confirmed cascade first, else its confirmed Phase 5 membership. */
@@ -104,6 +112,10 @@ export interface PairCauseView {
   ownFinding: string | null;
   /** Why this loop was not judged (waiting for the slave, bypassed, not controlling); null otherwise. */
   exclusion: string | null;
+  /** CHG-430: the partner's second, separate issue ("Also: slave valve on LT_FIC10102"); null when none. */
+  independent?: string | null;
+  /** CHG-430: the loop the second issue sits on (the page links it); null when none. */
+  independentLoop?: string | null;
 }
 
 const same = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toUpperCase() === b.toUpperCase();
@@ -115,20 +127,26 @@ const PAIR_WIDE = new Set(['CASCADE_NOT_CLOSED', 'TOO_CLOSE_IN_SPEED', 'NOT_DECI
 export function pairCauseOf(c: CpmCascade | CpmCascadeCompact | null | undefined, loopId: string): PairCauseView | null {
   if (!c) return null;
   const code = c.cause ?? null;
-  const cause = code && !SILENT_CAUSES.has(code) ? causeWords(code) : null;
-  const causeLoop = cause && code && !PAIR_WIDE.has(code) ? c.cause_loop_id ?? null : null;
-  const countedOn = c.counted_on_loop_id && !same(c.counted_on_loop_id, loopId) ? c.counted_on_loop_id : null;
   const full = c as CpmCascade;
+  // CHG-430: an unresolved cause names no loop and lists its candidates (pairCauseText); a firm cause keeps its words
+  const unresolved = isUnresolved(full);
+  const cause = code && !SILENT_CAUSES.has(code) ? (unresolved ? pairCauseText(full) : causeWords(code)) : null;
+  const causeLoop = cause && code && !PAIR_WIDE.has(code) && !unresolved ? c.cause_loop_id ?? null : null;
+  const countedOn = c.counted_on_loop_id && !same(c.counted_on_loop_id, loopId) ? c.counted_on_loop_id : null;
   const ownFinding = countedOn && full.own_diagnosis ? diagnosisLabel(full.own_diagnosis) : null;
   const ex = c.own_exclusion ? c.own_exclusion.replace(/^EXCLUDED_/, '') : null;
   // "counted on the partner" is said by its own line, with the partner's name
   const exclusion = ex && ex !== 'COUNTED_ON_PARTNER' ? exclusionWord(ex) : null;
-  if (!cause && !countedOn && !exclusion) return null;
+  const independent = independentIssueText({ independent_cause: full.independent_cause });   // the loop is linked beside it
+  if (!cause && !countedOn && !exclusion && !independent) return null;
   return {
     cause, causeLoop, causeIsSelf: same(causeLoop, loopId),
     // CHG-376: "closed too little" names the 90 % rule, so it cannot be read against the closed share the header shows
-    reason: code === 'CASCADE_NOT_CLOSED' ? NOT_CLOSED_CAUSE_HELP : cause ? full.cause_reason ?? null : null,
+    // CHG-430: the tooltip adds what was seen and each candidate's evidence (pairCauseTip); a record before R02 reads as before
+    reason: code === 'CASCADE_NOT_CLOSED' ? NOT_CLOSED_CAUSE_HELP : cause ? pairCauseTip(full, full.cause_reason ?? null) : null,
     countedOn, ownFinding, exclusion,
+    independent,
+    independentLoop: independent ? full.independent_cause_loop_id ?? null : null,
   };
 }
 
@@ -158,6 +176,8 @@ export function instrumentCausesOf(m: {
     const valve = /positioner|valve|\bVP\b/i.test(c.cause_reason ?? '');
     // the cause line already says "Instrument fault": the device line only names the device
     add(c.cause_loop_id ?? loopId, valve ? ['VP'] : ['PV'], 'Device');
+    // CHG-430 (R02 H1): every loop whose instrument was not usable, each once
+    for (const id of c.instrument_loop_ids ?? []) add(id, ['PV'], 'Device');
   }
   if ((m.diagnosis ?? '').toUpperCase() === 'EXCLUDED_INSTRUMENT_HEALTH') add(loopId, ['PV'], HEALTH_EFFECT_WORD.WINDOW_EXCLUDED);
   if (flags.has('HEALTH_POSITIONER_FAILED')) add(loopId, ['VP'], HEALTH_EFFECT_WORD.POSITIONER_FAILED);
