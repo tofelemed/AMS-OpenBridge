@@ -7,6 +7,8 @@
  * Engineer's sent for confirmation). A loop in cascade mode with no master in the registry says where its set point comes from.
  * CHG-323 (owner decision 1): the replaced Classification field "Control structure" shows here read-only when it was set.
  * CHG-381 (loop types Phase 6B round 2b): a ratio, split range, override or feedforward draft shows whether it can be confirmed.
+ * CHG-435 (loop types R02, D10): beside the normal mode, when the loop must be in it (Normal mode required), changed at once in
+ * its centred dialog like a structure's Change; shown only for a registered loop whose duty could be read (quietly absent else).
  */
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -28,6 +30,9 @@ import { ReadinessList } from '../structures/ReadinessList';
 import type { useDraftReadinessOf } from '../structures/useDraftReadinessOf';
 import { isOpen, kindWord, NORMAL_MODES, roleWord, statusOf } from '../structures/structureWords';
 import { Field, Grid, Part } from './editorParts';
+import { useRequiredDuty } from '../../../../hooks/useLoopTypeSettings';
+import { DUTY_HELP, RequiredDutyDialog } from './RequiredDutyDialog';
+import { dutyWord } from './requiredDuty';
 
 const STRUCTURES_HELP = 'Single loop when it has none. An administrator’s change is used at once. An engineer’s change waits until a second person confirms it.';
 
@@ -43,11 +48,15 @@ export const StructureTab: React.FC<{
   canManage: boolean;
   /** CHG-381: the draft's readiness (asked for a registered loop only). */
   readiness?: ReturnType<typeof useDraftReadinessOf>;
-}> = ({ loopId, normalMode, onNormalMode, draft, onDraft, earlierTopology, elevated, canManage, readiness }) => {
+  /** CHG-435: the loop is in the registry (Edit loop), so its required duty can be read and set. */
+  registered?: boolean;
+}> = ({ loopId, normalMode, onNormalMode, draft, onDraft, earlierTopology, elevated, canManage, readiness, registered = false }) => {
   const loopData = useCpmLoops().data;
   const loops = useMemo(() => loopData?.loops ?? [], [loopData]);
   const structures = useStructures();
   const [dialog, setDialog] = useState<{ mode: 'change' | 'end'; s: ControlStructure } | null>(null);
+  const duty = useRequiredDuty(loopId, registered);
+  const [dutyOpen, setDutyOpen] = useState(false);
   const id = loopId.toUpperCase();
   const mine = useMemo(() => (structures.data ?? []).filter(s => isOpen(s) && s.members.some(m => m.loopId.toUpperCase() === id)), [structures.data, id]);
   const hasMaster = mine.some(s => s.kind === 'CASCADE' && s.members.some(m => m.role === 'SLAVE' && m.loopId.toUpperCase() === id));
@@ -63,6 +72,18 @@ export const StructureTab: React.FC<{
               {NORMAL_MODES.map(([v, t]) => <option key={v || 'none'} value={v}>{t}</option>)}
             </select>
           </Field>
+          {registered && duty.isSuccess && (
+            <div className="cpm-field cpm-reg-field">
+              <span className="cpm-title-row">
+                <span className="ui-field__label">Normal mode required</span>
+                <Toggletip variant="how-to" label="Normal mode required"><p>{DUTY_HELP}</p></Toggletip>
+              </span>
+              <span className="lt-xrow lt-duty">
+                <span>{dutyWord(duty.data)}</span>
+                <ObcButton variant="normal" disabled={!canManage} onClick={() => setDutyOpen(true)}>Change</ObcButton>
+              </span>
+            </div>
+          )}
         </Grid>
         {normalMode === 'CAS' && !hasMaster && !(draft?.kind === 'CASCADE') && (
           <div className="lt-info"><span className="lt-info__mark" aria-hidden>i</span>No master loop in the registry: the set point comes from elsewhere in the control system.</div>
@@ -114,6 +135,7 @@ export const StructureTab: React.FC<{
       {dialog?.mode === 'change' && (
         <StructureFormDialog loops={loops} elevated={elevated} change={dialog.s} onClose={() => setDialog(null)} onDone={() => setDialog(null)} />
       )}
+      {dutyOpen && <RequiredDutyDialog loopId={loopId} duty={duty.data} onClose={() => setDutyOpen(false)} />}
       {dialog?.mode === 'end' && <StructureReasonDialog structure={dialog.s} mode="end" onClose={() => setDialog(null)} onDone={() => setDialog(null)} />}
     </>
   );

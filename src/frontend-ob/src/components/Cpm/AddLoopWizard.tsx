@@ -164,7 +164,7 @@ export const AddLoopWizard: React.FC<{
             {step === 1 && <ClassificationTab form={form} contract={contract.data?.model} set={set} onForm={setForm} />}
             {step === STRUCTURE && (
               <StructureTab loopId={editLoop?.loopId ?? form.loopId} {...lt.tab} earlierTopology={original?.model.topology ?? ''}
-                elevated={elevated} canManage={canManage} />
+                elevated={elevated} canManage={canManage} registered={!!editLoop} /* CHG-435: Normal mode required */ />
             )}
             {step === SIGNALS && (
               <SignalsTab form={form} original={original} paths={paths} ranges={ranges} set={set} onForm={setForm}

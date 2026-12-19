@@ -7,12 +7,15 @@
  * The whole list is one read; filters and paging are local.
  * CHG-329 (owner change of 18 Dec to decision 10: no side drawers): a row opens the device's own page; the filters and the page
  * ride in the address (dq, dstate, dtype, dlinked, dpage) so "‹ Instruments" returns to the same list.
+ * CHG-439 (loop types R02, workstream C H8): Last report, after Since: when the device last reported a real state and how long
+ * ago, the ? saying it sends only on a change. Absent while cplm-api does not send the field.
  */
 import React, { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import type { InstrumentListItem } from '../../../../api/cpm/instruments';
 import { useInstruments } from '../../../../hooks/useLoopTypes';
+import { Toggletip } from '../../../../ui/Toggletip';
 import { DataTable, type Column } from '../../../../ui/DataTable';
 import { Pagination } from '../../../../ui/forms/Pagination';
 import { downloadTextFile } from '../../../../utils/csv';
@@ -27,6 +30,7 @@ import {
   countBy, devicesCsv, deviceTypeWord, filterDevices, inScope, isDecommissioned, LINK_KIND_WORD, STATE_OPTIONS, stateKey,
   unitWord, type DeviceFilters, type StateFilter,
 } from './deviceWords';
+import { CHANGES_ONLY, CHANGES_ONLY_HELP, hasFreshness, lastReportAt, reportAge } from './freshness';
 import './instruments.css';
 
 const PAGE_SIZE = 25;
@@ -117,6 +121,21 @@ export const DeviceList: React.FC<{
     },
     { key: 'state', header: 'State', cell: i => <DeviceState health={i.health} /> },
     { key: 'since', header: 'Since', cell: i => <span className="cpm-nowrap">{fmtWhen(i.health?.stateSince)}</span> },
+    ...(items.some(i => hasFreshness(i.health)) ? [{
+      key: 'report', label: 'Last report',
+      header: (
+        <span className="cpm-title-row">
+          Last report
+          <Toggletip variant="how-to" label="Last report"><p>{`${CHANGES_ONLY}: ${CHANGES_ONLY_HELP}`}</p></Toggletip>
+        </span>
+      ),
+      cell: (i: InstrumentListItem) => (
+        <>
+          <span className="cpm-nowrap">{fmtWhen(lastReportAt(i.health))}</span>
+          {reportAge(i.health) && <span className="lt-sub">{reportAge(i.health)}</span>}
+        </>
+      ),
+    }] : []),
     { key: 'open', header: <span className="ui-sr">Open the device</span>, cell: () => <span className="cpm-reg-chev" aria-hidden>{'›'}</span> },
   ];
 

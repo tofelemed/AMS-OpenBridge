@@ -4,7 +4,7 @@
 // Administrator's is confirmed on save. The replaced "Control structure" value is kept as it was and shown read-only.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { CpmLoop } from '../../../../api/cpmApi';
 import { useAuthStore } from '../../../../store/authStore';
@@ -39,6 +39,11 @@ vi.mock('../../../../hooks/useLoopTypes', () => {
     useCreateLink: m(createLink),
   };
 });
+// CHG-435 (loop types R02): Normal mode required beside the normal mode of a registered loop
+vi.mock('../../../../hooks/useLoopTypeSettings', () => ({
+  useRequiredDuty: () => ({ data: { loopId: 'TIC20601', kind: 'EXCEPT_MODES', exceptModes: ['AUT'] }, isSuccess: true, isError: false }),
+  useSetRequiredDuty: () => ({ mutate: () => undefined, isPending: false }),
+}));
 vi.mock('../../../../hooks/useCpm', () => ({
   useCpmRegistryContract: () => ({ data: undefined }),
   useActivateLoop: () => ({ mutate, isPending: false, isError: false, error: null }),
@@ -74,6 +79,13 @@ describe('loop form Structure tab', () => {
     expect(screen.queryByLabelText('Control structure')).toBeNull();
     next();
     expect(screen.getByRole('combobox', { name: 'Normal mode' })).toBeTruthy();
+    // CHG-435: Normal mode required, changed in its centred dialog
+    expect(screen.getByText('Always, except in Automatic')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Change' })[0]);
+    expect((screen.getByRole('combobox', { name: 'Required' }) as HTMLSelectElement).value).toBe('EXCEPT_MODES');
+    expect((screen.getByRole('checkbox', { name: 'Automatic' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Normal mode required' })).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Normal mode required' })).toBeNull();
     expect(screen.getByText('Single loop')).toBeTruthy();
     expect(screen.getByText(/Earlier setting:/)).toBeTruthy();
   });

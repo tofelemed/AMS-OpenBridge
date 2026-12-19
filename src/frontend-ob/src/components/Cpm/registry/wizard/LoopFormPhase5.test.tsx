@@ -46,6 +46,11 @@ vi.mock('../../../../hooks/useLoopTypes', () => {
     useCreateStructure: m(), useSetNormalMode: m(), useEditStructure: m(), useDecideStructure: m(), useRetireStructure: m(), useEndLink: m(), useCreateLink: m(),
   };
 });
+// CHG-435 (loop types R02): Normal mode required reads its own hook (quietly absent here)
+vi.mock('../../../../hooks/useLoopTypeSettings', () => ({
+  useRequiredDuty: () => ({ data: undefined, isSuccess: false, isError: true }),
+  useSetRequiredDuty: () => ({ mutate: () => undefined, isPending: false }),
+}));
 vi.mock('../../../../hooks/useCpm', () => ({
   useCpmRegistryContract: () => ({ data: undefined }),
   useActivateLoop: () => ({ mutate, isPending: false, isError: false, error: null }),

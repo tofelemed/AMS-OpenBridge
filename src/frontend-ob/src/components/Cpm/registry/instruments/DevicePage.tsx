@@ -7,6 +7,8 @@
  * the state is not OK), Linked to (every link, ended ones kept; an administrator may end an open link, owner Q5), State history
  * (each message, "No comm" keeps the last state), Device (plant unit, lifecycle, Instrumental's id, the last device-list change).
  * Each part loads and fails on its own; a missing field never breaks the page. End link opens the centred End link dialog.
+ * CHG-439 (loop types R02, workstream C H8): State gains Last report (when and how long ago) and Reports ("Changes only" with its
+ * ?), each only when cplm-api sends it.
  */
 import React, { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -26,6 +28,7 @@ import { DeviceState, Kv, LtPill, Ne107Chip, NoCommMark, SubPage } from '../loop
 import { fmtDay, fmtWhen } from '../looptypes/ltTime';
 import { deviceLine, historyText, isDecommissioned, LINK_KIND_WORD, unitWord } from './deviceWords';
 import { EndLinkDialog } from './EndLinkDialog';
+import { CHANGES_ONLY_HELP, freshnessWord, lastReportAt, reportAge } from './freshness';
 import './instruments.css';
 
 const Wait: React.FC<{ q: { isLoading: boolean; isError: boolean; error: unknown; refetch: () => unknown } }> = ({ q }) => {
@@ -111,6 +114,15 @@ export const DevicePage: React.FC = () => {
       <Section title="State">
         <Kv label="Now"><DeviceState health={h} /></Kv>
         <Kv label="Since">{h?.stateSince ? fmtDay(h.stateSince) : 'Never reported'}</Kv>
+        {lastReportAt(h) && <Kv label="Last report">{[fmtWhen(lastReportAt(h)), reportAge(h)].filter(Boolean).join(' · ')}</Kv>}
+        {freshnessWord(h) && (
+          <Kv label="Reports">
+            <span className="lt-fieldlabel">
+              {freshnessWord(h)}
+              <Toggletip variant="how-to" label={freshnessWord(h)!}><p>{CHANGES_ONLY_HELP}</p></Toggletip>
+            </span>
+          </Kv>
+        )}
         {notOk && h?.faultDescription && <Kv label="Last fault">{h.faultDescription}</Kv>}
         {notOk && h?.faultCause && <Kv label="Cause">{h.faultCause}</Kv>}
         {notOk && h?.faultRemedy && <Kv label="What to do">{h.faultRemedy}</Kv>}

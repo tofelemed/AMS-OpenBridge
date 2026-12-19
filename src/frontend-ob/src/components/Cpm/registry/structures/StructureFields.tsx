@@ -7,6 +7,7 @@
  * wild flow loop, the controller with optional valve A / B loops, two or more competing loops with "+ Add competing loop", the
  * corrected loop with an optional input loop) and their settings (StructureSettingsFields). Whether it can be confirmed is the
  * readiness line under the fields (DraftReadiness), shown by the dialog and the loop form.
+ * CHG-436..438 (loop types R02): the settings block carries the R02 settings, a split range's list of valves, and a cascade's link.
  */
 import React, { useId } from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
@@ -59,7 +60,7 @@ export const StructureFields: React.FC<{
     return partnerLabel(draft, slot);
   };
   const extra = draft.extra ?? [];
-  const kindChange = (kind: StructureKind) => set({ kind, side: 0, loopC: '', extra: [], settings: {} });
+  const kindChange = (kind: StructureKind) => set({ kind, side: 0, loopC: '', extra: [], settings: {}, branches: undefined });
 
   return (
     <>
@@ -115,7 +116,9 @@ export const StructureFields: React.FC<{
           <ObcButton variant="normal" onClick={() => set({ extra: [...extra, ''] })}>+ Add competing loop</ObcButton>
         </div>
       )}
-      <StructureSettingsFields kind={draft.kind} settings={draft.settings ?? {}} onChange={settings => set({ settings })} />
+      {/* CHG-437: a split range's list of valves beside the settings */}
+      <StructureSettingsFields kind={draft.kind} settings={draft.settings ?? {}} branches={draft.branches}
+        onChange={(settings, branches) => set({ settings, branches })} />
     </>
   );
 };
