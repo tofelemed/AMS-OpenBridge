@@ -63,7 +63,9 @@ python lt_setup.py --teardown                     # retire the structures and th
 - `--extra-signals` also publishes the Phase 5 leaves `VPB` (valve B position, on LT_PIC30320), `SEL` (selected flag, on
   the override pair) and `FF` (feedforward part, on LT_TIC10501). Leave it off until the data source maps them in
   `param_roles` (for example `{"VPB": "vp_b", "SEL": "sel", "FF": "ff"}`); otherwise ingestion dead-letters them as
-  unknown parameters.
+  unknown parameters. Phase 5 (CHG-356/357): `lt_setup.py` declares these leaves in the Loop Registry (VP_B, SEL, FF) and
+  gives the split range its split points, so all five lab structures are confirmed at setup; see
+  `loop-types-phase5-design.md`.
 - Do not run `ams-sims/sim_ot_gateway_mqtt.py` against the same loops at the same time (it has no LT_ loops, so the two
   can run side by side).
 

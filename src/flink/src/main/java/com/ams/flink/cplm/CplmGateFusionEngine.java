@@ -96,10 +96,10 @@ public final class CplmGateFusionEngine implements Serializable {
             HealthLanes healthLanes) {
         CplmGateResult r = com.ams.flink.cplm.fusion.HealthVerdict.finish(   // CHG-303: a no-op unless health is enforced
                 fuseCore(shortF, longD, hasStepTestEvidence, hasPeerLinks, profileOrNull, openConditions, healthLanes), healthLanes);
-        if (r.normalMode == null && r.cascade == null) return r;            // CHG-265/266: every other loop as today
+        if (r.normalMode == null && r.cascade == null && r.structure == null) return r;   // CHG-265/266/360: as today
         CplmLoopDynamicsProfile profile = profileOrNull != null ? profileOrNull
                 : CplmDynamicsParameterSetSupport.resolveDefault(r.loopId, firstNonEmpty(longD.loopType, shortF.loopType), null);
-        return RoleVerdict.finish(r, profile);
+        return com.ams.flink.cplm.structure.TypeVerdict.finish(RoleVerdict.finish(r, profile), profile);
     }
 
     private static CplmGateResult fuseCore(
@@ -153,6 +153,7 @@ public final class CplmGateFusionEngine implements Serializable {
             return BlockingExclusions.block(result, "EXCLUDED_DATA_QUALITY", "G0 data quality FAIL");
         }
         if (RoleVerdict.excluded(pair)) return RoleVerdict.exclude(result, pair);   // CHG-264: cascade state
+        if (com.ams.flink.cplm.structure.TypeVerdict.excluded(result)) return com.ams.flink.cplm.structure.TypeVerdict.exclude(result);
         if ("EXCLUDED".equalsIgnoreCase(shortF.gate1Status)) {
             return BlockingExclusions.block(result, "EXCLUDED_MODE", "G1 mode/service EXCLUDED");
         }
@@ -197,6 +198,7 @@ public final class CplmGateFusionEngine implements Serializable {
 
         FusionEvidence ev = FusionEvidence.evaluate(result, longD, profile, hasPeerLinks);
         RoleVerdict.restrict(ev, result, pair);                             // CHG-266/267: role + masks
+        com.ams.flink.cplm.structure.TypeVerdict.restrict(ev, result, profile);   // CHG-360..363: Phase 5 masks
         com.ams.flink.cplm.fusion.HealthVerdict.restrict(ev, result, hl);   // CHG-303: failed positioner = no valve family
         VerdictAssembly.assemble(v2, ev, result, longD, oc, profile);
         result.stictionQualified = ev.stictionQualified;

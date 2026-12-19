@@ -14,9 +14,14 @@ import com.ams.flink.cplm.response.cascade.CascadeResponseStep;
 import com.ams.flink.cplm.response.cascade.PairModelNote;
 import com.ams.flink.cplm.response.cascade.PairResponseFunction;
 import com.ams.flink.cplm.response.cascade.PartnerTrack;
+import com.ams.flink.cplm.response.cascade.TypeHoldout;
+import com.ams.flink.cplm.response.cascade.TypeResponseContext;
+import com.ams.flink.cplm.response.cascade.TypeResponseStep;
 import com.ams.flink.cplm.response.controller.ControllerSnapshot;
 import com.ams.flink.cplm.response.metrics.EventDataset;
 import com.ams.flink.cplm.response.model.ModelFamily;
+import org.apache.flink.api.common.state.MapState;
+import org.apache.flink.api.common.state.MapStateDescriptor;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
@@ -109,6 +114,9 @@ public final class CplmResponseAnalysisJob {
         // CHG-290 / CHG-291 (loop types Phase 3): written only for a cascade member - a standalone loop never has either
         private transient ValueState<PartnerTrack> partner;
         private transient ValueState<CascadeResponseContext> cascadeContext;
+        // CHG-365 (loop types Phase 5): written only for a ratio / split range / override / feedforward loop
+        private transient ValueState<TypeResponseContext> typeContext;
+        private transient MapState<String, TypeHoldout> sideHoldout;
         private transient ResponseEvaluator evaluator;
         private transient java.util.Map<String, ResponseEvaluator> bundleEvaluators;
         // review I1/I2 (2026-09-25): what the capture dropped, and how often a loop's capture had to be reset
@@ -128,6 +136,9 @@ public final class CplmResponseAnalysisJob {
             partner = getRuntimeContext().getState(new ValueStateDescriptor<>("responseCascadePartner", TypeInformation.of(PartnerTrack.class)));
             cascadeContext = getRuntimeContext().getState(new ValueStateDescriptor<>("responseCascadeContext",
                     TypeInformation.of(CascadeResponseContext.class)));
+            typeContext = getRuntimeContext().getState(new ValueStateDescriptor<>("responseTypeContext", TypeInformation.of(TypeResponseContext.class)));
+            sideHoldout = getRuntimeContext().getMapState(new MapStateDescriptor<>("responseSideHoldout",
+                    TypeInformation.of(String.class), TypeInformation.of(TypeHoldout.class)));
             evaluator = new ResponseEvaluator(cfg);
             org.apache.flink.metrics.MetricGroup mg = getRuntimeContext().getMetricGroup();
             droppedDuplicate = mg.counter("response_samples_dropped_duplicate");
@@ -189,8 +200,13 @@ public final class CplmResponseAnalysisJob {
             java.util.List<CascadeResponseStep.Stamped> closedNow;
             CascadeResponseContext cc = cascadeContext.value();
             boolean member = CascadeResponseStep.applies(s, cc);
+            TypeResponseContext tc = member ? null : typeContext.value();
+            boolean typed = !member && TypeResponseStep.applies(s, tc);        // CHG-365: a cascade member keeps the cascade path
             try {
-                if (!member) {
+                if (typed) {
+                    if (tc == null) tc = new TypeResponseContext();
+                    closedNow = TypeResponseStep.onSample(c, s, vpUsable, tc, cfg);
+                } else if (!member) {
                     closedNow = CascadeResponseStep.unstamped(c.onSample(s, vpUsable));        // a standalone loop: as before
                 } else {
                     if (cc == null) cc = new CascadeResponseContext();
@@ -215,6 +231,14 @@ public final class CplmResponseAnalysisJob {
                     cascadeContext.update(cc);
                 }
             }
+            if (typed) {
+                if (tc.signature == null) {                                     // left its structure: back to the standalone path
+                    typeContext.clear();
+                    sideHoldout.clear();
+                } else {
+                    typeContext.update(tc);
+                }
+            }
             ResponseEvaluator evaluator = closedNow.isEmpty() ? null : evaluatorFor(cfg);   // the settings hash only when a capture closed
             for (CascadeResponseStep.Stamped stamped : closedNow) {
                 ResponseCapture.Closed closed = stamped.closed;
@@ -222,9 +246,14 @@ public final class CplmResponseAnalysisJob {
                 // CHG-212: the tuning in force at the event's step (CENTUM P / I / D over MQTT); unknown until the plant publishes it
                 com.ams.flink.cplm.response.controller.CentumTuning tuning = com.ams.flink.cplm.response.controller.CentumTuning.of(closed.tuningAtT0, cfg);
                 ControllerSnapshot controller = tuning == null ? ControllerSnapshot.unknown() : tuning.snapshot;
-                ResponseEvaluator.Outcome o = evaluator.evaluate(closed, family, holdout.value(), holdoutU0.value() == null ? 0 : holdoutU0.value(),
+                // CHG-365: a split-range side's event is validated against, and leaves, that side's own holdout
+                TypeHoldout side = stamped.holdoutKey == null ? null : sideHoldout.get(stamped.holdoutKey);
+                EventDataset prior = stamped.holdoutKey == null ? holdout.value() : TypeHoldout.dataset(side);
+                Double priorU0 = stamped.holdoutKey == null ? holdoutU0.value() : TypeHoldout.u0(side);
+                ResponseEvaluator.Outcome o = evaluator.evaluate(closed, family, prior, priorU0 == null ? 0 : priorU0,
                         controller, ctx.timerService().currentProcessingTime(), purpose, analysisRunId, 0);
                 withTuning(o.result, tuning, MAPPER);
+                if (stamped.structure != null) o.result.structure = stamped.structure;
                 if (stamped.cascade != null) {                                  // CHG-291 / CHG-292: a cascade member's event
                     o.result.cascade = stamped.cascade;
                     PairModelNote note = PairModelNote.of(o.result, stamped.structureId, stamped.role, stamped.partnerLoopId);
@@ -234,7 +263,9 @@ public final class CplmResponseAnalysisJob {
                 for (EvidenceArtifact a : o.artifacts) {
                     for (String record : EvidenceKafkaRecords.records(a, MAPPER, o.result.emittedAtMs)) ctx.output(EVIDENCE, record);
                 }
-                if (o.holdoutCandidate != null) {
+                if (o.holdoutCandidate != null && stamped.holdoutKey != null) {
+                    sideHoldout.put(stamped.holdoutKey, TypeHoldout.of(o.holdoutCandidate, o.holdoutU0));
+                } else if (o.holdoutCandidate != null) {
                     holdout.update(o.holdoutCandidate);
                     holdoutU0.update(o.holdoutU0);
                 }

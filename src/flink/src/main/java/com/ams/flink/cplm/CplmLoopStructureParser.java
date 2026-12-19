@@ -149,7 +149,33 @@ public final class CplmLoopStructureParser {
         }
         x.partners = partners.toArray(new CplmLoopStructure.Partner[0]);
         speedRatio(x, m.get("speedRatio"));
+        settings(x, m.get("settings"));
         return x;
+    }
+
+    /** CHG-359 (loop types Phase 5): the known settings of a Phase 5 membership; unreadable values stay null. Never throws. */
+    static void settings(CplmLoopStructure.Membership x, JsonNode n) {
+        if (n == null || !n.isObject() || "CASCADE".equals(x.kind)) return;
+        x.ratio = positive(n.get("ratio"));
+        x.ratioLowWildFlow = number(n.get("ratioLowWildFlow"), 0, Double.MAX_VALUE);
+        x.aClosedAt = number(n.get("aClosedAt"), 0, 100);
+        x.aOpenAt = number(n.get("aOpenAt"), 0, 100);
+        x.bClosedAt = number(n.get("bClosedAt"), 0, 100);
+        x.bOpenAt = number(n.get("bOpenAt"), 0, 100);
+        x.splitDeadBand = number(n.get("splitDeadBand"), 0, 10);
+        String sel = upper(n.get("selector"));
+        x.selector = "LOW".equals(sel) || "HIGH".equals(sel) ? sel : null;
+    }
+
+    private static Double number(JsonNode v, double lo, double hi) {
+        if (v == null || !v.isNumber()) return null;
+        double d = v.asDouble();
+        return Double.isFinite(d) && d >= lo && d <= hi ? d : null;
+    }
+
+    private static Double positive(JsonNode v) {
+        Double d = number(v, 0, Double.MAX_VALUE);
+        return d != null && d > 0 ? d : null;
     }
 
     /**

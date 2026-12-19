@@ -1,7 +1,7 @@
 {
   "contract": "loop-roles",
   "version": 1,
-  "description": "Loop types Phase 2 (CHG-264..CHG-279, docs/next-release/loop-types-phase2-design.md): the default settings per role and the pair thresholds the engine uses for loops in a control structure. One source for two copies: Flink structure/RoleDefaults.java + structure/RoleApplicability.java (RoleDefaultsContractTest reads this file) and cplm-api (embedded, served read-only at GET /api/v1/cpm/structures/role-defaults). Nothing here applies to a loop with no structure: such a loop is judged exactly as before. These settings are NOT gate configuration catalogue properties (adding properties would change the catalogue hash); editing them per site or per loop is a Phase 6 decision.",
+  "description": "Loop types Phase 2 (CHG-264..CHG-279, docs/next-release/loop-types-phase2-design.md) and Phase 5 (CHG-355..CHG-374, loop-types-phase5-design.md: roles, types, member_signals, settings): the default settings per role and the pair thresholds the engine uses for loops in a control structure. One source for two copies: Flink structure/RoleDefaults.java + structure/RoleApplicability.java (RoleDefaultsContractTest reads this file) and cplm-api (embedded, served read-only at GET /api/v1/cpm/structures/role-defaults). Nothing here applies to a loop with no structure: such a loop is judged exactly as before. These settings are NOT gate configuration catalogue properties (adding properties would change the catalogue hash); editing them per site or per loop is a Phase 6 decision.",
   "pair": {
     "closed_target_share":        { "value": 0.95, "unit": "fraction", "meaning": "Cascade closed: the share of the window both loops should be in a closed state (SME default, as for normal mode)" },
     "cause_min_closed_share":     { "value": 0.90, "unit": "fraction", "meaning": "Below this closed share no pair cause is claimed (cause rule 2: cascade not closed)" },
@@ -44,7 +44,16 @@
     "WHILE_SP_QUIET": "Counts only while the slave set point is quiet",
     "PAIR":           "Judged for the pair: the cause rules name the loop that owns the problem",
     "PHASE_3":        "Changed in Phase 3 (System Response)",
-    "PHASE_5":        "Changed in Phase 5 (needs the structure's extra signals); judged as today until then"
+    "PHASE_5":        "Changed in Phase 5 (needs the structure's extra signals); judged as today until then",
+    "RATIO_FOLLOW":   "Ratio slave: how well it follows its moving SP plus the ratio error; never judged while the wild flow is very low",
+    "PER_VALVE":      "Split range: judged per valve on the samples on that valve's side of the split; the split point is never a limit; the whole-output shape check runs only when one side holds the window",
+    "WHILE_SELECTED": "Override: counts only while this controller's output is the selected one; not selected is never a fault",
+    "FF_REMOVED":     "Feedforward: the feedforward part of the output is taken out before the check is judged",
+    "WHILE_FF_QUIET": "Feedforward: counts only while the feedforward signal is quiet",
+    "INNER_MODEL":    "System Response: modelled as an inner loop on its own output; captured in CAS (set point from the ratio block)",
+    "SIDE_MODELS":    "System Response: one model per side of the split; an event that crosses the split point is cut off",
+    "FF_INPUT":       "System Response: the feedforward signal is a second input; an event while it moves is cut off until a two-input model exists",
+    "LINK":           "The structure link is recorded (wild flow, sibling valve, sibling controller, disturbance); no pair cause is claimed"
   },
   "roles": {
     "CASCADE/MASTER": {
@@ -69,28 +78,66 @@
       "normal_mode_default": "CAS",
       "engine_phase": 5,
       "checks": {
-        "MODE": "AS_TODAY", "SP_BEHAVIOUR": "OFF", "REGION_LIMITS": "AS_TODAY", "CONTROL_ERROR": "PHASE_5",
-        "EFFORT": "PHASE_5", "OSCILLATION": "AS_TODAY", "VALVE_SHAPE": "PHASE_5", "RESPONSE": "PHASE_5", "INTERACTION": "PHASE_5"
+        "MODE": "AS_TODAY", "SP_BEHAVIOUR": "OFF", "REGION_LIMITS": "AS_TODAY", "CONTROL_ERROR": "RATIO_FOLLOW",
+        "EFFORT": "WHILE_SP_QUIET", "OSCILLATION": "AS_TODAY", "VALVE_SHAPE": "WHILE_SP_QUIET", "RESPONSE": "INNER_MODEL", "INTERACTION": "LINK"
       },
-      "note": "Listed for Phase 5; a ratio structure cannot be confirmed in this release."
+      "note": "SP = ratio x wild flow, a moving SP is not an operator change. No ratio error while the wild flow is very low. The wild flow loop itself is judged as a standalone loop."
     },
-    "SPLIT_RANGE/VALVE_A": {
-      "normal_mode_default": null, "engine_phase": 5,
-      "checks": { "MODE": "AS_TODAY", "SP_BEHAVIOUR": "AS_TODAY", "REGION_LIMITS": "PHASE_5", "CONTROL_ERROR": "AS_TODAY",
-        "EFFORT": "PHASE_5", "OSCILLATION": "AS_TODAY", "VALVE_SHAPE": "PHASE_5", "RESPONSE": "PHASE_5", "INTERACTION": "PHASE_5" },
-      "note": "Listed for Phase 5."
+    "SPLIT_RANGE/MASTER": {
+      "normal_mode_default": null,
+      "engine_phase": 5,
+      "checks": {
+        "MODE": "AS_TODAY", "SP_BEHAVIOUR": "AS_TODAY", "REGION_LIMITS": "PER_VALVE", "CONTROL_ERROR": "AS_TODAY",
+        "EFFORT": "PER_VALVE", "OSCILLATION": "AS_TODAY", "VALVE_SHAPE": "PER_VALVE", "RESPONSE": "SIDE_MODELS", "INTERACTION": "LINK"
+      },
+      "note": "The split-range controller (role MASTER). One output drives two valves; each valve is checked on its own side; the split point is not a limit. Valve-block loops (VALVE_A / VALVE_B members) are not judged differently."
     },
     "OVERRIDE/CANDIDATE": {
-      "normal_mode_default": null, "engine_phase": 5,
-      "checks": { "MODE": "PHASE_5", "SP_BEHAVIOUR": "AS_TODAY", "REGION_LIMITS": "PHASE_5", "CONTROL_ERROR": "PHASE_5",
-        "EFFORT": "PHASE_5", "OSCILLATION": "PHASE_5", "VALVE_SHAPE": "PHASE_5", "RESPONSE": "PHASE_5", "INTERACTION": "PHASE_5" },
-      "note": "Listed for Phase 5."
+      "normal_mode_default": null,
+      "engine_phase": 5,
+      "checks": {
+        "MODE": "WHILE_SELECTED", "SP_BEHAVIOUR": "AS_TODAY", "REGION_LIMITS": "WHILE_SELECTED", "CONTROL_ERROR": "WHILE_SELECTED",
+        "EFFORT": "WHILE_SELECTED", "OSCILLATION": "WHILE_SELECTED", "VALVE_SHAPE": "WHILE_SELECTED", "RESPONSE": "WHILE_SELECTED", "INTERACTION": "LINK"
+      },
+      "note": "A controller that is not selected shows error and its output tracks the selected one: that is never a fault and never 'manual'."
     },
-    "FEEDFORWARD/FF_INPUT": {
-      "normal_mode_default": null, "engine_phase": 5,
-      "checks": { "MODE": "AS_TODAY", "SP_BEHAVIOUR": "AS_TODAY", "REGION_LIMITS": "AS_TODAY", "CONTROL_ERROR": "AS_TODAY",
-        "EFFORT": "PHASE_5", "OSCILLATION": "PHASE_5", "VALVE_SHAPE": "PHASE_5", "RESPONSE": "PHASE_5", "INTERACTION": "PHASE_5" },
-      "note": "Listed for Phase 5."
+    "FEEDFORWARD/SLAVE": {
+      "normal_mode_default": null,
+      "engine_phase": 5,
+      "checks": {
+        "MODE": "AS_TODAY", "SP_BEHAVIOUR": "AS_TODAY", "REGION_LIMITS": "AS_TODAY", "CONTROL_ERROR": "AS_TODAY",
+        "EFFORT": "FF_REMOVED", "OSCILLATION": "AS_TODAY", "VALVE_SHAPE": "WHILE_FF_QUIET", "RESPONSE": "FF_INPUT", "INTERACTION": "LINK"
+      },
+      "note": "The controlled loop of a feedforward (role SLAVE). The output moves on purpose with the feedforward signal: no 'excessive effort' from that part. The feedforward input loop is judged as a standalone loop."
     }
+  },
+  "types": {
+    "ratio_low_wild_flow_pct_of_span": { "value": 5.0,  "unit": "% of wild flow span", "meaning": "Ratio: below this wild flow no ratio error is judged (very low wild flow)" },
+    "ratio_low_wild_flow_share_of_max": { "value": 0.05, "unit": "fraction", "meaning": "Ratio: the same limit as a share of the window's highest wild flow, used when no span or setting is known" },
+    "ratio_error_band_pct":            { "value": 5.0,  "unit": "% of the ratio setting", "meaning": "Ratio error: the actual ratio (slave PV / wild flow) further than this from the ratio setting" },
+    "ratio_error_max_share":           { "value": 0.20, "unit": "fraction", "meaning": "Ratio error is high when more than this share of the judged samples is outside the band" },
+    "split_dead_band_pp":              { "value": 2.0,  "unit": "pp of output", "meaning": "Split range: an output this close to the split point is at the split (neither side)" },
+    "split_crossings_per_hour_flag":   { "value": 6.0,  "unit": "per hour", "meaning": "Split range: the output crosses the split point this often or more: flag SPLIT_POINT_CYCLING" },
+    "valve_stuck_band_pp":             { "value": 0.5,  "unit": "pp of position", "meaning": "Split range: a valve whose position moved less than this while its demand moved is stuck" },
+    "valve_stuck_demand_move_pp":      { "value": 5.0,  "unit": "pp of demand", "meaning": "Split range: the demand movement on the valve's side that makes a frozen position count as stuck" },
+    "selected_threshold":              { "value": 0.5,  "unit": "flag", "meaning": "Override: the selected flag counts as selected at or above this value" },
+    "ff_quiet_band_pct":               { "value": 0.5,  "unit": "% of output", "meaning": "Feedforward: the feedforward part is quiet when it stayed within this band over the hold time" },
+    "ff_quiet_hold_s":                 { "value": 60,   "unit": "s", "meaning": "Feedforward: how long the feedforward part must stay in the quiet band" },
+    "ff_explained_min_share":          { "value": 0.30, "unit": "fraction", "meaning": "Feedforward: when the feedforward part explains at least this share of the output variance, effort is judged on the feedback part only" },
+    "member_signal_max_age_s":         { "value": 30,   "unit": "s", "meaning": "A member signal (own or a partner loop's) older than this is not used" }
+  },
+  "member_signals": {
+    "wild_flow": { "kinds": ["RATIO"], "carried_by": "RATIO_SLAVE", "registry_role": "WILD_FLOW", "unit": "engineering unit of the wild flow", "required": "unless a WILD_FLOW member loop is registered (its PV is used)", "meaning": "The wild (uncontrolled) flow the ratio multiplies" },
+    "ratio_sp":  { "kinds": ["RATIO"], "carried_by": "RATIO_SLAVE", "registry_role": "RATIO_SP", "unit": "ratio", "required": "unless the structure setting ratio is given", "meaning": "The ratio set point (live ratio setting)" },
+    "vp_b":      { "kinds": ["SPLIT_RANGE"], "carried_by": "MASTER", "registry_role": "VP_B", "unit": "% open", "required": "unless a VALVE_B member loop is registered (its PV is the position)", "meaning": "Valve B position; valve A position is the controller's VP (or a VALVE_A member loop's PV)" },
+    "sel":       { "kinds": ["OVERRIDE"], "carried_by": "CANDIDATE", "registry_role": "SEL", "unit": "flag 1 / 0", "required": "always", "meaning": "1 while this controller's output is the selected one" },
+    "ff":        { "kinds": ["FEEDFORWARD"], "carried_by": "SLAVE", "registry_role": "FF", "unit": "% of output", "required": "always", "meaning": "The feedforward part of the controller output" },
+    "ff_on":     { "kinds": ["FEEDFORWARD"], "carried_by": "SLAVE", "registry_role": "FF_ON", "unit": "flag 1 / 0", "required": "optional (absent = on)", "meaning": "1 while the feedforward is switched on" }
+  },
+  "settings": {
+    "RATIO":       { "ratio": "number > 0: the ratio setting, used when no ratio_sp signal arrives", "ratioLowWildFlow": "number >= 0, engineering unit: 'very low wild flow' limit (default 5 % of the wild flow span)" },
+    "SPLIT_RANGE": { "aClosedAt": "controller output % where valve A is closed", "aOpenAt": "controller output % where valve A is fully open", "bClosedAt": "controller output % where valve B is closed", "bOpenAt": "controller output % where valve B is fully open", "splitDeadBand": "pp of output, 0..10 (default 2)" },
+    "OVERRIDE":    { "selector": "LOW or HIGH (which output the selector takes); recorded only" },
+    "FEEDFORWARD": {}
   }
 }

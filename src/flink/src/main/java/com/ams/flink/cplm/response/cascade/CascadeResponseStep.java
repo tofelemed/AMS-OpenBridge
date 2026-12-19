@@ -29,13 +29,28 @@ public final class CascadeResponseStep {
         public final ObjectNode cascade;
         /** The stamp's structure / role / partner; null when not stamped. */
         public final String structureId, role, partnerLoopId;
+        /** CHG-365 (loop types Phase 5): a ratio / split range / override / feedforward loop's stamp (TypeStamp); else null. */
+        public final ObjectNode structure;
+        /** CHG-365: the holdout this event is validated against and leaves (split range: SIDE_A / SIDE_B); null = the loop's own. */
+        public final String holdoutKey;
 
         Stamped(ResponseCapture.Closed closed, ObjectNode cascade, CascadeResponseContext ctx) {
+            this(closed, cascade, ctx, null, null);
+        }
+
+        private Stamped(ResponseCapture.Closed closed, ObjectNode cascade, CascadeResponseContext ctx, ObjectNode structure, String holdoutKey) {
             this.closed = closed;
             this.cascade = cascade;
             this.structureId = cascade == null ? null : ctx.structureId;
             this.role = cascade == null ? null : ctx.role;
             this.partnerLoopId = cascade == null ? null : ctx.partnerLoopId;
+            this.structure = structure;
+            this.holdoutKey = holdoutKey;
+        }
+
+        /** CHG-365: an event of a Phase 5 structure loop (TypeResponseStep); {@code structure} null = captured under the standalone rule. */
+        static Stamped typed(ResponseCapture.Closed closed, ObjectNode structure, String holdoutKey) {
+            return new Stamped(closed, null, null, structure, holdoutKey);
         }
     }
 

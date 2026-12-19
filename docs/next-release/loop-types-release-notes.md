@@ -10,6 +10,7 @@ and `prod_decision.md` entries at release time.
 | 1 | Run `scripts/cpm-26-control-structures.sql` **before** swapping cplm-api (rollback: `cpm-26-control-structures.rollback.sql`) | Phase 1 |
 | 2 | Run `scripts/cpm-27-instruments.sql` **before** swapping cplm-api (rollback: `cpm-27-instruments.rollback.sql`); it prints cpm-27 OK with tables 5 of 5 and both link constraints | H1 |
 | 2b | Run `scripts/cpm-28-cascade-response.sql` **before** swapping cplm-api (rollback: `cpm-28-cascade-response.rollback.sql`); it creates `analytics.cascade_response_pair` (empty) | Phase 3 |
+| 2c | Run `scripts/cpm-31-member-signal-roles.sql` **before** swapping cplm-api (rollback: `cpm-31-member-signal-roles.rollback.sql`); it widens the `cpm.loop_tag_map` role CHECK by the six member-signal roles | Phase 5 |
 | 3 | Swap cplm-api and ingestion-service (PRM adapter); nothing subscribes to PRM until step 6 | Phase 1, H1 |
 | 4 | **Bulk re-publish evidence for all loops**, so typed links, `cplm.loop.structure` and the B3 value reach the engine at once | Phase 1 |
 | 5 | Swap the Flink jar: stop the Long and Fusion jobs **with a savepoint**, start them from it (no state change needs a fresh start) | Phase 2 |
@@ -17,6 +18,7 @@ and `prod_decision.md` entries at release time.
 | 6 | PRM subscription, see "H1 at the plant" below | H1 |
 | 7 | Import the Instrumental device export: dry run, read the counts, then apply (Admin / SuperAdmin) | H1 |
 | 8 | After a cascade is confirmed, re-publish that pair's evidence (both loops), so the structure and the engineering ranges reach the fan-out and the Long job together | Phase 2 |
+| 9 | Phase 5 go-live, only when the DCS engineer has named the extra signals: map the leaves in the data source `param_roles`, declare them in the Loop Registry, create / confirm the structures, re-publish (see "Phase 5 at the plant") | Phase 5 |
 
 ## Checks before the release
 
@@ -44,6 +46,11 @@ and `prod_decision.md` entries at release time.
 | Speed ratio (P3) | From the two response models (outer / inner effective time); NOT_RESOLVABLE when a model is faster than 3 sample intervals (lower bound recorded); stored per pair in `analytics.cascade_response_pair` (RESPONSE retention, newest per structure kept) and put on both members' structure envelope; the Long job uses it when resolved, else the Phase 2 integral-time proxy with the model state shown |
 | Recalculation (P3) | Response recalculation of a cascade master gives no outer events and no pair record (no partner history until Phase 4.3); slave events are recalculated with the partner mode UNKNOWN |
 | Standalone loops (P3) | Byte-identical System Response output (events, ids, run ids, hashes, models, evidence), live and replay; proven by frozen digests recorded on the Phase 2 code |
+| Phase 5 types (P5) | Ratio / split range / override / feedforward structures can be confirmed once ready (signals + settings); without their member signals these loops are judged exactly as before and carry a `structure` object with `signal_state` MISSING / NOT_CONFIGURED |
+| Split range (P5) | The split point is never a limit; whole-output valve shape only when one valve held >= 90 % of the window; per-valve stuck / not following -> FINAL_ELEMENT_NONLINEARITY naming the valve |
+| Override (P5) | Selected < 70 % of the window -> EXCLUDED_NOT_SELECTED (never a fault, counts as not judged); 70-90 % -> only G3 on selected samples |
+| Ratio / feedforward (P5) | Ratio slave judged as a cascade slave, no ratio error below the very-low wild flow; feedforward effort judged on the feedback part when the FF part explains >= 30 % of the output variance |
+| Member signals (P5) | Plant leaf names only in the data source `param_roles` and the Loop Registry, never in code; 13 type thresholds in `contracts/loop-roles/v1.json` `types` (read-only); member signals are not historized (recalculated windows of these loops are judged as standalone) |
 
 ## Changes so far
 
@@ -72,6 +79,19 @@ and `prod_decision.md` entries at release time.
 | CHG-295 | 3 | Split range per-side and feedforward building blocks (not wired; Phase 5) | Flink jar |
 | CHG-296 | 3 | Response recalculation / replay runs the cascade step without partner (Phase 4.3 completes it) | Flink jar |
 | CHG-297..299 | 3 | Reserved for lab fixes | - |
+| CHG-355 | 5 | Contract `loop-roles/v1.json`: Phase 5 role rows, 9 rule names, `types` (13), `member_signals`, `settings` | Flink jar, cplm-api |
+| CHG-356 | 5 | Member signals through ingestion: mapped by the data source `param_roles`, tuple top-level + roles{} | ingestion-service |
+| CHG-357 | 5 | Readiness (confirm ratio / split range / override / feedforward when ready), kind shapes, settings validation, six registry roles, tag-map CHECK | cplm-api, SQL 79 / cpm-31 |
+| CHG-358 | 5 | Envelope `settings`; readiness + member-signal endpoints | cplm-api |
+| CHG-359 | 5 | Engine: member signals on the sample, settings on the structure, WILD_FLOW / VALVE loops in the fan-out | Flink jar |
+| CHG-360 | 5 | Ratio: follow, ratio error, link; no ratio error at very low wild flow | Flink jar |
+| CHG-361 | 5 | Split range: sides, crossings, per-valve follow / stuck; split point not a limit | Flink jar |
+| CHG-362 | 5 | Override: judged only while selected; EXCLUDED_NOT_SELECTED | Flink jar |
+| CHG-363 | 5 | Feedforward: effort on the feedback part, valve shape while FF quiet | Flink jar |
+| CHG-364 | 5 | Fusion wiring (`TypeVerdict`) and the split valve finding (`TypeAttribution`) | Flink jar |
+| CHG-365 | 5 | System Response: ratio inner model, split range one model per side, override while selected, FF moved censor | Flink jar |
+| CHG-366 | 5 | Phase 4 hooks listed (KPIs, events, recalculation for these types), not built | - |
+| CHG-367..374 | 5 | Reserved for lab fixes | - |
 
 ## Lab tests (Phase 1), run 18 Dec 2026 at bd5d626a
 
@@ -348,3 +368,68 @@ run was killed by the out-of-memory killer while in them.
 - Envelope round trip: a pair record changes both members' `cplm.loop.structure` `speedRatio`, and the next Long window's
   pair assessment shows `speed_ratio_basis: MODEL`
 - Load: Response job state per cascade member (`PartnerTrack` <= 64 samples) and the extra peer copy per member sample
+
+## Phase 5: ratio, split range, override, feedforward (CHG-355..366)
+
+Design: [loop-types-phase5-design.md](loop-types-phase5-design.md). Images: Flink jar, cplm-api, ingestion-service. SQL:
+`79_cplm_member_signal_roles.sql` / `scripts/cpm-31-member-signal-roles.sql` (+ rollback; also in
+`migration/schema/03-traverse_cplm.sql`). No new Kafka topic or consumer group. No UI change (Phase 6B reads the shapes
+in the design, section 5). The plant's extra DCS signals are **not available yet** (owner, 19 Dec): everything was built
+and tested on the lab test plant's simulated signals; the plant names are mapped at go-live through configuration.
+
+### Phase 5 at the plant
+
+| Step | Detail |
+|---|---|
+| SQL | `cpm-31-member-signal-roles.sql` before the cplm-api swap (PRE_SWAP, idempotent): replaces the `cpm.loop_tag_map` role CHECK with one that adds WILD_FLOW, RATIO_SP, VP_B, SEL, FF, FF_ON. cplm-api also widens it at start-up when it can. Rollback: `cpm-31-member-signal-roles.rollback.sql` (deletes tag rows with the six roles, restores the nine-role CHECK) |
+| Images | Swap ingestion-service and cplm-api; Flink jar: Long / Fusion from the savepoint (POJO evolution of `Membership`), Response **without state** (new state `responseTypeContext`, `responseSideHoldout`) |
+| Without signals | Nothing changes: no `param_roles` entry = the leaves still dead-letter as UNKNOWN_PARAMETER; unconfirmed / signal-less structures are judged as today |
+| Go-live, per signal | 1. DCS engineer names the leaves. 2. Add them to the data source `param_roles` (e.g. `{"<valve B leaf>":"vp_b","<selected leaf>":"sel","<FF leaf>":"ff"}`). 3. Declare the tag on the judged loop in the Loop Registry (role VP_B / SEL / FF / FF_ON / WILD_FLOW / RATIO_SP). 4. Create the structure with its settings, check readiness, confirm. 5. Re-publish the members' evidence |
+| Check | `GET /api/v1/cpm/structures/{id}/readiness` says ready; the next Long window of the judged loop has `structure.signal_state` OK; standalone and cascade results unchanged |
+| Rollback | previous jar (Response fresh, Long / Fusion from the pre-swap savepoint), previous cplm-api and ingestion-service, then the rollback SQL. Confirmed Phase 5 structures stay in the tables; the previous services ignore their settings and judge the loops as before |
+
+### Which plant loops get which configuration
+
+From [plant-loop-structure-review.md](plant-loop-structure-review.md) (158-row list, 18 Dec). All proposals for the DCS
+engineer to confirm.
+
+| Loops | Structure | Configuration |
+|---|---|---|
+| 21 SPLIT controllers: FIC30303, LIC10704, LIC30102, PIC80150, PIC10703, PIC10323, PIC10320, PIC10201C, PIC10201B, PIC10101, PIC40202, PIC40201, PIC30307, PIC30108, PIC30102, PIC20603, PIC20406, PIC20204, TIC10503, TIC10403, TIC50302 | SPLIT_RANGE, the controller as MASTER | the four split points per controller (from the DCS split blocks); valve B position leaf -> `vp_b` (VP stays valve A); VALVE_A / VALVE_B member loops only where the valves are blocks of their own |
+| TIC10102 (CAS-SPLIT) | cascade C1 slave **and** SPLIT_RANGE MASTER | as above; the cascade rules apply first; System Response follows the cascade path only (design Q6) |
+| FIC30303_TSW, P_HIC40201, P_HIC40202 (marked SPLIT) | none | a tracking switch and two manual loaders, not loops (review section 5) |
+| C1-C4 cascades | CASCADE (Phase 1-3) | not Phase 5 |
+| 14 slaves with no master: FIC10405, FIC10406, FIC10505, FIC10506 (H2), FIC10403, FIC10404, FIC10503 (C4), FIC10513, FIC10710, FIC50201, FIC60210, LIC20402, PIC30325, PIC30104 | RATIO candidates for the H2 / C4 feeds (RATIO_SLAVE), only when the DCS engineer confirms a ratio block (review question 2) | the ethylene feed loop as WILD_FLOW member (or a `wild_flow` leaf), the ratio SP leaf -> `ratio_sp` or the `ratio` setting; normal mode CAS (already set) |
+| Override / feedforward | none identified in the list | nothing until the DCS engineer names a selector or an FF block |
+
+### Tests run on the build machine (Phase 5)
+
+19 Dec 2026, targeted only (Docker `maven:3.9-eclipse-temurin-11`, `-Dtest=<list>`, `-Xmx900m`, one Maven run at a time
+under the shared lock; dotnet `--filter`). Nothing run against the lab.
+
+| Run | Classes | Result |
+|---|---|---|
+| Flink, new Phase 5 tests | RatioRulesTest 5 (follows, no ratio error at very low wild flow, wrong ratio + signal over setting, nothing without inputs, G3 re-judged above the limit), SplitRangeRulesTest 6 (split point not a limit, sides, stuck valve B, no points = NOT_CONFIGURED), OverrideRulesTest 4 (not selected never a fault), FeedforwardRulesTest 3 (FF part removed), Phase5FusionTest 6 (verdict hooks per type), LoopTypesPhase5InputsTest 6 (tuple member signals, settings parse, fan-out, savepoint restore of `Membership`, round trip, Long end to end) | 30 run, 0 failures |
+| Flink, contract + Phase 1 / 2 regression and parity | RoleApplicabilityTest 7, CascadeFusionTest 8, PairEvaluatorTest 9, CplmLoopStructureParserTest 8, CplmLoopStructureSampleTest 5, LongMarkCalculatorTest 2 (frozen Long digest), FusionStepTest 2 (frozen Fusion digest), LoopTypesPhase2ParityTest 4, H2WatchParityTest 3 | 48 run, 0 failures |
+| Flink, System Response (CHG-365) + Phase 3 parity | TypeResponseTest 10, TypeResponseSplitTest 3 (one model per side, crossing censored, replay = live), LoopTypesPhase3ParityTest 2, LoopTypesPhase3StateTest 5, CascadeResponseLiveTest 4, CascadeInputsTest 5, CascadeResponseRulesTest 5, G12ResultTest 3, CplmResponseAnalysisJobTest 6, CaptureStateMachineTest 6 | 49 run, 0 failures |
+| ingestion-service | MemberSignalTests + MemberSignalGoldenTests (mapping by `param_roles`, unmapped = dead letter, roles{} entry, no gating) 14; regression LoopJoiner / LoopParameterMapper / DataSourceValidation / golden 42 (the CHG-356 build also ran a wider regression: 97) | 56 passed |
+| cplm-api | StructureReadinessTests, StructurePhase5RulesTests, StructurePhase5EnvelopeTests, MemberSignalRolesTests, ControlStructureRulesTests, RoleDefaultsTests, StructureEnvelopeTests | 106 passed |
+
+Parity: standalone and cascade output unchanged. The frozen Long / Fusion digests and the H2 watch digests are equal; the
+Phase 3 parity digests are the Phase 2 recording (live results `74fbb103...`, evidence `33d38123...`, replay
+`45ce19af...`). The ratio-slave variants of the Phase 2 / 3 parity tests now differ only by the new `structure` object
+(asserted present, then compared without it), as designed.
+
+Not run here: cplm-api `ControlStructureStoreTests` (Integration trait, needs the lab Postgres) and the golden-day
+recalculation tests (over an hour each on this machine; the Response path they use is the one the parity test proves).
+
+### Tests still to run when the lab is up (Phase 5)
+
+- `cpm-31` on the lab `traverse_cplm`: apply, re-apply, rollback, apply; cplm-api `ControlStructureStoreTests`
+  (Integration trait, lab Postgres on 5436) including the Phase 5 readiness reads
+- Data source `param_roles` `{"VPB":"vp_b","SEL":"sel","FF":"ff"}` on the lab gateway source, then `lt_setup.py`
+  (declares VP_B / SEL / FF, split points; all five LT structures confirmed) and `lt_sim.py --extra-signals`
+- Test plant scenarios, column "after Phase 5" of [loop-types-test-plant.md](loop-types-test-plant.md): ratio (low wild
+  flow, ratio error), split range (cycling over the split, valve B stuck), override constraint (flow loop
+  EXCLUDED_NOT_SELECTED while pressure selected), feedforward (FF part removed from effort); response events per side
+- Savepoint drill: Long / Fusion savepoints from the v2.10.3 jar and the Phase 3 jar restore into this jar

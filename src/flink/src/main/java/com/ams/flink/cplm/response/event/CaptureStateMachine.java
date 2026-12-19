@@ -87,6 +87,9 @@ public final class CaptureStateMachine {
     /** CHG-290 (loop types Phase 3): a cascade master's event whose cascade left CLOSED (the outer model holds only while closed). */
     public void onCascadeNotClosed(double atS) { censor("CASCADE_NOT_CLOSED", atS); }
 
+    /** CHG-365 (loop types Phase 5, item 5.6): an override candidate's event whose loop stopped being selected. */
+    public void onNotSelected(double atS) { censor("NOT_SELECTED", atS); }
+
     public void onHealthIneligible(double atS) { censor("HEALTH_INELIGIBLE", atS); }
 
     public void onBindingOrConfigChange(double atS) { censor("CONTEXT_CHANGED", atS); }

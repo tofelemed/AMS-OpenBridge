@@ -2,6 +2,7 @@
 // registry integration tests. Probe loops ZZ_CS_* are created and deleted by the test (their structures go with them: the
 // member rows cascade, the probe structures are deleted explicitly). The envelope re-publish is recorded by a stub.
 using System.Reflection;
+using System.Text.Json;
 using Dapper;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -107,14 +108,15 @@ public sealed class ControlStructureStoreTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Only_a_cascade_confirms_a_proposal_is_edited_and_ending_tells_the_members()
+    public async Task A_ratio_that_is_not_ready_stays_proposed_a_proposal_is_edited_and_ending_tells_the_members()
     {
+        // CHG-357: a ratio without its ratio (no setting, no ratio set point signal) is not ready
         var ratio = (await _store.CreateAsync(new StructureRequest("RATIO", null, null, null, null, new[]
             { new StructureMemberRequest(L("A"), "RATIO_SLAVE", null, null), new StructureMemberRequest(L("B"), "WILD_FLOW", null, null) }), "adm", Admin, default));
         ratio.Structure.Status.Should().Be("PROPOSED");
-        ratio.Message.Should().Contain("only a cascade can be confirmed");
+        ratio.Message.Should().Contain("is not ready to confirm").And.Contain("Enter the ratio");
         await FluentActions.Awaiting(() => _store.ConfirmAsync(ratio.Structure.StructureId, null, "eng2", Engineer, default))
-            .Should().ThrowAsync<StructureConflictException>().WithMessage("Only a cascade can be confirmed*");
+            .Should().ThrowAsync<StructureConflictException>().WithMessage("This ratio cannot be confirmed yet.*Enter the ratio*");
 
         var edited = (await _store.EditAsync(ratio.Structure.StructureId, Cascade(L("A"), L("C")), "eng3", default)).Structure;
         edited.Kind.Should().Be("CASCADE");
@@ -132,6 +134,34 @@ public sealed class ControlStructureStoreTests : IAsyncLifetime
         _published.Published.Single().Should().BeEquivalentTo(new[] { L("A"), L("C") }, "both loops are told they left");
         (await _store.HistoryAsync(edited.StructureId, default))!.Select(h => h.Action).Should().Equal("PROPOSE", "EDIT", "CONFIRM", "RETIRE");
         await FluentActions.Awaiting(() => _store.RetireAsync(edited.StructureId, null, "eng4", default)).Should().ThrowAsync<StructureConflictException>();
+    }
+
+    // CHG-357 (loop types Phase 5): readiness from settings and declared registry signals; one set point source per loop
+    [Fact]
+    public async Task A_ready_phase5_structure_confirms_and_the_phase5_rules_hold()
+    {
+        StructureRequest Ratio(string slave, string wild) => new("RATIO", null, null, JsonDocument.Parse("""{"ratio":1.5}""").RootElement, null, new[]
+            { new StructureMemberRequest(slave, "RATIO_SLAVE", null, null), new StructureMemberRequest(wild, "WILD_FLOW", null, null) });
+        var ratio = await _store.CreateAsync(Ratio(L("A"), L("B")), "adm", Admin, default);
+        ratio.Structure.Status.Should().Be("CONFIRMED");
+        ratio.Message.Should().BeNull();
+        await FluentActions.Awaiting(() => _store.CreateAsync(Ratio(L("A"), L("C")), "adm", Admin, default))
+            .Should().ThrowAsync<StructureConflictException>().WithMessage("*takes its set point from one place*");
+        await FluentActions.Awaiting(() => _store.CreateAsync(Cascade(L("C"), L("A")), "adm", Admin, default))
+            .Should().ThrowAsync<StructureConflictException>().WithMessage("*takes its set point from one place*");
+
+        var ff = new StructureRequest("FEEDFORWARD", null, null, null, null, new[] { new StructureMemberRequest(L("C"), "SLAVE", null, null) });
+        (await _store.DraftReadinessAsync(ff, default)).Readiness.Ready.Should().BeFalse();
+        await using (var conn = await _db.OpenConnectionAsync())
+        {
+            await conn.ExecuteAsync(MemberSignals.TagMapRoleDdl(CpmLoopRegistryService.RequiredRoles.Concat(CpmLoopRegistryService.OptionalRoles)));
+            await conn.ExecuteAsync("INSERT INTO cpm.loop_tag_map (loop_id, signal_role, uns_path) VALUES (@l, 'FF', 'zz/probe/ff')", new { l = L("C") });
+        }
+        var proposed = (await _store.CreateAsync(ff, "eng1", Engineer, default)).Structure;
+        var readiness = (await _store.ReadinessAsync(proposed.StructureId, default))!.Value.Readiness;
+        readiness.Ready.Should().BeTrue();
+        readiness.Items.Select(i => i.Key).Should().Equal("ffSignal", "ffOn");
+        (await _store.ConfirmAsync(proposed.StructureId, null, "eng2", Engineer, default)).Structure.Status.Should().Be("CONFIRMED");
     }
 
     [Fact]

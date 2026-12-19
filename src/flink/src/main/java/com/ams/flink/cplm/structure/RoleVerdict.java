@@ -33,6 +33,7 @@ public final class RoleVerdict {
     public static PairAssessment carry(CplmGateResult result, CplmLongDiagnosticsResult longD) {
         PairAssessment p = longD == null ? null : longD.cascade;
         result.cascade = p;
+        result.structure = longD == null ? null : longD.structure;            // CHG-360: Phase 5 structures ride too
         return p;
     }
 

@@ -104,6 +104,8 @@ public sealed partial class CpmLoopRegistryService
                 """);
             // Loop types Phase 1: loop_registry.normal_mode and the control structure tables (74_cplm_control_structures.sql)
             await conn.ExecuteAsync(Structures.ControlStructureSchema.Ddl);
+            // CHG-357 (loop types Phase 5): the tag map accepts the member signal roles (WILD_FLOW, RATIO_SP, VP_B, SEL, FF, FF_ON)
+            await conn.ExecuteAsync(Structures.MemberSignals.TagMapRoleDdl(RequiredRoles.Concat(OptionalRoles)));
             _logger.LogInformation("CPM loop registry schema ensured");
         }
         catch

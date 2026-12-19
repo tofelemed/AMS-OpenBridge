@@ -62,6 +62,9 @@ public sealed record LoopTuple(
                     if (Roles.TryGetValue(role, out var obs)) obs.WriteTo(w, role);
                     else if (role == "vp") w.WriteNull("vp");
                 }
+                // CHG-356: member signals the tuple carries, in vocabulary order; absent ones are not written.
+                foreach (var role in MemberSignals.Roles)
+                    if (Roles.TryGetValue(role, out var obs)) obs.WriteTo(w, role);
                 w.WriteEndObject();
             }
             // CHG-228: appended last so a backfill sample is the live document plus two keys.
@@ -84,7 +87,7 @@ public sealed record LoopTuple(
 /// event_ts_ms is process time, not ingestion time — and a tick whose members have
 /// all gone quiet is skipped rather than re-stamped.
 /// </summary>
-public sealed class LoopJoiner
+public sealed partial class LoopJoiner
 {
     private sealed class Member
     {
@@ -429,22 +432,13 @@ public sealed class LoopJoiner
         return output;
     }
 
-    /// <summary>The schema-1.1 roles block: one observation per tuple member plus MODE.
-    /// Per-role quality is THAT role's verdict (1.0's worst-of ignored vp/mode quality).</summary>
+    /// <summary>The schema-1.1 roles block: one observation per tuple member plus MODE, plus (CHG-356) each member
+    /// signal the loop holds. Per-role quality is THAT role's verdict (1.0's worst-of ignored vp/mode quality).</summary>
     private static IReadOnlyDictionary<string, RoleObservation> BuildRoles(LoopState state, long tupleTs, long heldBefore)
     {
         var roles = new Dictionary<string, RoleObservation>(StringComparer.Ordinal);
-        foreach (var (role, m) in state.Members)
-        {
-            roles[role] = new RoleObservation(
-                Value: m.Value, StringValue: null,
-                SampleTsMs: m.TsMs, VerifiedTsMs: m.TsMs,
-                QualityNative: m.QualityNative, Quality: m.Quality.ToString(),
-                Unit: m.Unit,
-                Held: heldBefore > 0 && m.TsMs <= heldBefore,
-                AgeMs: Math.Max(0, tupleTs - m.TsMs),
-                QualityProtocol: m.QualityProtocol);
-        }
+        foreach (var (role, m) in state.Members) roles[role] = Observe(m, tupleTs, heldBefore);
+        AddMemberSignalRoles(roles, state, tupleTs, heldBefore);
         if (state.Mode is not null)
         {
             roles["mode"] = new RoleObservation(

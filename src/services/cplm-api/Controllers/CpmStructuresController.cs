@@ -8,8 +8,9 @@ namespace Traverse.CplmApi.Controllers;
 /// <summary>
 /// Loop types Phase 1 (docs/next-release/loop-types-phase1-design.md): control structures (cascade, ratio, split range,
 /// override, feedforward) and a loop's normal mode. Reading needs analytics.view; every change needs cpm.manage (Engineer
-/// and higher). An Engineer proposes, a different person confirms or rejects; an Admin / SuperAdmin decides alone. Only a
-/// cascade can be confirmed in this version. Errors carry a plain sentence the screen shows as it is.
+/// and higher). An Engineer proposes, a different person confirms or rejects; an Admin / SuperAdmin decides alone. CHG-357
+/// (loop types Phase 5): any kind can be confirmed once it is ready (its signals and settings are there; a cascade always
+/// is). Errors carry a plain sentence the screen shows as it is.
 /// </summary>
 [ApiController]
 [Route("api/v1/cpm")]
@@ -54,6 +55,33 @@ public sealed class CpmStructuresController : ControllerBase
             : NotFound(Error("NOT_FOUND", $"No default settings for the role '{role.Trim()}'."));
     }
 
+    /// <summary>
+    /// CHG-358 (loop types Phase 5): the extra signals a structure may need (contract member_signals) and the known structure
+    /// settings per kind (contract settings), read-only: {signals: [...], settings: {KIND: {key: meaning}}}.
+    /// </summary>
+    [HttpGet("structures/member-signals")]
+    [Authorize(Policy = "analytics.view")]
+    public IActionResult MemberSignalCatalogue() => Content(MemberSignals.ViewJson(), "application/json");
+
+    /// <summary>CHG-358: can this structure be confirmed? {structureId, kind, status, ready, items}.</summary>
+    [HttpGet("structures/{id:guid}/readiness")]
+    [Authorize(Policy = "analytics.view")]
+    public Task<IActionResult> Readiness(Guid id, CancellationToken ct) =>
+        Run(async () => await _store.ReadinessAsync(id, ct) is { } r
+            ? Ok(StructureReadinessView.Of(r.Structure, r.Readiness))
+            : NotFound(Error("NOT_FOUND", $"No structure {id}.")));
+
+    /// <summary>CHG-358: the readiness of a draft (the same body as a new structure; nothing is saved): {kind, ready, items}.
+    /// A request a save would refuse gets the same answer as the save.</summary>
+    [HttpPost("structures/readiness")]
+    [Authorize(Policy = "analytics.view")]
+    public Task<IActionResult> DraftReadiness([FromBody] StructureRequest? req, CancellationToken ct) =>
+        Run(async () =>
+        {
+            var (kind, readiness) = await _store.DraftReadinessAsync(req, ct);
+            return Ok(DraftReadinessView.Of(kind, readiness));
+        });
+
     [HttpGet("structures/{id:guid}")]
     [Authorize(Policy = "analytics.view")]
     public Task<IActionResult> Get(Guid id, CancellationToken ct) =>
@@ -77,7 +105,7 @@ public sealed class CpmStructuresController : ControllerBase
             ? Content(CascadePairView.ResponseJson(id, records), "application/json")
             : NotFound(Error("NOT_FOUND", $"No structure {id}."));
 
-    /// <summary>Propose a structure (an Admin / SuperAdmin saving a cascade confirms it at once).</summary>
+    /// <summary>Propose a structure (an Admin / SuperAdmin saving a ready structure confirms it at once; CHG-357).</summary>
     [HttpPost("structures")]
     [Authorize(Policy = "cpm.manage")]
     public Task<IActionResult> Create([FromBody] StructureRequest? req, CancellationToken ct) =>

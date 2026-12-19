@@ -90,6 +90,11 @@ public final class G12Result implements Serializable {
      * start and end ({@code cascade.CascadeStamp}); null for every other loop, and then the key is not written at all.
      */
     public ObjectNode cascade;
+    /**
+     * CHG-365 (loop types Phase 5, item 5.6): a ratio slave's, split-range controller's, override candidate's or feedforward
+     * loop's structure stamp ({@code cascade.TypeStamp}); null for every other loop, and then the key is not written at all.
+     */
+    public ObjectNode structure;
     public List<String> healthExclusions = new ArrayList<>();
     public String methodRunId = "", bundleHash = "legacy", datasetHash = "", purpose = "LIVE", analysisRunId = "";
     public int contextRevision, resultRevision = 1;
@@ -145,6 +150,7 @@ public final class G12Result implements Serializable {
         n.put("controller_snapshot_ref", controllerSnapshotRef);
         if (controllerSnapshot != null) n.set("controller_snapshot", controllerSnapshot);
         if (cascade != null) n.set("cascade", cascade);
+        if (structure != null) n.set("structure", structure);
         ArrayNode hx = n.putArray("health_exclusions");
         for (String h : healthExclusions) hx.add(h);
         n.put("method_run_id", methodRunId);
@@ -193,6 +199,7 @@ public final class G12Result implements Serializable {
             g.controllerSnapshotRef = n.path("controller_snapshot_ref").asText("");
             if (n.path("controller_snapshot").isObject()) g.controllerSnapshot = (ObjectNode) n.get("controller_snapshot");
             if (n.path("cascade").isObject()) g.cascade = (ObjectNode) n.get("cascade");
+            if (n.path("structure").isObject()) g.structure = (ObjectNode) n.get("structure");
             for (JsonNode h : n.path("health_exclusions")) g.healthExclusions.add(h.asText());
             g.methodRunId = n.path("method_run_id").asText("");
             g.bundleHash = n.path("bundle_hash").asText("legacy");

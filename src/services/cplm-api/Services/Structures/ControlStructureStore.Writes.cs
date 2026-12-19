@@ -7,21 +7,26 @@ namespace Traverse.CplmApi.Services.Structures;
 
 public sealed partial class ControlStructureStore
 {
-    /// <summary>Saves a new structure: CONFIRMED when an Admin / SuperAdmin saves a cascade, otherwise PROPOSED.</summary>
+    /// <summary>Saves a new structure: CONFIRMED when an Admin / SuperAdmin saves a ready structure (CHG-357: a cascade is
+    /// always ready; the other kinds when their signals and settings are there), otherwise PROPOSED.</summary>
     public async Task<StructureResult> CreateAsync(StructureRequest? req, string actor, IReadOnlyList<string> roles, CancellationToken ct)
     {
         var v = ControlStructureRules.Validate(req, DateTime.UtcNow);
         var elevated = ControlStructureRules.ElevatedRole(roles);
-        var (status, message) = ControlStructureRules.InitialStatus(v.Kind, elevated is not null);
         await EnsureSchemaAsync(ct);
         var id = Guid.NewGuid();
         StructureView after;
+        string? message;
         await using (var conn = await _db.OpenConnectionAsync(ct))
         await using (var tx = await conn.BeginTransactionAsync(ct))
         {
             await LockAsync(conn, tx);
             var members = await ResolveMembersAsync(conn, tx, v.Members);
-            if (v.Kind == StructureKinds.Cascade)
+            var readiness = await ReadinessOfAsync(conn, tx, v.Kind, members.Select(m => (m.LoopId, m.Role)).ToList(), v.ParametersJson);
+            (var status, message) = ControlStructureRules.InitialStatus(v.Kind, elevated is not null, readiness);
+            if (status == StructureStatuses.Confirmed)
+                await EnsureActivationFitsAsync(conn, tx, v.Kind, members, v.ValidFrom, null);   // CHG-357: + the Phase 5 rules
+            else if (v.Kind == StructureKinds.Cascade)
                 ControlStructureRules.EnsureCascadeFits(members, await ActiveCascadesAsync(conn, tx, v.ValidFrom, null));
             await conn.ExecuteAsync("""
                 INSERT INTO cpm.control_structure (structure_id, kind, name, status, valid_from, parameters, note, created_by, updated_by)
@@ -73,7 +78,8 @@ public sealed partial class ControlStructureStore
         return new StructureResult(after);   // a proposal is not active: nothing to re-publish
     }
 
-    /// <summary>A different person (Engineer or higher; an Admin / SuperAdmin may decide alone) confirms a proposed cascade.</summary>
+    /// <summary>A different person (Engineer or higher; an Admin / SuperAdmin may decide alone) confirms a proposed structure.
+    /// CHG-357: a structure that is not ready is refused (409) with the plain list of what is missing.</summary>
     public async Task<StructureResult> ConfirmAsync(Guid id, string? note, string actor, IReadOnlyList<string> roles, CancellationToken ct)
     {
         var elevated = ControlStructureRules.ElevatedRole(roles);
@@ -85,10 +91,11 @@ public sealed partial class ControlStructureStore
             await LockAsync(conn, tx);
             var before = await LoadAsync(conn, tx, id, forUpdate: true) ?? throw NotFound(id);
             ControlStructureRules.EnsureCanDecide(before.Status, before.CreatedBy, before.UpdatedBy, actor, elevated is not null, StructureActions.Confirm);
-            ControlStructureRules.EnsureConfirmable(before.Kind);
             // the members are checked again: a loop may have been retired, or another cascade confirmed, since the proposal
             var members = await ResolveMembersAsync(conn, tx, before.Members.Select(m => new StructureMember(m.LoopId, m.Role, m.OutputDrives, "{}")).ToList());
-            ControlStructureRules.EnsureCascadeFits(members, await ActiveCascadesAsync(conn, tx, before.ValidFrom, id));
+            var readiness = await ReadinessOfAsync(conn, tx, before.Kind, members.Select(m => (m.LoopId, m.Role)).ToList(), ParametersText(before.Parameters));
+            ControlStructureRules.EnsureReady(before.Kind, readiness);
+            await EnsureActivationFitsAsync(conn, tx, before.Kind, members, before.ValidFrom, id);
             await conn.ExecuteAsync("""
                 UPDATE cpm.control_structure SET status = 'CONFIRMED', confirmed_by = @actor, confirmed_at = NOW() WHERE structure_id = @id
                 """, new { id, actor }, tx);

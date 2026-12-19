@@ -9,8 +9,7 @@ public static class StructureKinds
 {
     public const string Cascade = "CASCADE";
     public static readonly string[] All = { Cascade, "RATIO", "SPLIT_RANGE", "OVERRIDE", "FEEDFORWARD" };
-    /// <summary>Only a cascade can be confirmed in this release step; the others need their member signals (Phase 5).</summary>
-    public static bool Confirmable(string kind) => kind == Cascade;
+    // CHG-357 (loop types Phase 5): every kind can be confirmed once it is ready (StructureReadiness); a cascade always is.
 }
 
 public static class StructureStatuses

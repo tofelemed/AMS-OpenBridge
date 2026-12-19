@@ -1527,3 +1527,8 @@ ALTER TABLE cpm.loop_health_context
     ADD COLUMN IF NOT EXISTS link_kind text,
     ADD COLUMN IF NOT EXISTS partner_loop_id text,
     ADD COLUMN IF NOT EXISTS no_comm boolean NOT NULL DEFAULT false;
+
+-- loop types Phase 5 (CHG-357, 79_cplm_member_signal_roles.sql / cpm-31): member-signal roles in cpm.loop_tag_map
+ALTER TABLE cpm.loop_tag_map DROP CONSTRAINT IF EXISTS loop_tag_map_signal_role_check;
+ALTER TABLE cpm.loop_tag_map ADD CONSTRAINT loop_tag_map_signal_role_check CHECK (signal_role IN
+    ('PV','SP','OP','VP','MODE','STATUS','QUALITY','UPSTREAM','UTILITY','WILD_FLOW','RATIO_SP','VP_B','SEL','FF','FF_ON'));

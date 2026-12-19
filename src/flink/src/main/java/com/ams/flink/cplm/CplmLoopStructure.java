@@ -73,6 +73,16 @@ public class CplmLoopStructure implements Serializable {
         public Double speedRatio;
         public String speedRatioState, speedRatioReason;
         public Long speedRatioAtMs;
+        /**
+         * CHG-359 (loop types Phase 5): the structure's settings as cplm-api puts them on a RATIO / SPLIT_RANGE / OVERRIDE /
+         * FEEDFORWARD membership ({@code settings}; contracts/loop-roles/v1.json {@code settings}): the ratio and the "very low
+         * wild flow" limit (engineering unit), the split points (controller output % where valve A / B is closed and fully
+         * open) and the dead band, the override selector. {@code wildFlowLow/High} are filled by {@link CascadeScales#fill} from
+         * the first WILD_FLOW member loop's PV range (a ratio's slave span uses {@code slaveSpLow/High}). All null on a cascade
+         * and until a Phase 5 structure is confirmed. POJO evolution: fields added after Phase 3, older savepoints restore null.
+         */
+        public Double ratio, ratioLowWildFlow, aClosedAt, aOpenAt, bClosedAt, bOpenAt, splitDeadBand, wildFlowLow, wildFlowHigh;
+        public String selector;
 
         public Membership() {
         }

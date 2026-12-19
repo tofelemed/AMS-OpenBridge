@@ -8,8 +8,11 @@ lab env file, never printed). Loops come from lt_plant.Plant, so the simulator a
   python lt_setup.py                  # register (idempotent: re-running updates loops, skips existing structures)
   python lt_setup.py --teardown       # retire the LT_ structures and retire (bulk-delete) the LT_ loops
 
-Structures: the cascade is CONFIRMED at once (admin decides alone). Ratio, split range, override and feedforward can only
-be PROPOSED in this version (they need their Phase 5 member signals); the API answers with a plain sentence saying so.
+Structures: every structure is CONFIRMED at once when it is ready (admin decides alone). A cascade is always ready. Ratio,
+split range, override and feedforward (Phase 5, CHG-357) are ready once their member signals and settings are there; this
+script declares the Phase 5 extra signals in the Loop Registry (VP_B on LT_PIC30320, SEL on LT_FIC10601 / LT_PIC10601, FF on
+LT_TIC10501). They only carry values when lt_sim.py runs with --extra-signals AND the lab data source maps the leaves in
+param_roles: {"VPB": "vp_b", "SEL": "sel", "FF": "ff"}. A structure that is not ready stays PROPOSED with a plain sentence.
 """
 from __future__ import annotations
 
@@ -23,6 +26,10 @@ from lt_plant import LOCATION, Plant
 TOPOLOGY = {("CASCADE", "MASTER"): "CASCADE_MASTER", ("CASCADE", "SLAVE"): "CASCADE_SLAVE",
             "RATIO": "RATIO", "SPLIT_RANGE": "SPLIT_RANGE", "OVERRIDE": "OVERRIDE", "FEEDFORWARD": "FEEDFORWARD"}
 
+# Phase 5 extra signals (CHG-356/357): DCS leaf published by lt_sim --extra-signals -> Loop Registry role
+MEMBER_SIGNALS = {"LT_PIC30320": [("VPB", "VP_B")], "LT_FIC10601": [("SEL", "SEL")], "LT_PIC10601": [("SEL", "SEL")],
+                  "LT_TIC10501": [("FF", "FF")]}
+
 STRUCTURES = [
     {"kind": "CASCADE", "name": "LT cascade: reactor 1 temperature -> cooling water",
      "note": "Lab test plant (plan item 0.8)",
@@ -33,6 +40,8 @@ STRUCTURES = [
      "members": [{"loopId": "LT_FIC10403", "role": "RATIO_SLAVE", "outputDrives": "VALVE"},
                  {"loopId": "LT_FIC10401", "role": "WILD_FLOW", "outputDrives": "VALVE"}]},
     {"kind": "SPLIT_RANGE", "name": "LT split range: degasser pressure", "note": "Lab test plant (plan item 0.8)",
+     # controller output % where each valve is closed / fully open (lt_plant._split_range): A opens 50 -> 100, B opens 50 -> 0
+     "parameters": {"aClosedAt": 50, "aOpenAt": 100, "bClosedAt": 50, "bOpenAt": 0, "splitDeadBand": 2},
      "members": [{"loopId": "LT_PIC30320", "role": "MASTER"},
                  {"loopId": "LT_PV30320A", "role": "VALVE_A", "outputDrives": "VALVE",
                   "parameters": {"splitLow": 50, "splitHigh": 100}},
@@ -55,6 +64,8 @@ def loop_requests(plant: Plant) -> list:
         roles = ["PV", "SP", "OP", "MODE"] + (["VP"] if lp.has_vp else [])
         tags = [{"signalRole": r, "unsPath": f"{prefix}/{lp.tag.lower()}.{r.lower()}", "sourceSystem": "ot-gateway",
                  "sourceTag": f"{lp.fcs}.{lp.tag}.{r}"} for r in roles]
+        tags += [{"signalRole": role, "unsPath": f"{prefix}/{lp.tag.lower()}.{leaf.lower()}", "sourceSystem": "ot-gateway",
+                  "sourceTag": f"{lp.fcs}.{lp.tag}.{leaf}"} for leaf, role in MEMBER_SIGNALS.get(lp.tag, [])]
         topology = TOPOLOGY.get((lp.structure, lp.role)) or TOPOLOGY.get(lp.structure) or "SINGLE"
         out.append({
             "loopId": lp.tag, "displayName": f"LT test: {lp.desc}", "site": LOCATION["site"], "area": LOCATION["area"],

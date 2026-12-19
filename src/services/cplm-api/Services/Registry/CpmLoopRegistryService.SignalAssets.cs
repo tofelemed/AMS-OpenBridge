@@ -28,9 +28,11 @@ public sealed partial class CpmLoopRegistryService
     /// Roles outside this set (STATUS, QUALITY, UPSTREAM, UTILITY) are
     /// deliberately not projected: their data never lands at the loop historian
     /// device, and an override pointing there would recreate the exact
-    /// resolved-but-empty binding this projection exists to eliminate.
+    /// resolved-but-empty binding this projection exists to eliminate. CHG-357: the
+    /// loop types Phase 5 member signals (WILD_FLOW, RATIO_SP, VP_B, SEL, FF, FF_ON)
+    /// are outside it too, for the same reason.
     /// </summary>
-    private static readonly string[] StoredSignalRoles = { "PV", "SP", "OP", "VP", "MODE" };
+    internal static readonly string[] StoredSignalRoles = { "PV", "SP", "OP", "VP", "MODE" };
 
     /// <summary>
     /// Sparkplug device id for a loop — the edge node's sanitizer

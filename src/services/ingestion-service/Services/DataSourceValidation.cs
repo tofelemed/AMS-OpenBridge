@@ -214,6 +214,8 @@ public static partial class DataSourceValidation
                 var r = role.Trim();
                 if (ReservedTupleFields.Contains(r))
                     return ($"role '{r}' shadows a tuple contract field", "loop_ingest.param_roles");
+                // CHG-356: the Phase 5 member-signal roles (wild_flow, ratio_sp, vp_b, sel, ff, ff_on) pass this rule
+                // as they are; nothing here may reject them (MemberSignalTests pins it).
                 if (!r.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_'))
                     return ($"role '{r}' must be lowercase [a-z0-9_]", "loop_ingest.param_roles");
             }

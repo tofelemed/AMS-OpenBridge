@@ -208,6 +208,8 @@ public abstract class CplmGateResultFields implements Serializable {
     public com.ams.flink.cplm.engine.InteractionSummary interaction;
     /** CHG-264..CHG-270 (loop types Phase 2): the cascade pair window and this loop's role in it; null outside a cascade. */
     public com.ams.flink.cplm.structure.PairAssessment cascade;
+    /** CHG-360..363 (loop types Phase 5): the ratio / split range / override / feedforward window; null otherwise. */
+    public com.ams.flink.cplm.structure.TypeAssessment structure;
     /** CHG-265: the declared normal mode and the share of the window in it; null unless the registry declares one. */
     public String normalMode;
     public Double normalModePct;

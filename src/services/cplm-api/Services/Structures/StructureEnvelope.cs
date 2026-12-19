@@ -2,6 +2,9 @@
 // batch (one query each, grouped in memory) and the JSON the engine receives. No new topic, job or consumer group.
 // CHG-294 (loop types Phase 3): a CASCADE membership gains "speedRatio" (the structure's newest cascade pair record, read for
 // the whole batch in one query) ONLY when such a record exists, so every envelope without one stays byte-identical.
+// CHG-358 (loop types Phase 5): a RATIO / SPLIT_RANGE / OVERRIDE / FEEDFORWARD membership gains "settings" (the structure's
+// valid known settings, StructureSettings.ForEnvelope) after "partners" ONLY when it has some; a CASCADE membership and every
+// loop without a Phase 5 membership stay byte-identical.
 using System.Globalization;
 using System.Text.Json;
 using Dapper;
@@ -22,7 +25,7 @@ public static class StructureEnvelope
     /// <summary>One active confirmed structure a loop belongs to, with the other members. CHG-294: <paramref name="SpeedRatio"/>
     /// = the structure's newest cascade pair record, null when it has none (then the key is not sent).</summary>
     public sealed record Membership(Guid StructureId, string Kind, string Role, string? OutputDrives, DateTime ValidFrom, IReadOnlyList<Partner> Partners,
-        EnvelopeSpeedRatio? SpeedRatio = null);
+        EnvelopeSpeedRatio? SpeedRatio = null, IReadOnlyDictionary<string, object>? Settings = null);
 
     public const string CascadeKind = "CASCADE";
 
@@ -35,7 +38,7 @@ public static class StructureEnvelope
     /// <summary>Only CONFIRMED structures whose period covers now; the partners are the structure's other members.</summary>
     public const string MembershipsSql = """
         SELECT m.loop_id AS Loop, s.structure_id AS StructureId, s.kind AS Kind, m.role AS Role, m.output_drives AS OutputDrives,
-               s.valid_from AS ValidFrom, p.loop_id AS PartnerId, p.role AS PartnerRole
+               s.valid_from AS ValidFrom, p.loop_id AS PartnerId, p.role AS PartnerRole, s.parameters::text AS Parameters
         FROM cpm.control_structure_member m
         JOIN cpm.control_structure s ON s.structure_id = m.structure_id
         LEFT JOIN cpm.control_structure_member p ON p.structure_id = m.structure_id AND p.loop_id <> m.loop_id
@@ -53,9 +56,11 @@ public static class StructureEnvelope
 
     public static async Task<Dictionary<string, List<Membership>>> ReadMembershipsAsync(NpgsqlConnection conn, string[] ids)
     {
-        var rows = await conn.QueryAsync<(string Loop, Guid StructureId, string Kind, string Role, string? OutputDrives, DateTime ValidFrom,
-            string? PartnerId, string? PartnerRole)>(MembershipsSql, new { ids });
-        var grouped = Group(rows);
+        var rows = (await conn.QueryAsync<(string Loop, Guid StructureId, string Kind, string Role, string? OutputDrives, DateTime ValidFrom,
+            string? PartnerId, string? PartnerRole, string? Parameters)>(MembershipsSql, new { ids })).ToList();
+        var grouped = Group(rows.Select(r => (r.Loop, r.StructureId, r.Kind, r.Role, r.OutputDrives, r.ValidFrom, r.PartnerId, r.PartnerRole)));
+        // CHG-358: the Phase 5 settings come from the rows already read (no extra query)
+        grouped = AttachSettings(grouped, rows.GroupBy(r => r.StructureId).ToDictionary(g => g.Key, g => (g.First().Kind, g.First().Parameters)));
         // CHG-294: one more query for the batch, only when a cascade is in it
         var cascades = grouped.Values.SelectMany(l => l).Where(m => m.Kind == CascadeKind).Select(m => m.StructureId).Distinct().ToList();
         return cascades.Count == 0 ? grouped : AttachSpeedRatios(grouped, await CascadePairStore.ReadLatestAsync(conn, cascades));
@@ -68,6 +73,20 @@ public static class StructureEnvelope
         if (ratios.Count == 0) return memberships;
         return memberships.ToDictionary(e => e.Key,
             e => e.Value.Select(m => m.Kind == CascadeKind && ratios.TryGetValue(m.StructureId, out var r) ? m with { SpeedRatio = r } : m).ToList(),
+            StringComparer.Ordinal);
+    }
+
+    /// <summary>Pure (CHG-358): each RATIO / SPLIT_RANGE / OVERRIDE / FEEDFORWARD membership gets its structure's valid known
+    /// settings when it has some; a CASCADE membership and a structure without settings are unchanged.</summary>
+    public static Dictionary<string, List<Membership>> AttachSettings(Dictionary<string, List<Membership>> memberships,
+        IReadOnlyDictionary<Guid, (string Kind, string? Parameters)> structures)
+    {
+        var settings = new Dictionary<Guid, Dictionary<string, object>>();
+        foreach (var (id, s) in structures)
+            if (StructureSettings.ForEnvelope(s.Kind, s.Parameters) is { } known) settings[id] = known;
+        if (settings.Count == 0) return memberships;
+        return memberships.ToDictionary(e => e.Key,
+            e => e.Value.Select(m => m.Kind != CascadeKind && settings.TryGetValue(m.StructureId, out var k) ? m with { Settings = k } : m).ToList(),
             StringComparer.Ordinal);
     }
 
@@ -120,7 +139,8 @@ public static class StructureEnvelope
 
     /// <summary>The cplm.loop.structure value, sent for every loop: an empty memberships list (and a null normalMode) when the
     /// loop is in no active confirmed structure, so a loop that leaves one is told so. CHG-294: a CASCADE membership with a
-    /// known speed ratio ends with "speedRatio" (after partners); without one the membership is exactly as before.</summary>
+    /// known speed ratio ends with "speedRatio" (after partners); without one the membership is exactly as before. CHG-358: a
+    /// Phase 5 membership with known settings ends with "settings" (after partners); without them it is exactly as before.</summary>
     public static string StructureJson(string? normalMode, IReadOnlyList<Membership>? memberships) =>
         JsonSerializer.Serialize(new Dictionary<string, object?>
         {
@@ -140,6 +160,7 @@ public static class StructureEnvelope
             ["validFrom"] = IsoUtc(m.ValidFrom),
             ["partners"] = m.Partners.Select(p => new Dictionary<string, string> { ["loopId"] = p.LoopId, ["role"] = p.Role }).ToList(),
         };
+        if (m.Settings is { Count: > 0 } s && m.Kind != CascadeKind) d["settings"] = s;            // CHG-358
         if (m.SpeedRatio is { } r && m.Kind == CascadeKind) d["speedRatio"] = r.ToJsonObject();   // CHG-294
         return d;
     }

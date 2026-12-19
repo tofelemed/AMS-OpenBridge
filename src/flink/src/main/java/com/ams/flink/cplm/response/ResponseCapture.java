@@ -182,7 +182,8 @@ public final class ResponseCapture implements Serializable {
                 machine.onSourceGap(lastTs);
                 closed.addAll(closeLast());
             } else if (lastMode != null && auto != "AUT".equals(lastMode) && !auto) {
-                if (role != null && role.cascadeLeave) machine.onCascadeNotClosed(tS); else machine.onModeTransfer(tS);
+                if (role != null && role.selectorLeave) machine.onNotSelected(tS);              // CHG-365: an override candidate
+                else if (role != null && role.cascadeLeave) machine.onCascadeNotClosed(tS); else machine.onModeTransfer(tS);
                 closed.addAll(closeLast());
             }
         }
