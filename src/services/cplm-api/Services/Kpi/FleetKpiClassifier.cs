@@ -13,7 +13,9 @@ public static class FleetKpiClassifier
     /// (normal_mode_pct); the role exclusions get their own reasons; EXCLUDED_COUNTED_ON_PARTNER is assessed and counted on the
     /// partner (CountedOnPartner); the new Cascade open KPI. A loop outside a cascade without a declared normal mode is
     /// classified exactly as by v2 - the bump only re-stores the kept days once, so stored cascade days count the new rules.</summary>
-    public const int RuleVersion = 4;   // v4 = CHG-420: a declared normal mode / a cascade is judged only against a declared duty
+    public const int RuleVersion = 5;   // v4 = CHG-420: a declared normal mode / a cascade is judged only against a declared duty
+    // v5 = CHG-419 (R02 12.3, health mask): an instrument-health excluded window (its PV interval is masked) feeds no time-share
+    //      KPI (mode, manual, saturated, cascade open); CHG-415: EXCLUDED_NOT_SUPPORTED gets its own reason NOT_SUPPORTED
 
     /// <summary>Drill-down keys, in tile order. "all" lists every monitored loop.</summary>
     public static readonly string[] Keys =
@@ -35,7 +37,14 @@ public static class FleetKpiClassifier
         ["EXCLUDED_WAITING_FOR_SLAVE"] = "WAITING_FOR_SLAVE",
         ["EXCLUDED_BYPASSED"] = "BYPASSED",
         ["EXCLUDED_NOT_CONTROLLING"] = "NOT_CONTROLLING",
+        // CHG-415 (R02 13 / 18): a declared voted / median / compensated PV, a batch recipe or a multi-stage cascade
+        ["EXCLUDED_NOT_SUPPORTED"] = "NOT_SUPPORTED",
     };
+
+    /// <summary>CHG-419 (R02 12.3): the engine excludes a window whose used PV has masked time (F / bad / C, health_lanes.window.
+    /// pv_mask) as a whole, so its mode, saturation and cascade shares still count that masked time: they are not measured.</summary>
+    public static bool HealthMasked(KpiLoopRow r) =>
+        string.Equals((r.Diagnosis ?? "").Trim(), "EXCLUDED_INSTRUMENT_HEALTH", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>CHG-340: whether the loop declares its own normal mode (the window then carries normal_mode).</summary>
     public static bool DeclaresNormalMode(KpiLoopRow r) => !string.IsNullOrWhiteSpace(r.NormalMode);
@@ -56,14 +65,16 @@ public static class FleetKpiClassifier
         var age = r.WindowEnd is { } we ? (now - we).TotalSeconds : (double?)null;
         var fresh = age is not null && age <= t.FreshSeconds;
         // Mode and saturation are read from the loop's CURRENT window only (fresh) — a week-old AUTO % is not today's.
+        // CHG-419: never from a window whose PV time is health-masked (the shares include the masked time).
+        var timeShares = fresh && !HealthMasked(r);
         var modePct = ModePct(r);                                                                // CHG-340
-        var modeMeasured = fresh && modePct is not null;
-        var satMeasured = fresh && r.SaturationPct is not null;
+        var modeMeasured = timeShares && modePct is not null;
+        var satMeasured = timeShares && r.SaturationPct is not null;
         var inMode = modeMeasured && modePct!.Value >= t.NormalModeMin;
         var saturated = satMeasured && r.SaturationPct!.Value > t.SaturationMax;
-        var manualMeasured = fresh && r.ManualPct is not null;                                  // CHG-089
+        var manualMeasured = timeShares && r.ManualPct is not null;                             // CHG-089
         var inManual = manualMeasured && r.ManualPct!.Value >= t.ManualModeMin;
-        var (cascadeMeasured, cascadeOpen) = FleetKpiCascade.Measure(r, fresh, t);              // CHG-341
+        var (cascadeMeasured, cascadeOpen) = FleetKpiCascade.Measure(r, timeShares, t);         // CHG-341
 
         KpiLoop Make(KpiState s, string? reason = null, KpiOutcome o = KpiOutcome.None, string? band = null, string? family = null,
             IReadOnlyList<string>? limitedBy = null) =>

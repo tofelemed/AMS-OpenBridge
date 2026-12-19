@@ -24,7 +24,8 @@ import java.util.List;
  * segment ({@link PairEligibility}, H9 CHG-397) and the follow check only eligible instants; the speed ratio carries its
  * method and authority ({@link SpeedEvidence}, M1 CHG-394); the follow check uses a qualified reference model's residual
  * when one exists ({@link ReferenceResponse}, M2 CHG-395); the link check applies the declared transforms (L2 CHG-398).
- * The valve-position check {@link #vp} is unchanged here (workstream B owns it; {@link PositionerLag} is the lag helper).
+ * The valve-position check {@link #vp} allows for positioner lag through {@link BranchMap#outsideWithLag} (R02 L3, CHG-402:
+ * {@code vp_lag_tolerance_s}, default 3 s) - the one lag implementation (CHG-418 removed the unused 10 s helper).
  */
 public final class PairMeasures {
 

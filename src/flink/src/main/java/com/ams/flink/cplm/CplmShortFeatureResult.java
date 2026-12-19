@@ -142,6 +142,12 @@ public final class CplmShortFeatureResult implements Serializable {
     private void putMetric(ObjectNode out, String name, int value) {
         if (sufficientData) out.put(name, value); else out.putNull(name);
     }
+    /**
+     * CHG-416 (R02 17.1): the metric keys of {@link AbsentMetrics#SHORT_KEYS} that were missing or null in the JSON this record was read from
+     * (a window that was not computed writes them null); the fused verdict publishes them null, never the in-memory 0.
+     */
+    public List<String> absentMetrics;
+
     /** v2.5 (2C.1c): the exact intermediates for the evidence builders; transient, never serialised to the topic. */
     public transient com.ams.flink.cplm.engine.ShortIntermediates intermediates;
 
@@ -330,6 +336,7 @@ public final class CplmShortFeatureResult implements Serializable {
             r.gateProfileId = root.path("gate_profile_id").asText("");
             r.loopType = root.path("loop_type").asText("");
             r.sufficientData = root.path("sufficient_data").asBoolean(true);
+            r.absentMetrics = AbsentMetrics.of(root, AbsentMetrics.SHORT_KEYS);   // CHG-416
             return r;
         } catch (Exception e) {
             return null;

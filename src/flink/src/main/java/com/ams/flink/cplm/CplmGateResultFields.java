@@ -264,4 +264,15 @@ public abstract class CplmGateResultFields implements Serializable {
     public String recommendation = "";
     public String insufficientEvidenceReason = "";
     public List<String> observabilityFlags = new ArrayList<>();
+    /**
+     * CHG-415 (R02 13 / 18, item L5): gate -> reason for every check the loop's declared measurement kind / class makes
+     * NOT_SUPPORTED (structure/SupportScope); null for every other loop. Its metrics are published null.
+     */
+    public java.util.Map<String, String> notSupported;
+    /**
+     * CHG-416 (R02 17.1): result keys whose value was absent (missing or null) in the short / long record this verdict was
+     * fused from, so they are published null instead of the in-memory 0 (an older record, or a value never calculated).
+     * Null on every verdict fused from complete records (the usual case).
+     */
+    public List<String> absentMetrics;
 }

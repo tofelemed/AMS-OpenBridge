@@ -87,7 +87,7 @@ public sealed class StructurePhase5EnvelopeTests
     }
 
     [Fact]
-    public void A_cascade_membership_stays_byte_identical_even_with_settings_stored()
+    public void A_cascade_membership_stays_byte_identical_without_known_cascade_settings()
     {
         var before = StructureEnvelope.StructureJson("cas", new[] { Cascade() });
         before.Should().Be(
@@ -97,8 +97,8 @@ public sealed class StructurePhase5EnvelopeTests
         var attached = StructureEnvelope.AttachSettings(grouped, new Dictionary<Guid, (string, string?)> { [Sid] = ("CASCADE", """{"ratio":2,"selector":"LOW"}""") });
         attached.Should().BeSameAs(grouped, "nothing to attach: the very same memberships");
         StructureEnvelope.StructureJson("cas", attached["FIC1"]).Should().Be(before);
-        // a cascade membership never writes settings, even if one were set on it
-        StructureEnvelope.StructureJson("cas", new[] { Cascade() with { Settings = new Dictionary<string, object> { ["ratio"] = 2d } } }).Should().Be(before);
+        // CHG-417: an empty settings object is never written either
+        StructureEnvelope.StructureJson("cas", new[] { Cascade() with { Settings = new Dictionary<string, object>() } }).Should().Be(before);
     }
 
     [Fact]

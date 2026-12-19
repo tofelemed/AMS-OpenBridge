@@ -65,6 +65,8 @@ public final class CplmLoopStructureParser {
             s.normalMode = null;
             s.requiredDuty = null;
             s.dutyExceptModes = null;
+            s.measurementKind = null;
+            s.operationClass = null;
             s.memberships = new CplmLoopStructure.Membership[0];
             reject(loopId, "STRUCTURE_UNREADABLE", String.valueOf(e.getMessage()));
         }
@@ -97,6 +99,7 @@ public final class CplmLoopStructureParser {
             else reject(loopId, "NORMAL_MODE_UNKNOWN", mode);
         }
         readDuty(loopId, n.get("requiredDuty"), into);                       // CHG-420 (R02 D10)
+        readLoopClass(loopId, n, into);                                      // CHG-415 (R02 13 / 18)
         JsonNode ms = n.get("memberships");
         if (ms == null || ms.isNull()) return;
         if (!ms.isArray()) {
@@ -252,13 +255,32 @@ public final class CplmLoopStructureParser {
 
     /**
      * R02 L2 (CHG-398): a CASCADE membership's declared link transforms - {@code linkBias} (any finite number, slave SP
-     * engineering unit) and {@code linkRateLimit} (> 0, EU/s). Absent or unreadable = not declared. Never throws.
+     * engineering unit) and {@code linkRateLimit} (> 0, EU/s) - and (CHG-415) {@code cascadeLevels} (whole number 2..6). Absent
+     * or unreadable = not declared. Never throws.
      */
     static void cascadeSettings(CplmLoopStructure.Membership x, JsonNode n) {
         if (n == null || !n.isObject() || !"CASCADE".equals(x.kind)) return;
         JsonNode b = n.get("linkBias");
         x.linkBias = b != null && b.isNumber() && Double.isFinite(b.asDouble()) ? b.asDouble() : null;
         x.linkRateLimit = positive(n.get("linkRateLimit"));
+        Double levels = number(n.get("cascadeLevels"), 2, 6);                // CHG-415: whole numbers only
+        x.cascadeLevels = levels != null && levels == Math.floor(levels) ? levels.intValue() : null;
+    }
+
+    static final Set<String> MEASUREMENT_KINDS = Set.of("DIRECT", "VOTED_2OO3", "MEDIAN_SELECTED", "COMPENSATED");
+    static final Set<String> OPERATION_CLASSES = Set.of("CONTINUOUS", "BATCH_RECIPE");
+
+    /**
+     * CHG-415 (R02 13 / 18): {@code measurementKind} and {@code operationClass}; the defaults DIRECT / CONTINUOUS and an absent
+     * key = null (nothing declared); an unknown word is rejected (counted, logged) and left null.
+     */
+    static void readLoopClass(String loopId, JsonNode n, CplmLoopStructure into) {
+        String kind = upper(n.get("measurementKind"));
+        if (kind != null && !MEASUREMENT_KINDS.contains(kind)) reject(loopId, "MEASUREMENT_KIND_UNKNOWN", kind);
+        else if (kind != null && !"DIRECT".equals(kind)) into.measurementKind = kind;
+        String op = upper(n.get("operationClass"));
+        if (op != null && !OPERATION_CLASSES.contains(op)) reject(loopId, "OPERATION_CLASS_UNKNOWN", op);
+        else if (op != null && !"CONTINUOUS".equals(op)) into.operationClass = op;
     }
 
     /** The typed links of {@code cplm.loop.evidence}; empty when the value or its {@code links} is absent (an older cplm-api). */

@@ -13,6 +13,8 @@ public static class ControlStructureSchema
             CONSTRAINT ck_loop_registry_normal_mode CHECK (normal_mode IN ('AUT', 'CAS', 'RCAS', 'MAN'));
         -- CHG-420 (SME review R02 D10): the normal mode's required duty (RequiredDuties); NULL = not declared
         ALTER TABLE cpm.loop_registry ADD COLUMN IF NOT EXISTS required_duty JSONB;
+        -- CHG-415 (SME review R02 13 / 18): the declared measurement kind / operation class (LoopClasses); NULL = not declared
+        ALTER TABLE cpm.loop_registry ADD COLUMN IF NOT EXISTS loop_class JSONB;
         CREATE TABLE IF NOT EXISTS cpm.control_structure (
             structure_id UUID PRIMARY KEY,
             kind         VARCHAR(16)  NOT NULL CHECK (kind IN ('CASCADE', 'RATIO', 'SPLIT_RANGE', 'OVERRIDE', 'FEEDFORWARD')),

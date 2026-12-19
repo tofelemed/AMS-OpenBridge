@@ -31,7 +31,7 @@ public sealed class StructureSettingsR02Tests
         StructureSettings.KnownKeys["SPLIT_RANGE"].Should().Equal("aClosedAt", "aOpenAt", "bClosedAt", "bOpenAt", "splitDeadBand",
             "aAvailable", "bAvailable", "vpBranch", "branches");
         var settings = JsonDocument.Parse(RoleDefaults.RawJson).RootElement.GetProperty("settings");
-        foreach (var kind in new[] { "RATIO", "SPLIT_RANGE", "OVERRIDE", "FEEDFORWARD" })
+        foreach (var kind in new[] { "RATIO", "SPLIT_RANGE", "OVERRIDE", "FEEDFORWARD", "CASCADE" })
             settings.GetProperty(kind).EnumerateObject().Select(p => p.Name).Should().Equal(StructureSettings.KnownKeys[kind], kind);
     }
 

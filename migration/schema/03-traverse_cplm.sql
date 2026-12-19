@@ -1563,3 +1563,8 @@ ALTER TABLE cpm.loop_registry
     ADD COLUMN IF NOT EXISTS required_duty  jsonb;           -- CHG-420: {"kind":"ALWAYS"} / {"kind":"EXCEPT_MODES","exceptModes":[..]}
 ALTER TABLE analytics.cplm_event_frames
     ADD COLUMN IF NOT EXISTS linked_loop_id text;            -- CHG-422: the partner the open episode's finding moved to
+
+-- Loop types SME review R02 workstream E (81_cplm_loop_class.sql / cpm-33, CHG-415): the loop's declared measurement kind /
+-- operation class (NULL = not declared: a direct PV on a continuous loop). Also cplm-api's start-up schema (ControlStructureSchema.cs).
+ALTER TABLE cpm.loop_registry
+    ADD COLUMN IF NOT EXISTS loop_class  jsonb;              -- CHG-415: {"measurementKind":"VOTED_2OO3"} / {"operationClass":"BATCH_RECIPE"}

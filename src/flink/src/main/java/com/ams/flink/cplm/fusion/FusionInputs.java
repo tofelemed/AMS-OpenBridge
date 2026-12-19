@@ -17,6 +17,7 @@ public final class FusionInputs {
 
     /** Gates 0-4 from the short-feature stage. */
     public static void copyShort(CplmGateResult result, CplmShortFeatureResult shortF, CplmLongDiagnosticsResult longD) {
+        absent(result, shortF.absentMetrics);                                  // CHG-416
         result.completeness = shortF.completeness;
         result.badQualityPct = shortF.badQualityPct;
         result.unknownQualityPct = shortF.unknownQualityPct;
@@ -74,6 +75,7 @@ public final class FusionInputs {
 
     /** Gates 5-11 from the long-diagnostics stage, plus every long-tier decision input. */
     public static void copyLong(CplmGateResult result, CplmShortFeatureResult shortF, CplmLongDiagnosticsResult longD) {
+        absent(result, longD.absentMetrics);                                   // CHG-416
         result.acfPeriodS = longD.acfPeriodS;
         result.acfRegularity = longD.acfRegularity;
         result.acfGamma0 = longD.acfGamma0;
@@ -144,6 +146,13 @@ public final class FusionInputs {
         result.freezeEvents = longD.freezeEvents;
         result.freezeMaterial = longD.freezeMaterial;
         result.gate11Reason = longD.gate11Reason;
+    }
+
+    /** CHG-416 (R02 17.1): keys absent in a record the verdict is fused from stay absent in the verdict. */
+    static void absent(CplmGateResult result, java.util.List<String> keys) {
+        if (keys == null || keys.isEmpty()) return;
+        if (result.absentMetrics == null) result.absentMetrics = new java.util.ArrayList<>();
+        for (String k : keys) if (!result.absentMetrics.contains(k)) result.absentMetrics.add(k);
     }
 
     /**

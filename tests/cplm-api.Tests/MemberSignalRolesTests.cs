@@ -93,7 +93,8 @@ public sealed class MemberSignalRolesTests
         vpB.EnumerateObject().Select(p => p.Name).Should().Equal("role", "registryRole", "kinds", "carriedBy", "unit", "required", "meaning");
         signals.Single(s => s.GetProperty("role").GetString() == "ff_on").GetProperty("required").GetString().Should().StartWith("optional");
         var settings = root.GetProperty("settings");
-        settings.EnumerateObject().Select(p => p.Name).Should().Equal("RATIO", "SPLIT_RANGE", "OVERRIDE", "FEEDFORWARD");
+        settings.EnumerateObject().Select(p => p.Name).Should().Equal("RATIO", "SPLIT_RANGE", "OVERRIDE", "FEEDFORWARD", "CASCADE");
+        settings.GetProperty("CASCADE").EnumerateObject().Select(p => p.Name).Should().Equal(StructureSettings.KnownKeys["CASCADE"]);   // CHG-417
         settings.GetProperty("SPLIT_RANGE").EnumerateObject().Select(p => p.Name).Should().Equal(StructureSettings.KnownKeys["SPLIT_RANGE"]);
         settings.GetProperty("RATIO").EnumerateObject().Select(p => p.Name).Should().Equal(StructureSettings.KnownKeys["RATIO"]);
         settings.GetProperty("OVERRIDE").EnumerateObject().Select(p => p.Name).Should().Equal(StructureSettings.KnownKeys["OVERRIDE"]);

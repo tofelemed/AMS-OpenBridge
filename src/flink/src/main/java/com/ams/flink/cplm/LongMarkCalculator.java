@@ -81,6 +81,8 @@ public final class LongMarkCalculator {
             // CHG-360..363 (loop types Phase 5): ratio / split range / override / feedforward; null for every other loop
             r.structure = com.ams.flink.cplm.structure.TypeEvaluator.evaluate(r.loopId, newest == null ? null : newest.loopStructure,
                     slice, peersById, cutoff, markTs, profile);
+            // CHG-415 (R02 13 / 18): what the loop declares this release does not calculate; null for every other loop
+            r.notSupported = com.ams.flink.cplm.structure.SupportScope.reasons(newest == null ? null : newest.loopStructure);
             LongBufferCoverage.stamp(r, coverageFromMs);
             results.add(r);
         }

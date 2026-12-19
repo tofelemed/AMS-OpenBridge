@@ -74,6 +74,9 @@ public final class FusionStep {
                     com.ams.flink.cplm.health.HealthEffects.pairInput(health, longD.loopId), longD.loopId, longD.windowStartMs, longD.windowEndMs);
         }
         CplmGateResult fused = CplmGateFusionEngine.fuse(shortF, longD, hasStep, hasPeer, p, open, health);
+        // CHG-415 (R02 13 / 18, item L5): a declared voted / median / compensated PV, batch recipe or multi-stage cascade -
+        // its dependent checks NOT_SUPPORTED, no verdict; before the history vote and the pair attribution (a no-op otherwise)
+        com.ams.flink.cplm.structure.SupportScope.apply(fused, longD.notSupported);
         String elevatedFamily = elevatedFamilyForHistory(fused);
 
         List<String> prior = priorFamilies != null ? priorFamilies : new ArrayList<>();

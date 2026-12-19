@@ -24,6 +24,7 @@ internal static class StructureSettingsReader
             case "RATIO": ReadRatio(obj, v, p); break;
             case "SPLIT_RANGE": ReadSplitRange(obj, v, p); break;
             case "OVERRIDE": Word(obj, Selector, Selectors, "The selector must be LOW or HIGH.", v, p); break;
+            case "CASCADE": ReadCascade(obj, v, p); break;
         }
         return v;
     }
@@ -54,6 +55,16 @@ internal static class StructureSettingsReader
             v.Remove(RatioSpHigh);
         }
         Word(obj, ReverseFlow, ReverseFlows, "Reverse flow must be EXCLUDE or ALLOW.", v, p);
+    }
+
+    /// <summary>CHG-417 (R02 L2): the declared link transforms the engine applies to the expected slave SP; CHG-415 (R02 18):
+    /// the number of cascade levels (above 2 = multi-stage: the pair checks are not supported).</summary>
+    private static void ReadCascade(JsonElement obj, Dictionary<string, object> v, List<string> p)
+    {
+        Number(obj, LinkBias, _ => true, "The link bias must be a number.", v, p);
+        Number(obj, LinkRateLimit, n => n > 0, "The link rate limit must be a number above 0.", v, p);
+        Number(obj, CascadeLevels, n => n == Math.Floor(n) && n is >= MinCascadeLevels and <= MaxCascadeLevels,
+            $"The cascade levels must be a whole number from {MinCascadeLevels} to {MaxCascadeLevels}.", v, p);
     }
 
     private static void ReadSplitRange(JsonElement obj, Dictionary<string, object> v, List<string> p)

@@ -11,6 +11,9 @@
 //   * speedRatio (CASCADE only): the structure's pair records with computed_at_ms at or before the period start, published as
 //     the store re-publishes them - a new value only when (state, value rounded to 0.1, reason) differs from the last one
 //     published (CascadePairRules.Changed), carrying that record's values;
+//   * settings (CHG-417): each membership gets its structure's valid known settings (StructureSettings.ForEnvelope: a CASCADE's
+//     link transforms and levels, the Phase 5 settings) from the structure's CURRENT parameters (no history: a documented
+//     limit, as normalMode); the loop's CURRENT declared measurement kind / operation class (CHG-415) rides the value too;
 //   * a loop's periods are cut at every boundary (a structure starting or ending, a ratio publication), adjacent periods with
 //     the same JSON are merged, and the periods cover the whole range (no membership = the registry normalMode, empty list).
 // Listed: every run loop with a membership overlapping the range, and all members of those structures (the partners, which
@@ -22,7 +25,7 @@ namespace Traverse.CplmApi.Services.Structures;
 
 /// <summary>One structure as stored (cpm.control_structure).</summary>
 public sealed record TimelineStructure(Guid StructureId, string Kind, string Status, DateTime ValidFrom, DateTime? ValidTo,
-    DateTime? ConfirmedAt, DateTime? RetiredAt);
+    DateTime? ConfirmedAt, DateTime? RetiredAt, string? Parameters = null);
 
 /// <summary>One member (cpm.control_structure_member); LoopId as registered.</summary>
 public sealed record TimelineMember(Guid StructureId, string LoopId, string Role, string? OutputDrives);
@@ -85,7 +88,8 @@ public static class StructureTimeline
     /// <summary>The segments of every listed loop over [<paramref name="fromMs"/>, <paramref name="toMs"/>) (see the file header).</summary>
     public static IReadOnlyList<StructureSegment> Build(IEnumerable<string> runLoops, long fromMs, long toMs,
         IReadOnlyList<TimelineStructure> structures, IReadOnlyList<TimelineMember> members,
-        IReadOnlyDictionary<string, string?> normalModes, IReadOnlyList<TimelinePairRecord> pairRecords)
+        IReadOnlyDictionary<string, string?> normalModes, IReadOnlyList<TimelinePairRecord> pairRecords,
+        IReadOnlyDictionary<string, string?>? loopClasses = null)
     {
         if (toMs <= fromMs) return Array.Empty<StructureSegment>();
         var listed = ListedLoops(runLoops, fromMs, toMs, structures, members);
@@ -112,11 +116,14 @@ public static class StructureTimeline
             }
             var starts = cuts.Where(c => c >= fromMs && c < toMs).ToList();
             var mode = modes.GetValueOrDefault(loop);
+            string? loopClass = null;
+            if (loopClasses is not null)
+                foreach (var (k, v) in loopClasses) if (string.Equals(k, loop, StringComparison.OrdinalIgnoreCase)) { loopClass = v; break; }
             StructureSegment? open = null;
             for (var i = 0; i < starts.Count; i++)
             {
                 var at = starts[i];
-                var json = StructureEnvelope.StructureJson(mode, MembershipsAt(loop, at, own, membersOf, ratios));
+                var json = StructureEnvelope.StructureJson(mode, MembershipsAt(loop, at, own, membersOf, ratios), null, loopClass);
                 if (open is not null && open.Structure == json) continue;
                 if (open is not null) segments.Add(open with { ToMs = at });
                 open = new StructureSegment(loop, at, null, json);
@@ -147,7 +154,9 @@ public static class StructureTimeline
         var latest = new Dictionary<Guid, EnvelopeSpeedRatio>();
         foreach (var m in memberships)
             if (ratios.TryGetValue(m.StructureId, out var pubs) && pubs.LastOrDefault(p => p.AtMs <= at) is { } r) latest[m.StructureId] = r;
-        return StructureEnvelope.AttachSpeedRatios(grouped, latest)[loop];
+        var withRatios = StructureEnvelope.AttachSpeedRatios(grouped, latest);
+        // CHG-417: the structures' settings, as the live envelope attaches them (a structure without valid known settings: unchanged)
+        return StructureEnvelope.AttachSettings(withRatios, own.ToDictionary(x => x.S.StructureId, x => (x.S.Kind, x.S.Parameters)))[loop];
     }
 
     /// <summary>The partners that are not run loops (they get a context-loop entry so the job reads their samples).</summary>

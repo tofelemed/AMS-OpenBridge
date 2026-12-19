@@ -230,11 +230,13 @@ public class R02PairDynamicsTest {
             pos[k] = 20 + Math.max(0, k - 5);                            // the positioner 5 s behind
             stuck[k] = 20;
         }
-        assertFalse(PositionerLag.mismatch(ts, pos, cmd, 40, 10, 1.0));
-        assertTrue("no lag allowed: 5 pp off", PositionerLag.mismatch(ts, pos, cmd, 40, 0, 1.0));
-        assertTrue("a stuck valve is off whatever the lag", PositionerLag.mismatch(ts, stuck, cmd, 40, PositionerLag.DEFAULT_LAG_S, 1.0));
-        pos[40] = Double.NaN;
-        assertFalse("no position, no claim", PositionerLag.mismatch(ts, pos, cmd, 40, 10, 1.0));
-        assertEquals(10.0, PositionerLag.DEFAULT_LAG_S, 0);
+        // CHG-418: the one lag implementation is BranchMap.outsideWithLag (vp_lag_tolerance_s, default 3 s)
+        assertFalse(BranchMap.outsideWithLag(ts, cmd, 40, pos[40], 1.0, 10_000));
+        assertTrue("no lag allowed: 5 pp off", BranchMap.outsideWithLag(ts, cmd, 40, pos[40], 1.0, 0));
+        assertTrue("a stuck valve is off whatever the lag", BranchMap.outsideWithLag(ts, cmd, 40, stuck[40], 1.0, BranchMap.lagMs()));
+        double[] noCmd = new double[n];
+        java.util.Arrays.fill(noCmd, Double.NaN);
+        assertFalse("no command in reach, no claim", BranchMap.outsideWithLag(ts, noCmd, 40, pos[40], 1.0, 10_000));
+        assertEquals(3000L, BranchMap.lagMs());
     }
 }
