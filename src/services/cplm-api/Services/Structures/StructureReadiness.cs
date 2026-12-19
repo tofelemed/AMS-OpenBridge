@@ -4,6 +4,10 @@
 // WILD_FLOW, RATIO_SP, VP_B, SEL, FF, FF_ON; contract loop-roles v1 "member_signals"). Pure: the store reads the declared
 // roles of the member loops in one query and passes them in. A cascade is always ready (no items): unchanged.
 //
+// R02 B (D05 / D06): a split range may give its split as a list of valves (one position item per valve), the controller's
+// own VP counts as a valve's position only when the valve position branch names that valve, and the valve position items
+// are optional (they never block confirmation).
+//
 // Items: (key, loopId) is unique. State MET or MISSING. An item with optional = true never blocks (FF_ON: absent = on), it is
 // always MET. A MET item names where the value comes from: loopId + signal = that loop's registry signal, loopId alone =
 // that member loop, neither = the structure setting.
@@ -34,6 +38,9 @@ public sealed record DraftReadinessView(string Kind, bool Ready, IReadOnlyList<R
 public static class StructureReadiness
 {
     public const string Met = "MET", Missing = "MISSING";
+
+    /// <summary>The controller's own valve position registry role.</summary>
+    private const string Vp = "VP";
 
     private static readonly ReadinessResult Always = new(true, Array.Empty<ReadinessItem>());
 
@@ -96,25 +103,44 @@ public static class StructureReadiness
                 ? new("controller", "Split-range controller", Missing, Detail: "Add the split-range controller.")
                 : new("controller", "Split-range controller", Met, controller),
         };
+        // R02 B: the split is given either as the four valve A / B points or as a list of valves
+        var names = StructureSettings.BranchNames(settings);
         var absent = StructureSettings.SplitPoints.Where(k => !settings.ContainsKey(k)).ToList();
-        items.Add(absent.Count == 0
+        items.Add(names is not null || absent.Count == 0
             ? new("splitPoints", "Split points", Met)
             : new("splitPoints", "Split points", Missing,
                 Detail: $"Enter the split points: {string.Join(", ", absent.Select(k => "v" + StructureSettings.PointWord(k)[1..]))}."));
-        items.Add(Valve("valveA", "Valve A position", "VP", controller, valveA, "A", declares));
-        items.Add(Valve("valveB", "Valve B position", MemberSignals.VpB, controller, valveB, "B", declares));
+        // R02 D05 / D06: a valve's position is optional context, it never blocks confirmation. Without it that valve's
+        // position checks are unavailable and the rest of the split is still judged; a confirmed split stops the engine
+        // comparing a valve position with the unmapped controller output.
+        var vpBranch = settings.TryGetValue(StructureSettings.VpBranch, out var vb) ? (string)vb : null;
+        var valves = names ?? StructureSettings.TwoValves;
+        for (var i = 0; i < valves.Count; i++)
+        {
+            var name = valves[i];
+            var member = name == "A" ? valveA : name == "B" ? valveB : null;
+            items.Add(Valve(name, i == 0, controller, member, vpBranch, declares));
+        }
         return items;
     }
 
-    private static ReadinessItem Valve(string key, string label, string signal, string? controller, string? valveLoop, string valve,
+    /// <summary>One valve's position, always MET and optional. Its source, in order: the controller's own VP only when the
+    /// valve position branch names this valve; the controller's VP_B for valve B; the VALVE_A / VALVE_B member loop.</summary>
+    private static ReadinessItem Valve(string name, bool first, string? controller, string? valveLoop, string? vpBranch,
         Func<string?, string, bool> declares)
     {
-        if (declares(controller, signal)) return new(key, label, Met, controller, signal);
-        if (valveLoop is not null) return new(key, label, Met, valveLoop);
-        return new(key, label, Missing, controller, controller is null ? null : signal,
-            controller is null
-                ? $"Add the valve {valve} loop."
-                : $"Add the valve {valve} loop, or a valve {valve} position signal to {controller} in the Loop Registry.");
+        string key = "valve" + name, label = $"Valve {name} position";
+        if (vpBranch == name && declares(controller, Vp)) return new(key, label, Met, controller, Vp, Optional: true);
+        if (name == "B" && declares(controller, MemberSignals.VpB)) return new(key, label, Met, controller, MemberSignals.VpB, Optional: true);
+        if (valveLoop is not null) return new(key, label, Met, valveLoop, Optional: true);
+        var signal = controller is null ? null : name switch { "A" => Vp, "B" => MemberSignals.VpB, _ => null };
+        if (first && vpBranch is null && declares(controller, Vp))
+            return new(key, label, Met, controller, Vp,
+                $"Optional: {controller}'s own valve position is used once you say which valve it measures (valve position branch).", true);
+        var add = name is not ("A" or "B") ? ""
+            : controller is null ? $" Add the valve {name} loop."
+            : $" Add the valve {name} loop, or a valve {name} position signal to {controller} in the Loop Registry.";
+        return new(key, label, Met, controller, signal, $"Optional: without it valve {name}'s position checks are not available.{add}", true);
     }
 
     private static List<ReadinessItem> Feedforward(string? controlled, Func<string?, string, bool> declares)

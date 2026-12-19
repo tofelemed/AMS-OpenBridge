@@ -99,8 +99,32 @@ public class CplmLoopStructure implements Serializable {
          */
         public Double ratio, ratioLowWildFlow, aClosedAt, aOpenAt, bClosedAt, bOpenAt, splitDeadBand, wildFlowLow, wildFlowHigh;
         public String selector;
+        /**
+         * R02 (CHG-400..409): the optional settings the plant supplies later (R02 section 21, D05-D07). Ratio: bias (controlled-flow
+         * unit), basis MASS / VOLUME / MOLAR, conversion factor or the two densities, the declared working-SP limits, the
+         * reverse-flow policy EXCLUDE / ALLOW. Split range: per-valve availability (false = bypassed), the valve the controller's own
+         * VP measures (null = not confirmed: that VP is not used), and a list of valves for more than two. All null when not
+         * declared; POJO evolution: fields added after Phase 5, older savepoints restore them null.
+         */
+        public Double ratioBias, ratioConversion, wildDensity, controlledDensity, ratioSpLow, ratioSpHigh;
+        public String ratioBasis, reverseFlow, vpBranch;
+        public Boolean aAvailable, bAvailable;
+        public Branch[] branches;
 
         public Membership() {
+        }
+    }
+
+    /** R02 (CHG-404): one valve of a split range declared as a list: where it is closed and fully open (controller output %). */
+    public static class Branch implements Serializable {
+        private static final long serialVersionUID = 1L;
+
+        public String name;
+        public Double closedAt, openAt;
+        /** null = not declared (available). */
+        public Boolean available;
+
+        public Branch() {
         }
     }
 

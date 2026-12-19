@@ -24,6 +24,10 @@ public final class TypeDefaults {
     public static final double FF_QUIET_HOLD_S = 60;
     public static final double FF_EXPLAINED_MIN_SHARE = 0.30;
     public static final double MEMBER_SIGNAL_MAX_AGE_S = 30;
+    /** R02 (CHG-402, item L3): a position within the mismatch band of any command value of the last this many seconds follows. */
+    public static final double VP_LAG_TOLERANCE_S = 3;
+    /** R02 (CHG-409, item L4): selector switches per hour that flag OVERRIDE_SELECTOR_CHATTER. */
+    public static final double SELECTOR_CHATTER_SWITCHES_PER_HOUR = 6;
 
     private static final Map<String, Double> VALUES;
 
@@ -42,6 +46,8 @@ public final class TypeDefaults {
         v.put("ff_quiet_hold_s", FF_QUIET_HOLD_S);
         v.put("ff_explained_min_share", FF_EXPLAINED_MIN_SHARE);
         v.put("member_signal_max_age_s", MEMBER_SIGNAL_MAX_AGE_S);
+        v.put("vp_lag_tolerance_s", VP_LAG_TOLERANCE_S);
+        v.put("selector_chatter_switches_per_hour", SELECTOR_CHATTER_SWITCHES_PER_HOUR);
         VALUES = Collections.unmodifiableMap(v);
     }
 

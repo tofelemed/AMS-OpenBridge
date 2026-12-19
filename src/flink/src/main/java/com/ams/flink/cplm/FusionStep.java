@@ -68,6 +68,11 @@ public final class FusionStep {
 
         // CHG-303: cascade cause rule 1 from the device states (a no-op unless health is enforced for this loop)
         com.ams.flink.cplm.fusion.HealthVerdict.applyToPair(longD.cascade, health, longD.loopId, longD.windowStartMs, longD.windowEndMs);
+        // R02 H2 (CHG-400): a failed positioner makes a split / override valve finding a position-feedback fault (enforced lanes only)
+        if (health != null && health.windowed && longD.structure != null) {
+            com.ams.flink.cplm.structure.TypeAttribution.applyHealth(longD.structure,
+                    com.ams.flink.cplm.health.HealthEffects.pairInput(health, longD.loopId), longD.loopId, longD.windowStartMs, longD.windowEndMs);
+        }
         CplmGateResult fused = CplmGateFusionEngine.fuse(shortF, longD, hasStep, hasPeer, p, open, health);
         String elevatedFamily = elevatedFamilyForHistory(fused);
 

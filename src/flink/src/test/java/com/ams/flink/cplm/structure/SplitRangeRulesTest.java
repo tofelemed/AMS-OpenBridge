@@ -18,7 +18,8 @@ import static org.junit.Assert.*;
  */
 public class SplitRangeRulesTest {
     private static final int N = 240;
-    static final String LAB = "{\"aClosedAt\":50,\"aOpenAt\":100,\"bClosedAt\":50,\"bOpenAt\":0,\"splitDeadBand\":2}";
+    // R02 D06 (CHG-401): the controller's own VP counts for valve A only once vpBranch says so (lab: it measures valve A)
+    static final String LAB = "{\"aClosedAt\":50,\"aOpenAt\":100,\"bClosedAt\":50,\"bOpenAt\":0,\"splitDeadBand\":2,\"vpBranch\":\"A\"}";
 
     private static CplmLoopStructure split(String settings, String partners) {
         return structure("P1", "SPLIT_RANGE", "MASTER", partners, settings);

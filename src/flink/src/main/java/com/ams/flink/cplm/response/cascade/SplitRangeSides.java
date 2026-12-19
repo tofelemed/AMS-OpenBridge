@@ -13,8 +13,12 @@ package com.ams.flink.cplm.response.cascade;
  */
 public final class SplitRangeSides {
     public static final String CENSOR_CROSSED = "SPLIT_POINT_CROSSED";
+    /** R02 section 10 (CHG-404, E08): an event with the output in overlap (both valves open) is its own regime. */
+    public static final String CENSOR_OVERLAP = "SPLIT_OVERLAP";
+    /** R02 (CHG-404): one model per side needs two valves; a split with more is not modelled per valve. */
+    public static final String CENSOR_MORE_VALVES = "SPLIT_MORE_THAN_TWO_VALVES";
 
-    public enum Side { A, B, AT_SPLIT, CROSSED }
+    public enum Side { A, B, AT_SPLIT, CROSSED, OVERLAP }
 
     private SplitRangeSides() {
     }

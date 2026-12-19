@@ -867,3 +867,29 @@ Tests (fast test protocol, targeted; the slow parity / frozen-digest classes run
 | cplm-api (`CascadePairEnvelopeTests`, `StructureTimelineTests`, `RoleDefaultsTests`) | 41 passed |
 
 Expected frozen digests: `LongMarkCalculatorTest` and `FusionStepTest` hold no cascade fixture (unchanged expected); `LoopTypesPhase2ParityTest` / `LoopTypesPhase3ParityTest` / `LoopTypesPhase4ResponseParityTest` compare standalone or partner-less loops (unchanged expected; the mode change touches structured loops only, through `CompoundMode`); `LoopTypesPhase4RecalcParityTest` compares a recalculated cascade window with the live one (both sides get the new pair fields, so equal expected); `H2WatchParityTest` has no cascade (unchanged expected).
+
+## R02 fixes - workstream B
+
+SME review R02, items H2, H3, H7, M4, M8, M10, M11 and L4, plus the L3 positioner-lag tolerance in the valve-position
+check. Branch `feat/loop-types-r02b`. No SQL.
+
+| CHG | Item | What changed |
+|---|---|---|
+| CHG-400 | H2 (#29, E12, T24) | A valve position counts only when it passes the quality and hold-age check (`vpEligible`) and the positioner is not known INVALID. A bad travel sensor or failed positioner gives the valve state `FEEDBACK_FAULT` (flag `POSITION_FEEDBACK_FAULT`, plain recommendation "not a sticking valve"), never STUCK / VP_NOT_FOLLOWING and never a silent "no finding". Positioner health comes read-only from `HealthEffects.pairInput(...).positioner(...)` (FusionStep calls `TypeAttribution.applyHealth`). |
+| CHG-401 | H3 (#30, T16, D06) | One branch-map helper (`structure/BranchMap`) gives each valve its own command u_j = f_j(parent OP). Used by the cascade pair VP check (`PairMeasures.vp`), G14 (`VpTrackingMath`, split loops only) and the split rules. A split loop whose VP is not confirmed to a branch (`vpBranch` setting, D06) gets no branch: the VP checks say `VP_BRANCH_UNCONFIRMED` / `NO_BRANCH_CONFIRMED`, one VP is never used for two valves. |
+| CHG-402 | L3 (lag) | VP mismatch only when the position is outside the band of every command in the last `vp_lag_tolerance_s` (default 3 s: at a 5 s grid the check is as before; 10 s hid the lab sticking slave, CascadeLabScenariosTest). |
+| CHG-403 | M4 (#24, #26, E03-E05, T12-T15) | Ratio settings `ratioBias`, `ratioBasis` (MASS/VOLUME/MOLAR), `ratioConversion` or `wildDensity` + `controlledDensity`, `ratioSpLow`/`ratioSpHigh`, `reverseFlow` (EXCLUDE/ALLOW). Expected SP = ratio x converted wild + bias, then the declared limit. Route residual, tracking error and achieved ratio are reported apart. Low wild flow gives `RATIO_NOT_EVALUABLE_LOW_WILD_FLOW`; reverse flow `RATIO_NOT_EVALUABLE_REVERSE_FLOW`. No declared basis and bias (D07) = `basisState NOT_DECLARED`, no ratio claim. |
+| CHG-404 | M10 (#28, E06-E08, T16-T19) | Split range: optional `aAvailable`/`bAvailable`, a `branches` list (2-8 valves), demanded travel per branch, OVERLAP and GAP as their own regimes (no per-branch blame in overlap), capacity limitation at the transition only when a branch is unavailable (`SPLIT_CAPACITY_LIMITED`). A window held in the designed gap (E07/T17) adds `stiction:CORRECTED_SPLIT_GAP` / `geometry:CORRECTED_SPLIT_GAP` to the family disqualifiers, so a prior stiction episode closes as DIAGNOSIS_CORRECTED (T43). Response events in overlap are censored `SPLIT_OVERLAP`; splits with more than two valves `SPLIT_MORE_THAN_TWO_VALVES`. |
+| CHG-405 | H7 (#31, E11, T22, T23) | Override: the shared valve is judged once (actuator owner = first candidate by loop id) against the applied selected command, whichever controller is selected; switching windows keep that evidence; no tuning blame on an unselected controller; an unselected controller's bad transmitter stays visible (`OVERRIDE_UNSELECTED_PV_INVALID`). Unknown selection (D08) = controller checks not available. |
+| CHG-406 | M11 (#23, E09, E10, T20, T21) | Feedforward: clipped output samples are left out of the FF effort split (`FF_OUTPUT_CLIPPED`); total OP travel and valve travel are reported; a bad FF transmitter while FF still acts gives `FF_INPUT_INVALID_WHILE_ACTIVE`. |
+| CHG-407 | settings | cplm-api `StructureSettings` + new `StructureSettingsReader` validate the new keys (densities as a pair, low < high, a list or the a/b points, not both); readiness: split valve-position items optional, own VP counts only with `vpBranch`. Contract `loop-roles/v1.json` (+ the cplm-api copy): new settings keys, type defaults `vp_lag_tolerance_s` 3 s, `selector_chatter_switches_per_hour` 6. |
+| CHG-408 | M8 (#1, T40) | Every structure membership of a loop is judged (primary first, the rest in `others`); flags and exclusions of all of them apply. Missing partner context = `INSUFFICIENT_STRUCTURE_CONTEXT` on the structure object (not a result flag, so a loop without member signals keeps every other byte), local measurements still shown; instrument-fault flags of an unjudged structure stay visible. |
+| CHG-409 | L4 (#32) | Selector switch count, switches per hour, min / mean dwell per window; `OVERRIDE_SELECTOR_CHATTER` above the chatter limit. |
+
+Expected changes at the plant after the release:
+
+- Split-range loops without a `vpBranch` setting lose their own-VP and G14 VP evidence until the branch is confirmed (D06).
+- Ratio loops without `ratioBasis` and `ratioBias` show "basis not declared" instead of a ratio verdict (D07).
+- Override fan-out now sends the actuator owner its other candidates' samples.
+
+Standalone loops: results unchanged (frozen digests, see the test table in the commit report).

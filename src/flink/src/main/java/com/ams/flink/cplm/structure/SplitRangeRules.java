@@ -1,29 +1,36 @@
 package com.ams.flink.cplm.structure;
 
+import com.ams.flink.cplm.CplmLoopDynamicsProfile;
 import com.ams.flink.cplm.CplmLoopStructure;
 import com.ams.flink.cplm.CplmNormalizedSample;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * CHG-361 (loop types Phase 5, item 5.3): a split-range controller's window. One output drives two valves, so each valve is
- * checked on the samples on its own side of the split: its demand (the output mapped through its split points) against
- * its position. A valve that is shut because the output is on the other side is never "at a limit"; only a valve driven
- * fully open is. The whole-output valve shape check belongs to one valve only when one side held the window.
+ * CHG-361 (loop types Phase 5, item 5.3) with R02 section 10 (CHG-401 / CHG-404, items H3 + M10): a split-range controller's
+ * window. One output drives two or more valves through the {@link BranchMap}: each valve is checked against its OWN applied
+ * command (the output mapped through its closed / open points), never the parent output. A valve shut because the output
+ * is on another valve's side is never "at a limit"; a designed endpoint (one valve fully open while the next takes over) is
+ * no overall limitation either - only a bypassed valve that is demanded while the available ones can give no more is
+ * (capacity limited at the transition, T19). Output in OVERLAP (two valves open) is its own regime: each valve still
+ * follows its own command there, but the whole-output shape belongs to no single valve.
  *
- * Split points: the structure settings aClosedAt / aOpenAt / bClosedAt / bOpenAt (controller output % where each valve is
- * closed and fully open; open below closed = the valve opens as the output falls). Positions: valve A = the controller's
- * own VP, else the VALVE_A member loop's PV; valve B = the member signal {@code vp_b}, else the VALVE_B member loop's PV.
+ * Positions (R02 12.1 / D06): the controller's own VP only for the valve {@code vpBranch} names (not confirmed = used for no
+ * valve) and only when usable (quality and hold age, {@link MemberSignals#vp}); valve B also from the member signal
+ * {@code vp_b}; valves A / B from the VALVE_A / VALVE_B member loops. A position present but unusable on most of a valve's
+ * samples is FEEDBACK_FAULT - a fault of its own, never stiction; a failed positioner turns STUCK / VP_NOT_FOLLOWING into
+ * the same at fusion ({@link TypeAttribution#applyHealth}).
  */
 public final class SplitRangeRules {
 
     private SplitRangeRules() {
     }
 
-    /** One valve's split points; demand in % open from the controller output %. */
+    /** Valve A's or B's split points; demand in % open from the controller output % (System Response, two valves). */
     static final class Geometry {
         final double closedAt, openAt;
 
@@ -42,75 +49,107 @@ public final class SplitRangeRules {
         }
     }
 
-    /** Valve A's and B's geometry, or null when a split point is missing or a valve's two points are equal. */
+    /** The two valves' geometry (System Response's one model per side); null unless the map has exactly two valves. */
     public static Geometry[] geometry(CplmLoopStructure.Membership m) {
-        if (m == null || m.aClosedAt == null || m.aOpenAt == null || m.bClosedAt == null || m.bOpenAt == null) return null;
-        if (Math.abs(m.aOpenAt - m.aClosedAt) < 1e-9 || Math.abs(m.bOpenAt - m.bClosedAt) < 1e-9) return null;
-        return new Geometry[]{new Geometry(m.aClosedAt, m.aOpenAt), new Geometry(m.bClosedAt, m.bOpenAt)};
+        BranchMap map = BranchMap.of(m);
+        if (map == null || map.branches.size() != 2) return null;
+        BranchMap.Branch a = map.branches.get(0), b = map.branches.get(1);
+        return new Geometry[]{new Geometry(a.closedAt, a.openAt), new Geometry(b.closedAt, b.openAt)};
     }
 
     public static double deadBand(CplmLoopStructure.Membership m) {
         return m != null && m.splitDeadBand != null ? m.splitDeadBand : TypeDefaults.SPLIT_DEAD_BAND_PP;
     }
 
-    /** "A", "B" or null (at the split, or both valves moving) for one output value; used by System Response too. */
+    /** "A", "B" or null (at the split, in overlap, or not two valves) for one output value; used by System Response too. */
     public static String side(CplmLoopStructure.Membership m, double op) {
-        Geometry[] g = geometry(m);
-        if (g == null || !Double.isFinite(op)) return null;
-        boolean a = g[0].active(op, deadBand(m)), b = g[1].active(op, deadBand(m));
-        return a == b ? null : a ? "A" : "B";
+        BranchMap map = BranchMap.of(m);
+        if (map == null || map.branches.size() != 2) return null;
+        String r = map.regime(op);
+        if (r == null || BranchMap.GAP.equals(r) || BranchMap.OVERLAP.equals(r)) return null;
+        return r.equals(map.branches.get(0).name) ? "A" : "B";
+    }
+
+    /** R02 (CHG-404): the valve name, OVERLAP or GAP for one output value; null without a usable map. */
+    public static String regime(CplmLoopStructure.Membership m, double op) {
+        BranchMap map = BranchMap.of(m);
+        return map == null ? null : map.regime(op);
     }
 
     static TypeAssessment evaluate(CplmLoopStructure.Membership m, List<CplmNormalizedSample> own,
-                                   Map<String, List<CplmNormalizedSample>> peersById, long start, long end) {
+                                   Map<String, List<CplmNormalizedSample>> peersById, long start, long end,
+                                   CplmLoopDynamicsProfile profile) {
         TypeAssessment a = TypeEvaluator.base(m, own);
         a.ownJudgedShare = 1.0;
-        Geometry[] g = geometry(m);
-        if (g == null) {
+        BranchMap map = BranchMap.of(m);
+        if (map == null) {
             a.signalState = "NOT_CONFIGURED";
             a.reason = "SPLIT_POINTS_MISSING";
             return a;
         }
-        double db = deadBand(m);
-        String loopA = TypeEvaluator.partner(m, "VALVE_A"), loopB = TypeEvaluator.partner(m, "VALVE_B");
-        List<CplmNormalizedSample> pa = peers(peersById, loopA), pb = peers(peersById, loopB);
-        int n = own.size(), onlyA = 0, onlyB = 0, atSplit = 0, crossings = 0, both = 0;
+        a.vpBranch = map.vpBranch;
+        double maxAgeS = profile == null ? CplmLoopDynamicsProfile.VP_MAX_AGE_S_DEFAULT : profile.vpMaxAgeS;
+        int n = own.size(), gap = 0, overlap = 0, crossings = 0, capacity = 0;
+        long[] ts = new long[n];
+        Map<String, Integer> single = new HashMap<>();
         String last = null;
-        Double[] posA = new Double[n], posB = new Double[n];
-        String srcA = "NONE", srcB = "NONE";
+        double parentTravel = 0;
+        boolean ownVpUnassigned = false;
         for (int i = 0; i < n; i++) {
             CplmNormalizedSample s = own.get(i);
-            boolean ia = g[0].active(s.op, db), ib = g[1].active(s.op, db);
-            if (ia && !ib) onlyA++;
-            else if (ib && !ia) onlyB++;
-            else if (!ia) atSplit++;
-            String side = ia == ib ? null : ia ? "A" : "B";
-            if (side != null) {
-                if (last != null && !last.equals(side)) crossings++;
-                last = side;
+            ts[i] = s.eventTsMs;
+            if (i > 0 && Double.isFinite(s.op) && Double.isFinite(own.get(i - 1).op)) parentTravel += Math.abs(s.op - own.get(i - 1).op);
+            if (map.vpBranch == null && MemberSignals.vpPresent(s)) ownVpUnassigned = true;
+            String r = map.regime(s.op);
+            if (r == null) continue;
+            if (BranchMap.GAP.equals(r)) gap++;
+            else if (BranchMap.OVERLAP.equals(r)) overlap++;
+            else {
+                single.merge(r, 1, Integer::sum);
+                if (last != null && !last.equals(r)) crossings++;
+                last = r;
             }
-            posA[i] = MemberSignals.vp(s);
-            if (posA[i] != null) srcA = "OWN_VP";
-            else if ((posA[i] = MemberSignals.partnerPv(pa, s.eventTsMs)) != null && "NONE".equals(srcA)) srcA = "MEMBER_LOOP";
-            posB[i] = MemberSignals.value(s, MemberSignals.VP_B);
-            if (posB[i] != null) srcB = "VP_B";
-            else if ((posB[i] = MemberSignals.partnerPv(pb, s.eventTsMs)) != null && "NONE".equals(srcB)) srcB = "MEMBER_LOOP";
-            if (posA[i] != null && posB[i] != null) both++;
+            if (capacityLimited(map, s.op)) capacity++;
         }
         double hours = Math.max(end - start, 1L) / 3_600_000.0;
-        a.sideAShare = share(onlyA, n);
-        a.sideBShare = share(onlyB, n);
-        a.atSplitShare = share(atSplit, n);
+        a.sideAShare = share(single.getOrDefault("A", 0), n);
+        a.sideBShare = share(single.getOrDefault("B", 0), n);
+        a.atSplitShare = share(gap, n);
+        a.overlapShare = share(overlap, n);
         a.crossingsPerHour = crossings / hours;
-        a.dominantSide = a.sideAShare >= RoleDefaults.MASK_FULL_SHARE ? "A" : a.sideBShare >= RoleDefaults.MASK_FULL_SHARE ? "B" : null;
-        a.signalShare = share(both, n);
-        a.signalState = TypeEvaluator.signalState(a.signalShare);
+        a.parentTravelPp = parentTravel;
+        a.capacityLimitedShare = share(capacity, n);
+        for (Map.Entry<String, Integer> e : single.entrySet()) {
+            if (share(e.getValue(), n) >= RoleDefaults.MASK_FULL_SHARE) a.dominantSide = e.getKey();
+        }
+        List<Position> positions = new ArrayList<>();
+        for (BranchMap.Branch b : map.branches) positions.add(Position.read(m, map, b, own, peersById, maxAgeS));
+        int withAll = 0;
+        for (int i = 0; i < n; i++) {
+            boolean all = true;
+            for (Position p : positions) if (p.pos[i] == null) all = false;
+            if (all) withAll++;
+        }
         a.valves = new ArrayList<>();
-        a.valves.add(valve("A", srcA, loopA, g[0], g[1], own, posA, db));
-        a.valves.add(valve("B", srcB, loopB, g[1], g[0], own, posB, db));
+        for (int k = 0; k < map.branches.size(); k++) {
+            a.valves.add(SplitBranchCheck.valve(map.branches.get(k), map, positions.get(k), own, ts, ownVpUnassigned));
+        }
+        a.signalShare = share(withAll, n);
+        a.signalState = TypeEvaluator.signalState(a.signalShare);
         if (a.crossingsPerHour >= TypeDefaults.SPLIT_CROSSINGS_PER_HOUR_FLAG) a.flag("SPLIT_POINT_CYCLING");
+        if (ownVpUnassigned) a.flag("SPLIT_VP_BRANCH_NOT_CONFIRMED");
+        if (capacity > 0) a.flag("SPLIT_CAPACITY_LIMITED");
+        name(a);
+        return a;
+    }
+
+    /** The flags per valve and the worst valve finding (stuck before not following); re-run after a health change. */
+    static void name(TypeAssessment a) {
+        a.finding = null;
+        a.findingValve = null;
         TypeAssessment.Valve worst = null;
         for (TypeAssessment.Valve v : a.valves) {
+            if ("FEEDBACK_FAULT".equals(v.state)) a.flag("VALVE_" + v.valve + "_FEEDBACK_FAULT");
             if (!"STUCK".equals(v.state) && !"VP_NOT_FOLLOWING".equals(v.state)) continue;
             a.flag("VALVE_" + v.valve + "_" + v.state);
             if (worst == null || rank(v) > rank(worst)) worst = v;
@@ -120,57 +159,63 @@ public final class SplitRangeRules {
             a.findingValve = worst.valve;
             a.reason = "VALVE_" + worst.valve + "_" + worst.state;
         }
-        return a;
     }
 
-    static TypeAssessment.Valve valve(String name, String src, String memberLoop, Geometry me, Geometry other,
-                                      List<CplmNormalizedSample> own, Double[] pos, double db) {
-        TypeAssessment.Valve v = new TypeAssessment.Valve();
-        v.valve = name;
-        v.positionSource = src;
-        v.memberLoopId = "MEMBER_LOOP".equals(src) ? memberLoop : null;
-        int n = own.size(), active = 0, withPos = 0, mismatch = 0, saturated = 0, closedByOther = 0;
-        double dLo = Double.POSITIVE_INFINITY, dHi = Double.NEGATIVE_INFINITY, pLo = dLo, pHi = dHi, travel = 0;
-        Double prev = null;
-        for (int i = 0; i < n; i++) {
-            double op = own.get(i).op;
-            boolean on = me.active(op, db);
-            if (!on && other.active(op, db)) closedByOther++;
-            if (pos[i] != null) {
-                if (prev != null) travel += Math.abs(pos[i] - prev);
-                prev = pos[i];
-            }
-            if (!on) continue;
-            active++;
-            double d = me.demand(op);
-            if (d >= 100.0 - RoleDefaults.LIMIT_TOLERANCE_PP) saturated++;
-            if (pos[i] == null) continue;
-            withPos++;
-            dLo = Math.min(dLo, d);
-            dHi = Math.max(dHi, d);
-            pLo = Math.min(pLo, pos[i]);
-            pHi = Math.max(pHi, pos[i]);
-            if (Math.abs(pos[i] - d) > RoleDefaults.VP_MISMATCH_PP) mismatch++;
+    /**
+     * T19: a bypassed valve is commanded open while every available valve that is commanded is already fully open - the
+     * arrangement has no more capacity here. A designed endpoint with the next valve available is never counted (T16).
+     */
+    static boolean capacityLimited(BranchMap map, double op) {
+        if (!Double.isFinite(op)) return false;
+        boolean bypassedDemanded = false;
+        for (BranchMap.Branch b : map.branches) {
+            if (!b.active(op, map.deadBand)) continue;
+            if (!b.available) bypassedDemanded = true;
+            else if (b.demand(op) < 100.0 - RoleDefaults.LIMIT_TOLERANCE_PP) return false;
         }
-        v.activeShare = share(active, n);
-        v.saturatedShare = share(saturated, n);
-        v.closedByOtherSideShare = share(closedByOther, n);
-        v.travelPp = "NONE".equals(src) ? null : travel;
-        if (withPos > 0) v.mismatchShare = (double) mismatch / withPos;
-        if ("NONE".equals(src)) v.state = "NO_VP";
-        else if (withPos < RoleDefaults.MIN_PAIR_SAMPLES) v.state = "NOT_RESOLVABLE";
-        else if (dHi - dLo >= TypeDefaults.VALVE_STUCK_DEMAND_MOVE_PP && pHi - pLo < TypeDefaults.VALVE_STUCK_BAND_PP) v.state = "STUCK";
-        else if (v.mismatchShare >= RoleDefaults.VP_MISMATCH_MIN_SHARE) v.state = "VP_NOT_FOLLOWING";
-        else v.state = "VP_FOLLOWS";
-        return v;
+        return bypassedDemanded;
+    }
+
+    /** One valve's position per sample: the usable value (or null) and whether a value was present but unusable. */
+    static final class Position {
+        String source = "NONE", memberLoop;
+        Double[] pos;
+        boolean[] invalid;
+
+        static Position read(CplmLoopStructure.Membership m, BranchMap map, BranchMap.Branch b, List<CplmNormalizedSample> own,
+                             Map<String, List<CplmNormalizedSample>> peersById, double maxAgeS) {
+            Position p = new Position();
+            int n = own.size();
+            p.pos = new Double[n];
+            p.invalid = new boolean[n];
+            boolean ownVp = b.name.equals(map.vpBranch), vpB = "B".equals(b.name);
+            String loop = "A".equals(b.name) ? TypeEvaluator.partner(m, "VALVE_A") : vpB ? TypeEvaluator.partner(m, "VALVE_B") : null;
+            List<CplmNormalizedSample> member = loop == null || peersById == null
+                    ? Collections.emptyList() : MemberSignals.sorted(peersById.get(loop));
+            for (int i = 0; i < n; i++) {
+                CplmNormalizedSample s = own.get(i);
+                if (ownVp && MemberSignals.vpPresent(s)) {
+                    p.pos[i] = MemberSignals.vp(s, maxAgeS);
+                    if (p.pos[i] != null) p.source = "OWN_VP";
+                } else if (vpB && MemberSignals.present(s, MemberSignals.VP_B)) {
+                    p.pos[i] = MemberSignals.value(s, MemberSignals.VP_B);
+                    if (p.pos[i] != null && !"OWN_VP".equals(p.source)) p.source = "VP_B";
+                } else {
+                    if (MemberSignals.at(member, s.eventTsMs) == null) continue;
+                    p.pos[i] = MemberSignals.partnerPv(member, s.eventTsMs);
+                    if (p.pos[i] != null && "NONE".equals(p.source)) {
+                        p.source = "MEMBER_LOOP";
+                        p.memberLoop = loop;
+                    }
+                }
+                p.invalid[i] = p.pos[i] == null;
+            }
+            return p;
+        }
     }
 
     private static int rank(TypeAssessment.Valve v) {
         return ("STUCK".equals(v.state) ? 2 : 1) * 1000 + (int) Math.round((v.mismatchShare == null ? 0 : v.mismatchShare) * 999);
-    }
-
-    private static List<CplmNormalizedSample> peers(Map<String, List<CplmNormalizedSample>> byId, String loop) {
-        return loop == null || byId == null ? Collections.emptyList() : MemberSignals.sorted(byId.get(loop));
     }
 
     static double share(int k, int n) {

@@ -21,6 +21,8 @@ public final class TypeRole {
     public final CplmLoopStructure.Membership membership;
     /** Split range only: both valves' split points are set (SplitRangeRules.geometry); false for the other kinds. */
     public final boolean splitPoints;
+    /** R02 (CHG-404): a split range declared with more than two valves (not modelled per side). */
+    public final boolean moreThanTwoValves;
 
     private TypeRole(CplmLoopStructure.Membership m) {
         this.membership = m;
@@ -29,6 +31,7 @@ public final class TypeRole {
         this.role = m.role;
         Object geometry = SPLIT_RANGE.equals(m.kind) ? SplitRangeRules.geometry(m) : null;
         this.splitPoints = geometry != null;
+        this.moreThanTwoValves = SPLIT_RANGE.equals(m.kind) && m.branches != null && m.branches.length > 2;
     }
 
     /** The judged Phase 5 role of the sample's own loop; null when none, or when the loop is a cascade member. */

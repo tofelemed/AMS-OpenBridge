@@ -325,16 +325,34 @@ public final class PairMeasures {
         return v;
     }
 
-    /** The slave's valve position against its output while closed (both in % of range; eligible VP only). */
+    /**
+     * The slave's valve position against its command while closed (both in % of range; eligible VP only). R02 (CHG-401 /
+     * CHG-402, H3 + L3): the command is the slave's own branch command when the slave is a split-range controller
+     * ({@link BranchMap#vpCommand}, from the slave sample's own structure, so both windows agree) - never the whole output;
+     * a split slave whose VP is not confirmed to a valve (D06, e.g. TIC10102) gets no VP check: VP_BRANCH_UNCONFIRMED. A
+     * position within the band of any command of the last {@code vp_lag_tolerance_s} follows (positioner lag).
+     */
     static void vp(PairAssessment a, PairTimeline t, Scale sc, List<Integer> closed, CplmLoopDynamicsProfile sd) {
-        int counted = 0, off = 0;
+        int n = t.slave.size(), counted = 0, off = 0, unmapped = 0;
+        long[] ts = new long[n];
+        double[] cmd = new double[n];
+        for (int i = 0; i < n; i++) {
+            CplmNormalizedSample s = t.slave.get(i);
+            ts[i] = s.eventTsMs;
+            cmd[i] = BranchMap.vpCommand(s.loopStructure, pct(s.op, sc.slaveOpLow, sc.slaveOpHigh));
+        }
+        long lag = BranchMap.lagMs();
         for (int i : closed) {
             CplmNormalizedSample s = t.slave.get(i);
             if (s.vp == null || !s.vpEligible(sd)) continue;
+            if (!Double.isFinite(cmd[i]) && BranchMap.split(s.loopStructure) != null) { unmapped++; continue; }
             counted++;
-            if (Math.abs(s.vp - pct(s.op, sc.slaveOpLow, sc.slaveOpHigh)) > RoleDefaults.VP_MISMATCH_PP) off++;
+            if (BranchMap.outsideWithLag(ts, cmd, i, s.vp, RoleDefaults.VP_MISMATCH_PP, lag)) off++;
         }
-        if (counted < RoleDefaults.MIN_PAIR_SAMPLES) return;
+        if (counted < RoleDefaults.MIN_PAIR_SAMPLES) {
+            if (unmapped > 0) a.slaveVpState = "VP_BRANCH_UNCONFIRMED";
+            return;
+        }
         a.slaveVpMismatchShare = (double) off / counted;
         a.slaveVpState = a.slaveVpMismatchShare >= RoleDefaults.VP_MISMATCH_MIN_SHARE ? "VP_NOT_FOLLOWING" : "VP_FOLLOWS";
     }

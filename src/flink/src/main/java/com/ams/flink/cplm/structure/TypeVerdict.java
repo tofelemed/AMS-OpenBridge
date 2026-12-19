@@ -11,6 +11,11 @@ import com.ams.flink.cplm.fusion.FusionEvidence;
  * record carries no {@code structure} (every loop outside these structures - the parity rule) or when the structure's
  * member signals did not arrive this window (then only the {@code structure} object itself is added, its signal_state saying
  * MISSING or NOT_CONFIGURED).
+ *
+ * R02 (CHG-405 / CHG-408): every structure of the loop counts ({@link #all}: the primary and its {@code others}, M8) - the
+ * masks are the union, the notes of each are added; a structure without its context adds INSUFFICIENT_STRUCTURE_CONTEXT
+ * (the loop's local gates stay). An override candidate whose selection is not known is never blamed as a controller
+ * (D08): its controller checks read NOT_APPLICABLE with SELECTION_UNKNOWN; its actuator and health evidence stay.
  */
 public final class TypeVerdict {
     static final String NA = RoleVerdict.NA;
@@ -23,27 +28,69 @@ public final class TypeVerdict {
         return t != null && !"MISSING".equals(t.signalState) && !"NOT_CONFIGURED".equals(t.signalState);
     }
 
+    /** The loop's structures: the primary and every further one (R02 M8); empty when none. */
+    static java.util.List<TypeAssessment> all(TypeAssessment t) {
+        java.util.List<TypeAssessment> out = new java.util.ArrayList<>();
+        if (t == null) return out;
+        out.add(t);
+        if (t.others != null) for (TypeAssessment o : t.others) if (o != null) out.add(o);
+        return out;
+    }
+
+    /** R02 D08: an override candidate with no usable selected flag this window - not known to be selected. */
+    static boolean selectionUnknown(TypeAssessment t) {
+        return t != null && "OVERRIDE".equals(t.kind) && "MISSING".equals(t.signalState);
+    }
+
+    /** The masks of this structure apply: its member signals arrived, or it is an override candidate of unknown selection. */
+    static boolean masks(TypeAssessment t) {
+        return active(t) || selectionUnknown(t);
+    }
+
+    private static TypeAssessment excluding(CplmGateResult r) {
+        for (TypeAssessment t : all(r.structure)) if (active(t) && t.ownExclusion != null) return t;
+        return null;
+    }
+
     public static boolean excluded(CplmGateResult r) {
-        TypeAssessment t = r.structure;
-        return active(t) && t.ownExclusion != null;
+        return excluding(r) != null;
     }
 
     /** Hook 2: an override candidate that was not selected for most of the window is not judged (never a fault). */
     public static CplmGateResult exclude(CplmGateResult r) {
-        TypeAssessment t = r.structure;
+        TypeAssessment t = excluding(r);
         String other = t.reason != null && t.reason.startsWith("SELECTED:") ? t.reason.substring(9) : "the other controller";
         BlockingExclusions.block(r, "EXCLUDED_" + t.ownExclusion, "Override: " + other + " was selected for most of the window");
         r.recommendation = "No action on this loop: the selector chose " + other + ". This controller is judged while it is selected.";
+        if (t.flags.contains("OVERRIDE_UNSELECTED_PV_INVALID")) {
+            r.recommendation += " Its measurement is not valid: check the transmitter before this limit is needed again.";
+        }
         return r;
     }
 
     /** Hook 3: families the role's masks do not let be selected this window. */
     public static void restrict(FusionEvidence ev, CplmGateResult r, CplmLoopDynamicsProfile profile) {
-        TypeAssessment t = r.structure;
-        if (!active(t)) return;
+        for (TypeAssessment t : all(r.structure)) if (masks(t)) restrictOne(ev, r, t);
+    }
+
+    /** R02 E07 / T17: the stationary branches are explained by the declared split gap, not by a sticking valve. */
+    static final String CORRECTED_SPLIT_GAP = "CORRECTED_SPLIT_GAP";
+
+    /**
+     * A split loop with a declared map whose output stayed in the designed gap (no branch modulating) for most of the window:
+     * the branches stand still by design, so stiction / valve-shape are not selectable and a prior stiction episode is
+     * corrected.
+     */
+    static boolean correctedSplitGap(TypeAssessment t) {
+        return t != null && "SPLIT_RANGE".equals(t.kind) && t.reason == null && t.atSplitShare != null
+                && t.atSplitShare >= RoleDefaults.ROLE_JUDGED_MIN_SHARE;
+    }
+
+    private static void restrictOne(FusionEvidence ev, CplmGateResult r, TypeAssessment t) {
         String valve = blocked(t, RoleApplicability.Check.VALVE_SHAPE), effort = blocked(t, RoleApplicability.Check.EFFORT),
                 osc = blocked(t, RoleApplicability.Check.OSCILLATION);
         if ("FEEDFORWARD".equals(t.kind) && "PASS".equals(feedbackEffort(r, t))) effort = "FEEDFORWARD_PART";
+        if (correctedSplitGap(t)) valve = CORRECTED_SPLIT_GAP;          // the episode closes as DIAGNOSIS_CORRECTED (T43)
         if (valve != null) {
             ev.stictionQualified = false;
             ev.geometrySelectable = false;
@@ -63,11 +110,24 @@ public final class TypeVerdict {
 
     /** Hook 4: notes, NOT_APPLICABLE gates and the re-judged gates; on every path of the verdict. */
     public static CplmGateResult finish(CplmGateResult r, CplmLoopDynamicsProfile profile) {
-        TypeAssessment t = r.structure;
-        if (t == null) return r;
-        if (!active(t)) return r;                                       // signal_state on the structure object says why
-        for (String f : t.flags) RoleVerdict.flag(r, f);
-        if (t.ownExclusion != null) return r;
+        java.util.List<TypeAssessment> all = all(r.structure);
+        for (TypeAssessment t : all) {
+            // notes of a judged structure stay visible, excluded or not; of a structure without its member signals only the
+            // instrument faults (R02 12.4, T21, T23) - its INSUFFICIENT_STRUCTURE_CONTEXT stays on the structure object, so a
+            // loop without member signals keeps every other byte (Phase 2 parity)
+            for (String f : t.flags) if (active(t) || instrumentFault(f)) RoleVerdict.flag(r, f);
+        }
+        if (excluded(r)) return r;
+        for (TypeAssessment t : all) if (masks(t)) finishOne(r, t, profile);
+        return r;
+    }
+
+    /** A flag that reports a failed transmitter or position feedback: visible even when the structure is not judged. */
+    static boolean instrumentFault(String f) {
+        return f.endsWith("_FEEDBACK_FAULT") || "FF_INPUT_INVALID_WHILE_ACTIVE".equals(f) || "OVERRIDE_UNSELECTED_PV_INVALID".equals(f);
+    }
+
+    private static void finishOne(CplmGateResult r, TypeAssessment t, CplmLoopDynamicsProfile profile) {
         RoleApplicability.Check[] checks = RoleApplicability.Check.values();
         for (RoleApplicability.Check c : checks) {
             if (blocked(t, c) == null) continue;
@@ -87,12 +147,13 @@ public final class TypeVerdict {
         }
         if (maskedErrorApplies(t) && blocked(t, RoleApplicability.Check.CONTROL_ERROR) == null) maskedError(r, t, profile);
         if ("SPLIT_RANGE".equals(t.kind) && t.dominantSide != null) RoleVerdict.flag(r, "VALVE_SHAPE_ON_VALVE_" + t.dominantSide);
-        return r;
     }
 
     /** Ratio below-low-wild-flow samples and override not-selected samples are taken out of G3 (per sample). */
     static boolean maskedErrorApplies(TypeAssessment t) {
-        if ("RATIO".equals(t.kind)) return t.lowWildFlowShare != null && t.lowWildFlowShare > 0;
+        if ("RATIO".equals(t.kind)) {
+            return (t.lowWildFlowShare != null && t.lowWildFlowShare > 0) || (t.reverseFlowShare != null && t.reverseFlowShare > 0);
+        }
         return "OVERRIDE".equals(t.kind) && t.ownMaskedSamples != null;
     }
 
@@ -124,8 +185,11 @@ public final class TypeVerdict {
             case WHILE_SP_QUIET: return share(t.spQuietShare) >= RoleDefaults.MASK_FULL_SHARE ? null : "ROLE_MASK_SP_NOT_QUIET";
             case WHILE_FF_QUIET: return share(t.ffQuietShare) >= RoleDefaults.MASK_FULL_SHARE ? null : "ROLE_MASK_FF_MOVING";
             case WHILE_SELECTED:
-                if (c == RoleApplicability.Check.MODE || c == RoleApplicability.Check.CONTROL_ERROR) return null;   // exclusion / per sample
-                return 1.0 - share(t.notSelectedShare) >= RoleDefaults.MASK_FULL_SHARE ? null : "ROLE_MASK_NOT_SELECTED";
+                if (c == RoleApplicability.Check.MODE) return null;                                   // the exclusion
+                if (selectionUnknown(t)) return "SELECTION_UNKNOWN";                                  // R02 D08: never blamed
+                if (c == RoleApplicability.Check.CONTROL_ERROR) return null;                          // per sample
+                // R02 D08: a sample without a usable flag is not known to be selected
+                return share(t.selectedShare) >= RoleDefaults.MASK_FULL_SHARE ? null : "ROLE_MASK_NOT_SELECTED";
             case PER_VALVE:
                 return c == RoleApplicability.Check.VALVE_SHAPE && t.dominantSide == null ? "SPLIT_RANGE_BOTH_SIDES" : null;
             default: return null;
