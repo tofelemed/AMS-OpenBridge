@@ -34,6 +34,7 @@ public static class FleetKpiRows
             UpdatingSince = V("n_refilling") is true ? Data.RefillSql.Utc(V("n_coverage_from")) : null,
             // CHG-340 / CHG-342: null for a loop without a declared normal mode / outside a cascade (the row is then as before)
             NormalMode = S(W("normal_mode")), NormalModePct = D(W("normal_mode_pct")),
+            NormalModeDetail = KpiNormalModeDetail.Parse(S(W("normal_mode_detail"))),   // CHG-420
             Cascade = FleetKpiCascade.Parse(S(W("cascade"))),
         };
     }
@@ -50,7 +51,7 @@ public static class FleetKpiRows
         "not-assessable" => loops.OrderBy(l => l.Row.Completeness ?? double.MaxValue).ThenBy(l => l.Row.LoopId),
         "stale" => loops.OrderByDescending(l => l.AgeSeconds ?? 0).ThenBy(l => l.Row.LoopId),
         // CHG-341: the least closed cascade first
-        FleetKpiCascade.OpenKey => loops.OrderBy(l => l.Row.Cascade?.ClosedOfKnown ?? double.MaxValue).ThenBy(l => l.Row.LoopId),
+        FleetKpiCascade.OpenKey => loops.OrderBy(l => FleetKpiCascade.ClosedWhenRequired(l.Row) ?? double.MaxValue).ThenBy(l => l.Row.LoopId),
         _ => loops.OrderBy(l => l.Row.LoopId),
     };
 
@@ -62,12 +63,18 @@ public static class FleetKpiRows
             new { label, value = v, threshold, unit = "fraction", comparator = cmp, measured = v is not null };
         return kpi switch
         {
-            // CHG-340: a loop with a declared normal mode is judged by its time in that mode
+            // CHG-340: a loop with a declared normal mode is judged by its time in that mode. CHG-420 (R02 15.2 / D10): when it is
+            // required, of the required-and-known time; with no declared duty the known-time share is shown, no verdict
+            "normal-mode" or "out-of-mode" or "acceptable" or "no-fault-limited" when FleetKpiClassifier.DutyPending(r)
+                => new { label = $"Time in normal mode ({r.NormalMode!.Trim().ToUpperInvariant()}), no required duty declared",
+                         value = r.NormalModeDetail?.KnownPct ?? r.NormalModePct, threshold = (double?)null, unit = "fraction",
+                         comparator = "", measured = false },
             "normal-mode" or "out-of-mode" or "acceptable" or "no-fault-limited" when FleetKpiClassifier.DeclaresNormalMode(r)
-                => Pct($"Time in normal mode ({r.NormalMode!.Trim().ToUpperInvariant()})", r.NormalModePct, t.NormalModeMin, ">="),
+                => Pct($"Time in normal mode ({r.NormalMode!.Trim().ToUpperInvariant()}) when required", r.NormalModeDetail?.RequiredPct,
+                    t.NormalModeMin, ">="),
             "normal-mode" or "out-of-mode" or "acceptable" or "no-fault-limited"
                 => Pct("Time in AUTO / CASCADE", r.AutoPct, t.NormalModeMin, ">="),
-            FleetKpiCascade.OpenKey => Pct("Time closed (of known time)", r.Cascade?.ClosedOfKnown, t.CascadeClosedMin, "<"),   // CHG-341
+            FleetKpiCascade.OpenKey => Pct("Time closed when required", FleetKpiCascade.ClosedWhenRequired(r), t.CascadeClosedMin, "<"),   // CHG-341 / 420
             "saturated" => Pct("Time with OP fully open or closed", r.SaturationPct, t.SaturationMax, ">"),
             "manual-mode" => Pct("Time in MANUAL", r.ManualPct, t.ManualModeMin, ">="),                         // CHG-089
             "oscillating" or "valve" or "effort" or "finding" or "symptom" or "periodic"
@@ -88,7 +95,8 @@ public static class FleetKpiRows
     public static object Row(KpiLoop l, string kpi, KpiThresholds t)
     {
         var row = BaseRow(l, kpi, t);
-        return FleetKpiCascade.Pair(l.Row) is { } pair ? FleetKpiCascade.WithKey(row, "pair", pair) : row;
+        // CHG-420: a declared normal mode's detail (residence, unknown share, duty share) rides its row; every other row is as before
+        return FleetKpiCascade.WithKeys(row, ("pair", FleetKpiCascade.Pair(l.Row)), ("normalModeDetail", l.Row.NormalModeDetail));
     }
 
     private static object BaseRow(KpiLoop l, string kpi, KpiThresholds t)

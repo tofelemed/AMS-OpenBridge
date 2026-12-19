@@ -126,12 +126,15 @@ public class LoopTypesPhase2ParityTest {
         assertTrue(s != null && "CAS".equals(s.normalMode));
         List<String> base = outputs(null), with = outputs(s);
         for (int k = 0; k < base.size(); k++) {
-            String stripped = with.get(k).replaceAll(",\"normal_mode\":\"CAS\",\"normal_mode_pct\":(null|[0-9.Ee-]+)", "")
+            String stripped = with.get(k).replaceAll(",\"normal_mode\":\"CAS\",\"normal_mode_pct\":(null|[0-9.Ee-]+)"
+                            + ",\"normal_mode_detail\":(null|\\{[^{}]*\\{[^{}]*\\}[^{}]*\\})", "")
                     .replace("\"NOT_IN_NORMAL_MODE\",", "").replace(",\"NOT_IN_NORMAL_MODE\"", "");
             assertEquals("only normal_mode / normal_mode_pct and the note differ (" + k + ")", base.get(k), stripped);
             assertFalse("a slave with no master loop: no pair", with.get(k).contains("\"cascade\""));
         }
-        assertTrue(with.get(1).contains("NOT_IN_NORMAL_MODE"));                 // AUTO is not CAS
+        // CHG-420 (R02 D10): AUTO is not CAS, but with no declared required duty there is no compliance note
+        assertFalse(with.get(1).contains("NOT_IN_NORMAL_MODE"));
+        assertTrue(with.get(1).contains("\"normal_mode_detail\":{\"basis\":\"SAMPLES\""));
     }
 
     // ── CHG-271: the fan-out ───────────────────────────────────────

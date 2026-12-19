@@ -41,6 +41,9 @@ public static class FleetKpiSql
                -- CHG-340: the declared normal mode and the window's share in it (only loops that declare one carry them)
                {a}.payload->>'normal_mode'                   AS {a}_normal_mode,
                ({a}.payload->>'normal_mode_pct')::float8     AS {a}_normal_mode_pct,
+               -- CHG-420 (R02 15.2): residence, unknown share and the duty-based share of a declared normal mode
+               CASE WHEN jsonb_typeof({a}.payload->'normal_mode_detail') = 'object'
+                    THEN ({a}.payload->'normal_mode_detail')::text END AS {a}_normal_mode_detail,
                -- CHG-341 / CHG-342: the cascade object of a cascade member, without its state timeline (not needed by a KPI)
                -- CHG-375: (payload->'cascade') in brackets - '-' binds tighter than '->', so without them Postgres read
                -- payload -> ('cascade' - 'state_segments') and every fleet KPI read failed with 42725 (unknown - unknown)

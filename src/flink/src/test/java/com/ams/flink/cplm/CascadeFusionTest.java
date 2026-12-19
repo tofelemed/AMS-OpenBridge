@@ -148,6 +148,11 @@ public class CascadeFusionTest {
         l.cascade.openShare = 0.9;
         l.cascade.ownJudgedShare = 0.1;
         l.cascade.ownExclusion = "WAITING_FOR_SLAVE";
+        assertFalse("CHG-420 (R02 D10): no declared duty, no 'should be closed' note",
+                fuse(l).observabilityFlags.contains("CASCADE_NOT_CLOSED"));
+        l.alignedShort.normalMode = "AUT";
+        l.alignedShort.normalModeDetail = new com.ams.flink.cplm.structure.NormalModeDetail();
+        l.alignedShort.normalModeDetail.requiredDuty = "ALWAYS";
         CplmGateResult r = fuse(l);
         assertEquals("EXCLUDED_WAITING_FOR_SLAVE", r.diagnosis);
         assertTrue(r.observabilityFlags.contains("CASCADE_NOT_CLOSED"));
@@ -192,12 +197,16 @@ public class CascadeFusionTest {
         CplmLongDiagnosticsResult l = stiction();
         l.alignedShort.normalMode = "CAS";
         l.alignedShort.normalModePct = 0.4;
+        // CHG-420 (R02 D10): the note is a duty verdict - it needs the declared duty and judges closed-when-required
+        l.alignedShort.normalModeDetail = new com.ams.flink.cplm.structure.NormalModeDetail();
+        l.alignedShort.normalModeDetail.requiredDuty = "ALWAYS";
+        l.alignedShort.normalModeDetail.requiredPct = 0.4;
         CplmGateResult r = fuse(l);
         assertEquals("CAS", r.normalMode);
         assertTrue(r.observabilityFlags.contains("NOT_IN_NORMAL_MODE"));
         assertTrue(r.toJson().contains("\"normal_mode\":\"CAS\""));
         assertEquals("a note, never a block", fuse(stiction()).diagnosis, r.diagnosis);
-        l.alignedShort.normalModePct = 0.99;
+        l.alignedShort.normalModeDetail.requiredPct = 0.99;
         assertFalse(fuse(l).observabilityFlags.contains("NOT_IN_NORMAL_MODE"));
     }
 

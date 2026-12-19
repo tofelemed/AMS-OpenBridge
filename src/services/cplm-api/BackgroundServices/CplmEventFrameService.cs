@@ -149,6 +149,7 @@ public sealed partial class CplmEventFrameService : BackgroundService
         "result_revision", "calculation_version", "calculationVersion", "dynamics_profile_version", "dynamicsProfileVersion",
         "method_run_ids",
         "cascade",   // CHG-343: the pair stamp (PairStamp.FromCascade); the rebuild projects it without its state timeline
+        "op_travel", "family_disqualifiers",   // CHG-422: valve recovery excitation + diagnosis correction
     };
 
     /// <summary>Parses one fused verdict into what the lifecycle needs; null when it is not ours to apply.</summary>
@@ -195,6 +196,11 @@ public sealed partial class CplmEventFrameService : BackgroundService
         }
         // CHG-343: a cascade member's pair problem counted on this loop stamps its episode (no cascade object = no stamp)
         var pair = root.TryGetProperty("cascade", out var cascade) ? PairStamp.FromCascade(cascade, loopId) : null;
+        // CHG-422 (R02 16): the partner the problem moved to, the window's command travel and the structural disqualifiers
+        var countedOn = cascade.ValueKind == JsonValueKind.Object ? GetString(cascade, "counted_on_loop_id") : null;
+        IReadOnlyList<string>? disqualifiers = null;
+        if (root.TryGetProperty("family_disqualifiers", out var dq) && dq.ValueKind == JsonValueKind.Array)
+            disqualifiers = dq.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList();
         return new GateVerdict(
             loopId,
             GetString(root, "window_kind") ?? "24h",
@@ -206,7 +212,7 @@ public sealed partial class CplmEventFrameService : BackgroundService
             (int)Math.Max(1, GetLong(root, "result_revision")),
             GetString(root, "calculation_version") ?? GetString(root, "calculationVersion"),
             GetString(root, "dynamics_profile_version") ?? GetString(root, "dynamicsProfileVersion"),
-            runIds, pair);
+            runIds, pair, GetNullableDouble(root, "op_travel"), countedOn, disqualifiers);
     }
 
     /// <summary>False: not JSON (skipped and counted by the retry). A verdict that is not ours to apply is handled (true).</summary>
@@ -230,7 +236,14 @@ public sealed partial class CplmEventFrameService : BackgroundService
         // CHG-033: the frame row and its evidence capture land together or not at all.
         await using var tx = await conn.BeginTransactionAsync(ct);
         var open = await ReadOpenAsync(conn, tx, v);
-        var t = EventFrameLifecycle.Apply(open.State, v, _familyChangeWindows);
+        // CHG-425 (L6): with no open episode, a fault for a window at or before the newest close (duplicate / re-fire) opens nothing
+        DateTime? lastClosed = open.State is null && EventFrameLifecycle.Classify(v.Diagnosis) == ResultClass.Fault
+            ? await conn.ExecuteScalarAsync<DateTime?>(
+                "SELECT max(closed_at) FROM analytics.cplm_event_frames " +
+                "WHERE loop_id = @loopId AND window_kind = @windowKind AND closed_at IS NOT NULL",
+                new { loopId = v.LoopId, windowKind = v.WindowKind }, tx)
+            : null;
+        var t = EventFrameLifecycle.Apply(open.State, v, _familyChangeWindows, lastClosed);
         switch (t.Kind)
         {
             case TransitionKind.Ignore:
@@ -274,10 +287,11 @@ public sealed partial class CplmEventFrameService : BackgroundService
             SELECT id, family, opened_at, closed_at, peak_diagnosis, peak_confidence, last_diagnosis, last_confidence,
                    severity, window_count, availability_state, condition_state, qualified_support_ms, support_until,
                    result_revision, close_reason, candidate_family, candidate_windows,
-                   structure_id, pair_cause, cause_loop_id, affected_loop_ids, partner_loop_id
+                   structure_id, pair_cause, cause_loop_id, affected_loop_ids, partner_loop_id, linked_loop_id
             FROM analytics.cplm_event_frames
             WHERE loop_id = @loopId AND window_kind = @windowKind AND closed_at IS NULL
             ORDER BY opened_at DESC LIMIT 1
+            FOR UPDATE   -- CHG-422: a device replacement (EpisodeApplicability) closing it meanwhile waits, never gets overwritten
             """, new { loopId = v.LoopId, windowKind = v.WindowKind }, tx);
         if (r is null) return (0, null);
         return ((long)r.id, new FrameState(
@@ -287,7 +301,7 @@ public sealed partial class CplmEventFrameService : BackgroundService
             (long?)r.qualified_support_ms ?? 0, (DateTime?)r.support_until, (int?)r.result_revision ?? 1, (string?)r.close_reason,
             (string?)r.candidate_family, (int?)r.candidate_windows ?? 0,
             PairStamp.FromColumns((Guid?)r.structure_id, (string?)r.pair_cause, (string?)r.cause_loop_id, (string[]?)r.affected_loop_ids,
-                (string?)r.partner_loop_id)));
+                (string?)r.partner_loop_id), (string?)r.linked_loop_id));
     }
 
     private static Task<long> InsertAsync(NpgsqlConnection conn, NpgsqlTransaction tx, GateVerdict v, FrameState f) => conn.ExecuteScalarAsync<long>("""
@@ -336,7 +350,7 @@ public sealed partial class CplmEventFrameService : BackgroundService
             qualified_support_ms = @supportMs, support_until = @supportUntil, result_revision = @revision,
             close_reason = @closeReason, candidate_family = @candidateFamily, candidate_windows = @candidateWindows, updated_at = NOW(),
             structure_id = @structureId, pair_cause = @pairCause, cause_loop_id = @causeLoopId,
-            affected_loop_ids = @affectedLoopIds, partner_loop_id = @partnerLoopId
+            affected_loop_ids = @affectedLoopIds, partner_loop_id = @partnerLoopId, linked_loop_id = @linkedLoopId
         WHERE id = @id
         """, new
         {
@@ -346,7 +360,7 @@ public sealed partial class CplmEventFrameService : BackgroundService
             supportUntil = f.SupportUntil, revision = f.ResultRevision, closeReason = f.CloseReason,
             candidateFamily = f.CandidateFamily, candidateWindows = f.CandidateWindows,
             structureId = f.Pair?.StructureId, pairCause = f.Pair?.Cause, causeLoopId = f.Pair?.CauseLoopId,
-            affectedLoopIds = f.Pair?.AffectedLoopIds, partnerLoopId = f.Pair?.PartnerLoopId,
+            affectedLoopIds = f.Pair?.AffectedLoopIds, partnerLoopId = f.Pair?.PartnerLoopId, linkedLoopId = f.LinkedLoopId,
         }, tx);
 
     /// <summary>Kept for callers that only need the family (CpmEventsController).</summary>
@@ -356,6 +370,8 @@ public sealed partial class CplmEventFrameService : BackgroundService
         r.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
     private static double GetDouble(JsonElement r, string n) =>
         r.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetDouble(out var v) ? v : 0.0;
+    private static double? GetNullableDouble(JsonElement r, string n) =>
+        r.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetDouble(out var v) ? v : null;
     private static long GetLong(JsonElement r, string n) =>
         r.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt64(out var v) ? v : 0;
     private static DateTime? GetTimestamp(JsonElement r, string n) =>

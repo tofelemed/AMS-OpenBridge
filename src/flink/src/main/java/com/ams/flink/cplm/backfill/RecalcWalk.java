@@ -190,6 +190,9 @@ public final class RecalcWalk {
         int[] ownAssumed = assumedPrefix(own);
         List<int[]> peerAssumed = new ArrayList<>();
         for (List<CplmNormalizedSample> p : peers) peerAssumed.add(assumedPrefix(p));
+        // CHG-421: the memory covers from the read start or, when the historian has nothing before it, from the first sample - as
+        // live after a fresh start (the longer persistence warm-up read starts before many loops' data)
+        long coverageFrom = own.isEmpty() ? plan.readFromMs : Math.max(plan.readFromMs, firstSampleMs);
         for (long mark = plan.walkStartMs(); mark <= plan.lastMarkMs; mark += RecalcPlan.MARK_MS) {
             while (conditionAt < own.size() && own.get(conditionAt).eventTsMs < mark) {
                 for (ConditionEvent e : detector.onSample(own.get(conditionAt), conditionProfile)) {
@@ -209,7 +212,7 @@ public final class RecalcWalk {
                 peerMemory.addAll(p.subList(peerLo[i], Math.max(peerLo[i], peerHi[i])));
             }
             List<CplmNormalizedSample> ownMemory = own.subList(lo, Math.max(lo, hi));
-            for (CplmLongDiagnosticsResult r : LongMarkCalculator.compute(in.loopId, ownMemory, peerMemory, mark, longProfile, plan.readFromMs)) {
+            for (CplmLongDiagnosticsResult r : LongMarkCalculator.compute(in.loopId, ownMemory, peerMemory, mark, longProfile, coverageFrom)) {
                 if (!plan.fuseKinds.contains(r.windowKind)) continue;  // the fusion job fuses its configured kinds only
                 CplmLongDiagnosticsResult longD = CplmLongDiagnosticsResult.fromJson(r.toJson());   // the long topic
                 if (longD == null || longD.loopId == null || longD.loopId.isEmpty()) continue;

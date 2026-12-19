@@ -135,8 +135,8 @@ public class LoopTypesPhase4RecalcParityTest {
     }
 
     static List<String> recalc(String structuresB64) throws Exception {
-        RecalcPlan p = CplmBackfillRecalcJobTest.plan(Arrays.asList(MASTER, SLAVE), READ_FROM, FIRST_MARK, LAST_MARK, null,
-                "--structures-b64", structuresB64);
+        RecalcPlan p = CplmBackfillRecalcJobTest.plan(Arrays.asList(MASTER, SLAVE), GoldenDay.RECALC_READ_FROM, FIRST_MARK, LAST_MARK, null,
+                "--structures-b64", structuresB64);   // CHG-421: the planner's read-from (disjoint persistence warm-up)
         RecalcLoopFn fn = new RecalcLoopFn(p, registryNow(), new FakeHistorian(true));
         fn.open(new org.apache.flink.configuration.Configuration());
         List<String> out = new ArrayList<>();

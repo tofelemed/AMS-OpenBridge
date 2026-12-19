@@ -350,7 +350,11 @@ public class CplmLoopDynamicsAwareTest {
         Assert.assertTrue(r.observabilityFlags.contains("PERSISTENCE_CAP"));
 
         CplmGateResult r2 = CplmGateFusionEngine.fuse(shortF, longD, false, false, fic);
-        CplmGateFusionEngine.applyPersistence(r2, Arrays.asList("stiction", "stiction"), fic);
+        // CHG-421 (R02 15.1): the agreeing windows are disjoint intervals before this one
+        long span = Math.max(1L, r2.windowEndMs - r2.windowStartMs);
+        CplmGateFusionEngine.applyPersistence(r2, Arrays.asList(
+                com.ams.flink.cplm.fusion.PersistenceHistory.encode("stiction", r2.windowStartMs - 2 * span, r2.windowStartMs - span),
+                com.ams.flink.cplm.fusion.PersistenceHistory.encode("stiction", r2.windowStartMs - span, r2.windowStartMs)), fic);
         Assert.assertTrue(r2.persistenceSatisfied);
         Assert.assertEquals("CONFIRMED", r2.gate15Status);
     }

@@ -88,13 +88,18 @@ public final class RoleVerdict {
 
     /** Hook 4: on every path of the verdict (excluded or not). */
     public static CplmGateResult finish(CplmGateResult result, CplmLoopDynamicsProfile profile) {
-        if (result.normalMode != null && result.normalModePct != null && profile != null
-                && result.normalModePct < profile.g1AutoFractionPass) {
-            flag(result, "NOT_IN_NORMAL_MODE");                              // CHG-265: a note, never a block
+        // CHG-265: a note, never a block. CHG-420 (R02 15.2 / D10): judged only against a declared required duty, on the
+        // closed-when-required share of the required-and-known time; no duty = no compliance note
+        NormalModeDetail duty = result.normalModeDetail;
+        if (result.normalMode != null && duty != null && duty.requiredPct != null && profile != null
+                && duty.requiredPct < profile.g1AutoFractionPass) {
+            flag(result, "NOT_IN_NORMAL_MODE");
         }
         PairAssessment p = result.cascade;
         if (p == null) return result;
-        if (p.closedShare < RoleDefaults.CLOSED_TARGET_SHARE && p.unknownShare < 1.0) flag(result, "CASCADE_NOT_CLOSED");
+        // CHG-420: "should be closed" is a duty verdict - only with a declared duty, on the closed share of the KNOWN time
+        if (duty != null && duty.requiredDuty != null && p.unknownShare < 1.0
+                && p.closedShare / (1.0 - p.unknownShare) < RoleDefaults.CLOSED_TARGET_SHARE) flag(result, "CASCADE_NOT_CLOSED");
         if ("CHECK_LINK_OR_SCALING".equals(p.linkState)) flag(result, "CASCADE_CHECK_LINK");
         if (judgedAsStandalone(p)) return result;
         if (blocked(p, Check.SP_BEHAVIOUR) != null) result.gate2Status = NA;

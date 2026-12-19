@@ -26,15 +26,17 @@ public sealed class LoopTypesP4EventTests
 
     // ---------------------------------------------------------------- lifecycle
     [Fact]
-    public void Counted_on_partner_closes_an_open_episode_and_is_ignored_without_one()
+    public void Counted_on_partner_keeps_an_open_episode_open_linked_and_is_ignored_without_one()
     {
         EventFrameLifecycle.Classify("EXCLUDED_COUNTED_ON_PARTNER").Should().Be(ResultClass.CountedOnPartner);
         EventFrameLifecycle.Classify("EXCLUDED_WAITING_FOR_SLAVE").Should().Be(ResultClass.Unobservable, "the other role exclusions stay unjudged");
         EventFrameLifecycle.Apply(null, V("EXCLUDED_COUNTED_ON_PARTNER", 1)).Kind.Should().Be(TransitionKind.Ignore);
-        var t = EventFrameLifecycle.Apply(Open(), V("EXCLUDED_COUNTED_ON_PARTNER", 1));
-        t.Kind.Should().Be(TransitionKind.Close);
-        t.Reason.Should().Be("COUNTED_ON_PARTNER");
-        (t.Frame!.ConditionState, t.Frame.CloseReason, t.Frame.ClosedAt).Should().Be(("CLOSED", "COUNTED_ON_PARTNER", T0.AddHours(1)));
+        // CHG-422 (R02 16, #50): a competing finding on the partner does not prove this loop recovered
+        var t = EventFrameLifecycle.Apply(Open(), V("EXCLUDED_COUNTED_ON_PARTNER", 1) with { CountedOnLoopId = "TIC-1" });
+        t.Kind.Should().Be(TransitionKind.Observe);
+        t.Reason.Should().Be("LINKED_TO_PARTNER");
+        (t.Frame!.ConditionState, t.Frame.CloseReason, t.Frame.ClosedAt, t.Frame.LinkedLoopId)
+            .Should().Be(("OPEN", (string?)null, (DateTime?)null, "TIC-1"));
     }
 
     [Fact]
@@ -57,7 +59,7 @@ public sealed class LoopTypesP4EventTests
                      (null, "SUSPECTED_FINAL_ELEMENT_NONLINEARITY", TransitionKind.Open),
                      (Open(), "CONFIRMED_FINAL_ELEMENT_NONLINEARITY", TransitionKind.Extend),
                      (Open(), "EXCLUDED_MODE", TransitionKind.MarkUnobservable),
-                     (Open(), "NO_CALL", TransitionKind.Close),
+                     (Open(), "NO_CALL", TransitionKind.Observe),   // CHG-422 (T44): a valve without movement stays open
                      (null, "NO_CALL", TransitionKind.Ignore),
                  })
         {

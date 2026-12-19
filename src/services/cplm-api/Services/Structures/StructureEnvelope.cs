@@ -141,13 +141,19 @@ public static class StructureEnvelope
     /// loop is in no active confirmed structure, so a loop that leaves one is told so. CHG-294: a CASCADE membership with a
     /// known speed ratio ends with "speedRatio" (after partners); without one the membership is exactly as before. CHG-358: a
     /// Phase 5 membership with known settings ends with "settings" (after partners); without them it is exactly as before.</summary>
-    public static string StructureJson(string? normalMode, IReadOnlyList<Membership>? memberships) =>
-        JsonSerializer.Serialize(new Dictionary<string, object?>
+    public static string StructureJson(string? normalMode, IReadOnlyList<Membership>? memberships, string? requiredDutyJson = null)
+    {
+        var d = new Dictionary<string, object?>
         {
             ["version"] = Version,
             ["normalMode"] = string.IsNullOrWhiteSpace(normalMode) ? null : normalMode.Trim().ToUpperInvariant(),
-            ["memberships"] = (memberships ?? Array.Empty<Membership>()).Select(MembershipJson).ToList(),
-        });
+        };
+        // CHG-420 (R02 D10): the required duty only when declared, so every other loop's value is exactly as before
+        if (RequiredDuties.View("", requiredDutyJson).Kind is not null)
+            d["requiredDuty"] = System.Text.Json.Nodes.JsonNode.Parse(requiredDutyJson!);
+        d["memberships"] = (memberships ?? Array.Empty<Membership>()).Select(MembershipJson).ToList();
+        return JsonSerializer.Serialize(d);
+    }
 
     private static Dictionary<string, object?> MembershipJson(Membership m)
     {
@@ -165,10 +171,11 @@ public static class StructureEnvelope
         return d;
     }
 
-    public static Dictionary<string, string> StructureParameter(string? normalMode, IReadOnlyList<Membership>? memberships) => new()
+    public static Dictionary<string, string> StructureParameter(string? normalMode, IReadOnlyList<Membership>? memberships,
+        string? requiredDutyJson = null) => new()
     {
         ["name"] = StructureAttribute,
-        ["value"] = StructureJson(normalMode, memberships),
+        ["value"] = StructureJson(normalMode, memberships, requiredDutyJson),
     };
 
     /// <summary>"2026-12-18T00:00:00Z": UTC, no trailing zero fractions.</summary>

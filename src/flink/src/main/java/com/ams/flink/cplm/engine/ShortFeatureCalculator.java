@@ -191,6 +191,15 @@ public final class ShortFeatureCalculator {
         }
 
         result.autoPct = (double) autoCount / n;
+        // CHG-424 (R02 15.3, item M12): irregular updates (RBE / SAMPLE_HOLD contract) are weighted by hold duration; a
+        // periodic contract keeps equal weights (holdW null) and so exactly the sample-count numbers
+        double[] holdW = TimeWeights.of(samples, windowEndMs, profile);
+        if (holdW != null) {
+            double share = TimeWeights.share(keep.autoMask, holdW);
+            if (Double.isFinite(share)) result.autoPct = share;
+            result.statBasis = "TIME";
+            result.observedTimeS = TimeWeights.observedSeconds(holdW);
+        }
         result.manualPct = 1.0 - result.autoPct;
         result.modeChangesPerHour = SignalMath.computeModeChangesPerHour(samples, windowSec);
         // CHG-265 (loop types Phase 2, item 2.2): time in the loop's OWN normal mode, only when the registry declares one;
@@ -198,7 +207,10 @@ public final class ShortFeatureCalculator {
         String normalMode = com.ams.flink.cplm.structure.NormalMode.declared(samples);
         if (normalMode != null) {
             result.normalMode = normalMode;
-            result.normalModePct = com.ams.flink.cplm.structure.NormalMode.share(samples, normalMode);
+            // CHG-420 (R02 15.2, item M5): in the normal mode of the KNOWN mode time (null = unavailable), the unknown share,
+            // the residence in every mode and - only with a declared required duty - closed when required / required known
+            result.normalModeDetail = com.ams.flink.cplm.structure.NormalModeDetail.of(samples, normalMode, holdW);
+            result.normalModePct = result.normalModeDetail.knownPct;
         }
         // Gate 1 — mode_service: >=0.90 PASS, >=0.70 WARN, else EXCLUDED (build prompt §2.3)
         if (result.autoPct >= profile.g1AutoFractionPass) {
@@ -251,6 +263,7 @@ public final class ShortFeatureCalculator {
         // anchored to windowStart, not the first present sample, so a late-
         // starting window no longer shifts every weight toward zero.
         double iae = 0, ise = 0, itae = 0;
+        Double goodErrorWeighted = null;
         // Half-width of the "good error" band in EU. Was the hardcoded 0.5 for every
         // loop regardless of range; now a fraction of the declared PV span, with the
         // 0-100 default reproducing 0.5 exactly for any loop that declares nothing.
@@ -275,12 +288,19 @@ public final class ShortFeatureCalculator {
             keep.cumIse[i] = ise;
             keep.cumItae[i] = itae;
         }
+        if (holdW != null) {                                                    // CHG-424: hold-duration weighted
+            double wMae = TimeWeights.meanAbs(err, holdW), wMs = TimeWeights.meanSq(err, holdW);
+            double wGood = TimeWeights.share(keep.goodErrorMask, holdW);
+            if (Double.isFinite(wMae)) mae = wMae;
+            if (Double.isFinite(wMs)) rmse = Math.sqrt(wMs);
+            if (Double.isFinite(wGood)) goodErrorWeighted = wGood;
+        }
         result.mae = mae;
         result.rmse = rmse;
         result.iae = iae;
         result.ise = ise;
         result.itae = itae;
-        result.goodErrorPct = n > 0 ? (double) goodErrorCount / n : 0.0;
+        result.goodErrorPct = goodErrorWeighted != null ? goodErrorWeighted : n > 0 ? (double) goodErrorCount / n : 0.0;
         result.saturationPct = LimitMath.computeSaturationPct(op, profile.satLowPct, profile.satHighPct);
         keep.saturation = LimitMath.computeSaturationStats(op, profile.satLowPct, profile.satHighPct);
         result.oce = result.autoPct * result.goodErrorPct * (1.0 - result.saturationPct);

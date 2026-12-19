@@ -31,6 +31,19 @@ public class CplmGateResult extends CplmGateResultFields {
      * before the first long window closes). Publicly, "this gate was never
      * evaluated" is NOT_EVALUATED - one vocabulary, already mapped everywhere.
      */
+    /**
+     * CHG-423 (R02 17.1, item M9): a metric of a gate that was not evaluated is absent (null), never a 0 standing in for
+     * "not calculated"; a period of 0 s is never a measurement either.
+     */
+    private static void putGated(ObjectNode out, String name, double value, String gateStatus) {
+        if (com.ams.flink.cplm.fusion.EligibilityStatus.notEvaluated(gateStatus) || !Double.isFinite(value)) out.putNull(name);
+        else out.put(name, value);
+    }
+
+    private static void putPeriod(ObjectNode out, String name, double value, String gateStatus) {
+        if (value > 0) putGated(out, name, value, gateStatus); else out.putNull(name);
+    }
+
     private static String pubStatus(String status) {
         return status == null || status.isEmpty() || "PENDING".equals(status)
                 ? "NOT_EVALUATED" : status;
@@ -100,6 +113,12 @@ public class CplmGateResult extends CplmGateResultFields {
             out.put("normal_mode", normalMode);
             if (normalModePct != null && longMetricsQualified) out.put("normal_mode_pct", normalModePct.doubleValue());
             else out.putNull("normal_mode_pct");
+            if (normalModeDetail != null && longMetricsQualified) normalModeDetail.write(out.putObject("normal_mode_detail"));
+            else out.putNull("normal_mode_detail");                            // CHG-420: absent = not measured
+        }
+        if (statBasis != null) {                                               // CHG-424: irregular updates only
+            out.put("stat_basis", statBasis);
+            if (observedTimeS != null) out.put("observed_time_s", observedTimeS.doubleValue()); else out.putNull("observed_time_s");
         }
 
         putMetric(out, "sp_min", spMin);
@@ -158,74 +177,77 @@ public class CplmGateResult extends CplmGateResultFields {
         out.put("recovery_support_s", recoverySupportS);
         putMetric(out, "op_travel", opTravel);
         putMetric(out, "travel_per_day", travelPerDay);
+        // CHG-426 (R02 8 / T46, item L7): a cascade master's OP is its slave's set point, so its total OP-command travel is
+        // slave-demand movement, not valve travel (named only on a master; every other loop's JSON is unchanged)
+        if (cascade != null && "MASTER".equals(cascade.role)) out.put("op_travel_meaning", "SLAVE_DEMAND_MOVEMENT");
         putMetric(out, "reversal_count", reversalCount);
         putMetric(out, "reversals_per_hour", reversalsPerHour);
         putMetric(out, "saturation_pct", saturationPct);
         out.put("gate4_status", pubStatus(gate4Status));
 
-        out.put("acf_period_s", acfPeriodS);
-        out.put("acf_regularity", acfRegularity);
-        out.put("acf_gamma0", acfGamma0);
+        putPeriod(out, "acf_period_s", acfPeriodS, gate5Status);
+        putGated(out, "acf_regularity", acfRegularity, gate5Status);
+        putGated(out, "acf_gamma0", acfGamma0, gate5Status);
         out.put("acf_zero_crossing_count", acfZeroCrossingCount);
         out.put("acf_period_candidate_count", acfPeriodCandidateCount);
         out.put("gate5_status", pubStatus(gate5Status));
 
         out.put("fft_peak_bin", fftPeakBin);
         out.put("fft_max_bin", fftMaxBin);
-        out.put("fft_peak_amplitude", fftPeakAmplitude);
-        out.put("fft_peak_freq_hz", fftPeakFreqHz);
-        out.put("fft_peak_period_s", fftPeakPeriodS);
-        out.put("fft_peak_to_median", fftPeakToMedian);
-        out.put("fft_peak_ratio", fftPeakRatio);
-        out.put("fft_total_energy", fftTotalEnergy);
-        out.put("fft_h2_amp", fftH2Amp);
-        out.put("fft_h3_amp", fftH3Amp);
-        out.put("fft_h5_amp", fftH5Amp);
-        out.put("harmonic_amplitude_ratio", harmonicAmplitudeRatio);
-        out.put("harmonic_energy_ratio", harmonicEnergyRatio);
+        putGated(out, "fft_peak_amplitude", fftPeakAmplitude, gate6Status);
+        putGated(out, "fft_peak_freq_hz", fftPeakFreqHz, gate6Status);
+        putPeriod(out, "fft_peak_period_s", fftPeakPeriodS, gate6Status);
+        putGated(out, "fft_peak_to_median", fftPeakToMedian, gate6Status);
+        putGated(out, "fft_peak_ratio", fftPeakRatio, gate6Status);
+        putGated(out, "fft_total_energy", fftTotalEnergy, gate6Status);
+        putGated(out, "fft_h2_amp", fftH2Amp, gate6Status);
+        putGated(out, "fft_h3_amp", fftH3Amp, gate6Status);
+        putGated(out, "fft_h5_amp", fftH5Amp, gate6Status);
+        putGated(out, "harmonic_amplitude_ratio", harmonicAmplitudeRatio, gate6Status);
+        putGated(out, "harmonic_energy_ratio", harmonicEnergyRatio, gate6Status);
         out.put("spectral_entropy_bin_count", spectralEntropyBinCount);
-        out.put("spectral_entropy", spectralEntropy);
+        putGated(out, "spectral_entropy", spectralEntropy, gate6Status);
         out.put("gate6_status", pubStatus(gate6Status));
 
-        out.put("triangularity", triangularity);
+        putGated(out, "triangularity", triangularity, gate7Status);
         out.put("cycle_samples", cycleSamples);
         out.put("cycle_source", cycleSource);
         out.put("completed_cycles", completedCycles);
         out.put("valid_cycles", validCycles);
-        out.put("first_cycle_sse_sine", firstCycleSseSine);
-        out.put("first_cycle_sse_triangle", firstCycleSseTriangle);
+        putGated(out, "first_cycle_sse_sine", firstCycleSseSine, gate7Status);
+        putGated(out, "first_cycle_sse_triangle", firstCycleSseTriangle, gate7Status);
         out.put("gate7_status", pubStatus(gate7Status));
 
-        out.put("horch_oddness", horchOddness);
-        out.put("horch_odd_sum", horchOddSum);
-        out.put("horch_even_sum", horchEvenSum);
+        putGated(out, "horch_oddness", horchOddness, gate8Status);
+        putGated(out, "horch_odd_sum", horchOddSum, gate8Status);
+        putGated(out, "horch_even_sum", horchEvenSum, gate8Status);
         out.put("gate8_status", pubStatus(gate8Status));
 
-        out.put("phase_area_norm_per_cycle", phaseAreaNormPerCycle);
-        out.put("phase_bbox_area", phaseBboxArea);
-        out.put("phase_path_area", phasePathArea);
-        out.put("window_area_norm", windowAreaNorm);
-        out.put("corner_score", cornerScore);
+        putGated(out, "phase_area_norm_per_cycle", phaseAreaNormPerCycle, gate9Status);
+        putGated(out, "phase_bbox_area", phaseBboxArea, gate9Status);
+        putGated(out, "phase_path_area", phasePathArea, gate9Status);
+        putGated(out, "window_area_norm", windowAreaNorm, gate9Status);
+        putGated(out, "corner_score", cornerScore, gate9Status);
         out.put("corner_score_raw", cornerScoreRaw > 0 ? cornerScoreRaw : cornerScore);
         out.put("corner_score_qualified", cornerScoreQualified);
         out.put("valid_turning_angles", validTurningAngles);
         out.put("gate9_status", pubStatus(gate9Status));
         out.put("gate9_reason", gate9Reason);
         out.put("period_status", periodStatus);
-        out.put("validated_period_s", validatedPeriodS);
+        putPeriod(out, "validated_period_s", validatedPeriodS, gate5Status);
         out.put("period_reject_reason", periodRejectReason);
         out.put("gate2r_status", pubStatus(gate2rStatus));
         putMetric(out, "region_out_of_band_pct", regionOutOfBandPct);
-        out.put("op_range_pct", opRangePct);
+        putGated(out, "op_range_pct", opRangePct, gate10Status);
         out.put("gate10_valve_output", pubStatus(gate10Status));
         out.put("sat_limit_dwell_samples", satLimitDwellSamples);
         out.put("sat_cycling_pattern", satCyclingPattern);
         out.put("freeze_run_samples", freezeRunSamples);
         putMetric(out, "freeze_index_s", freezeIndexS);
         out.put("pv_quantization_count", pvQuantizationCount);
-        out.put("pv_drift_per_day", pvDriftPerDay);
-        out.put("delta_pv_mean", deltaPvMean);
-        out.put("delta_pv_std", deltaPvStd);
+        putGated(out, "pv_drift_per_day", pvDriftPerDay, gate11Status);
+        putGated(out, "delta_pv_mean", deltaPvMean, gate11Status);
+        putGated(out, "delta_pv_std", deltaPvStd, gate11Status);
         out.put("spike_count", spikeCount);
         out.put("gate11_status", pubStatus(gate11Status));
 
@@ -278,6 +300,9 @@ public class CplmGateResult extends CplmGateResultFields {
         ArrayNode disq = MAPPER.createArrayNode();
         for (String d : familyDisqualifiers) disq.add(d);
         out.set("family_disqualifiers", disq);
+
+        // CHG-423 (R02 17.1, item M9): the eligibility vocabulary for every gate that was not EVALUATED (absent = EVALUATED)
+        com.ams.flink.cplm.fusion.EligibilityStatus.write(out.putObject("eligibility"), this);
 
         ObjectNode gates = MAPPER.createObjectNode();
         gates.put("G0", pubStatus(gate0Status));

@@ -20,7 +20,7 @@ internal sealed class EpisodeRig
     /// <summary>A 4 h window ending at mark i, fully supported; a clear result needs 1 h of support to close an episode.</summary>
     public static GateVerdict V(int i, string diagnosis, double confidence = 0.8) =>
         new(LoopId, Kind, diagnosis, confidence, "HIGH", M(i).AddHours(-4), M(i), (long)TimeSpan.FromHours(4).TotalMilliseconds,
-            3600, 1, "3.0.0", "2.0.0");
+            3600, 1, "3.0.0", "2.0.0", OpTravel: 10.0);   // CHG-422: the windows move the valve (a recovery needs it)
 
     public static long MsOf(DateTime t) => new DateTimeOffset(t).ToUnixTimeMilliseconds();
 

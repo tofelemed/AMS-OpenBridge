@@ -145,7 +145,7 @@ public class RoleApplicabilityTest {
         }
         assertEquals(0.5, NormalMode.share(s, "CAS"), 1e-12);
         assertEquals(0.75, NormalMode.share(s, "AUT"), 1e-12);
-        assertEquals(0.0, NormalMode.share(new ArrayList<>(), "CAS"), 0.0);
+        assertNull("CHG-420: no time is unavailable, never 0", NormalMode.share(new ArrayList<>(), "CAS"));
         assertNull("no structure: nothing declared", NormalMode.declared(s));
         CplmLoopStructure st = new CplmLoopStructure();
         st.normalMode = "CAS";

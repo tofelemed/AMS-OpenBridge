@@ -39,10 +39,23 @@ public static class FleetKpiCascade
         catch (JsonException) { return null; }
     }
 
-    /// <summary>CHG-341: measured = a fresh window with a cascade object and some known state time; open = closed of the known
-    /// time below <see cref="KpiThresholds.CascadeClosedMin"/>.</summary>
+    /// <summary>CHG-341: measured = a fresh window with a cascade object and a closed-when-required share; open = that share below
+    /// <see cref="KpiThresholds.CascadeClosedMin"/>.</summary>
     public static (bool Measured, bool Open) Measure(KpiLoopRow r, bool fresh, KpiThresholds t) =>
-        fresh && r.Cascade?.ClosedOfKnown is { } k ? (true, k < t.CascadeClosedMin) : (false, false);
+        fresh && r.Cascade is not null && ClosedWhenRequired(r) is { } k ? (true, k < t.CascadeClosedMin) : (false, false);
+
+    /// <summary>
+    /// CHG-420 (SME review R02 15.2, E15, D10): "should be closed" needs the loop's declared required duty. With it: the closed
+    /// share of the required-and-known time - the engine's duty share (normal_mode_detail.required_pct) when the loop declares
+    /// its normal mode, else, for a duty of ALWAYS, the pair's closed share of the known time. Without a duty (plant item D10
+    /// pending), or with no required-known time: null - the known state time is shown, no verdict is made.
+    /// </summary>
+    public static double? ClosedWhenRequired(KpiLoopRow r)
+    {
+        if (r.Cascade is null || r.NormalModeDetail is not { DutyDeclared: true } d) return null;
+        if (d.RequiredPct is { } p) return p;
+        return string.Equals(d.RequiredDuty, "ALWAYS", StringComparison.OrdinalIgnoreCase) ? r.Cascade.ClosedOfKnown : null;
+    }
 
     /// <summary>
     /// CHG-341: one row per cascade counts it - the SLAVE's row, else (the slave not in this list) the MASTER's: among the rows
@@ -69,7 +82,7 @@ public static class FleetKpiCascade
     public static Dictionary<string, object?>? Pair(KpiLoopRow r)
     {
         if (r.Cascade is not { } c) return null;
-        return new Dictionary<string, object?>
+        var pair = new Dictionary<string, object?>
         {
             ["structureId"] = c.StructureId,
             ["role"] = c.Role,
@@ -90,6 +103,22 @@ public static class FleetKpiCascade
             ["normalMode"] = r.NormalMode,
             ["normalModePct"] = r.NormalModePct,
         };
+        // CHG-420: only with a declared duty and some required-known time; otherwise the key is left out (the pair as before)
+        if (ClosedWhenRequired(r) is { } required) pair["closedWhenRequired"] = required;
+        return pair;
+    }
+
+    /// <summary>CHG-420: an anonymous row object with the extra keys whose values are not null (null ones left out); the row
+    /// itself when there are none, so its JSON cannot change.</summary>
+    public static object WithKeys(object row, params (string Key, object? Value)[] extra)
+    {
+        if (extra.All(e => e.Value is null)) return row;
+        var d = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var p in row.GetType().GetProperties())
+            if (p.GetValue(row) is { } v) d[p.Name] = v;
+        foreach (var (k, v) in extra)
+            if (v is not null) d[k] = v;
+        return d;
     }
 
     /// <summary>

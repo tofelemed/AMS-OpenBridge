@@ -74,7 +74,8 @@ public sealed class BackfillEpisodeStore : IBackfillEpisodeStore
                 AsUtc((DateTime?)r.support_until), (int?)r.result_revision ?? 1, (string?)r.close_reason,
                 (string?)r.candidate_family, (int?)r.candidate_windows ?? 0,
                 PairStamp.FromColumns((Guid?)r.structure_id, (string?)r.pair_cause, (string?)r.cause_loop_id,
-                    (string[]?)r.affected_loop_ids, (string?)r.partner_loop_id)),   // CHG-343
+                    (string[]?)r.affected_loop_ids, (string?)r.partner_loop_id),   // CHG-343
+                (string?)r.linked_loop_id),   // CHG-422
             (string?)r.calculation_version, (string?)r.dynamics_profile_version, (bool)r.has_actions, AsUtc((DateTime?)r.last_action_at))).ToList();
     }
 
@@ -148,6 +149,7 @@ public sealed class BackfillEpisodeStore : IBackfillEpisodeStore
             // CHG-343: the replayed pair stamp (null for a standalone episode, as stored)
             structureId = f.Pair?.StructureId, pairCause = f.Pair?.Cause, causeLoopId = f.Pair?.CauseLoopId,
             affectedLoopIds = f.Pair?.AffectedLoopIds, partnerLoopId = f.Pair?.PartnerLoopId,
+            linkedLoopId = f.LinkedLoopId,   // CHG-422
         };
     }
 

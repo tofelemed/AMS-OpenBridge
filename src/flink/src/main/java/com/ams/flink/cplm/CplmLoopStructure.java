@@ -28,6 +28,13 @@ public class CplmLoopStructure implements Serializable {
     public int version;
     /** The loop's declared normal mode: AUT / CAS / RCAS / MAN; null = today's rule. */
     public String normalMode;
+    /**
+     * CHG-420 (R02 15.2 / D10, item M5): the loop's required duty for its normal mode - ALWAYS or EXCEPT_MODES (then
+     * {@link #dutyExceptModes} lists the approved modes); null = not declared: known mode time only, no compliance verdict.
+     */
+    public String requiredDuty;
+    /** CHG-420: the approved exception modes of an EXCEPT_MODES duty (CENTUM words); null otherwise. */
+    public String[] dutyExceptModes;
     /** Confirmed structures whose period covers the publish time; never null (may be empty). */
     public Membership[] memberships = new Membership[0];
     /** The registry's typed links (repair B2); never null (may be empty). The untyped {@code peers} list stays on configuredPeers. */

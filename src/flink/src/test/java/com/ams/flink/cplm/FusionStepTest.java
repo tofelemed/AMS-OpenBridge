@@ -190,11 +190,16 @@ public class FusionStepTest {
         // final review C (M2): both sides run apply() now - the frozen output pins the calculation itself
         assertEquals("the Fusion job's verdicts, frozen (FrozenOutput)", FUSION_OUTPUT_SHA256, FrozenOutput.digest(live));
 
-        // the scenario really exercised persistence: a capped single window and a satisfied repeat of the family
+        // the scenario really exercised persistence: capped windows. CHG-421 (R02 15.1): its 12 h windows end an hour apart,
+        // so they all overlap - one independent vote, never a satisfied repeat (the disjoint case: R02WorkstreamDFusionTest)
         assertTrue(live.stream().anyMatch(j -> j.contains("PERSISTENCE_CAP")));
-        assertTrue(live.stream().anyMatch(j -> j.contains("\"persistence_satisfied\":true") && !j.contains("\"selected_family\":\"NONE\"")
+        assertTrue(live.stream().noneMatch(j -> j.contains("\"persistence_satisfied\":true") && !j.contains("\"selected_family\":\"NONE\"")
                 && !j.contains("\"selected_family\":null")));
-        assertTrue("the history is trimmed to max(3, persistenceWindows)", history.get("12h").size() <= Math.max(3, fic().persistenceWindows));
+        java.util.Set<String> windows = new java.util.HashSet<>();
+        for (String e : history.get("12h")) {
+            com.ams.flink.cplm.fusion.PersistenceHistory.Entry x = com.ams.flink.cplm.fusion.PersistenceHistory.decode(e);
+            assertTrue("every entry carries its window: " + e, x != null && windows.add(x.startMs + "-" + x.endMs));
+        }
     }
 
     @Test
@@ -203,17 +208,20 @@ public class FusionStepTest {
         CplmLongDiagnosticsResult l = stiction("12h", T0 + HOUR, p);
         FusionStep.Outcome first = FusionStep.apply(l, null, OpenConditions.none(), HealthLanes.none(), p);
         assertTrue("a single window is capped", first.result().observabilityFlags.contains("PERSISTENCE_CAP"));
-        assertEquals("the history keeps the family the cap hid", Collections.singletonList("stiction"), first.nextFamilies());
+        String own = com.ams.flink.cplm.fusion.PersistenceHistory.encode("stiction", T0 + HOUR - 12 * HOUR, T0 + HOUR);
+        assertEquals("the history keeps the family the cap hid, with its window (CHG-421)", Collections.singletonList(own),
+                first.nextFamilies());
 
-        List<String> prior = new ArrayList<>(Arrays.asList("NONE", "NONE", "NONE", "NONE", "stiction"));
+        // CHG-421: kept for the persistence span (max(3, persistenceWindows) - 1 window sizes before the newest start), not
+        // by count; legacy entries without a window are dropped
+        String old = com.ams.flink.cplm.fusion.PersistenceHistory.encode("NONE", T0 - 40 * HOUR, T0 - 28 * HOUR);
+        String inSpan = com.ams.flink.cplm.fusion.PersistenceHistory.encode("stiction", T0 - 23 * HOUR, T0 - 11 * HOUR);
+        List<String> prior = new ArrayList<>(Arrays.asList("NONE", old, inSpan, own));
         p.persistenceWindows = 2;
         FusionStep.Outcome trimmed = FusionStep.apply(stiction("12h", T0 + 2 * HOUR, p), prior, OpenConditions.none(), HealthLanes.none(), p);
-        assertEquals("max(3, 2) = 3", Arrays.asList("NONE", "stiction", "stiction"), trimmed.nextFamilies());
-        assertEquals("the input history is not changed", 5, prior.size());
-
-        p.persistenceWindows = 5;
-        FusionStep.Outcome longer = FusionStep.apply(stiction("12h", T0 + 3 * HOUR, p), prior, OpenConditions.none(), HealthLanes.none(), p);
-        assertEquals(Arrays.asList("NONE", "NONE", "NONE", "stiction", "stiction"), longer.nextFamilies());
+        assertEquals(Arrays.asList(inSpan, own, com.ams.flink.cplm.fusion.PersistenceHistory.encode("stiction", T0 + 2 * HOUR - 12 * HOUR,
+                T0 + 2 * HOUR)), trimmed.nextFamilies());
+        assertEquals("the input history is not changed", 4, prior.size());
 
         // a null profile falls back to the operator's own resolution (profileFor): the carried profile here
         FusionStep.Outcome resolved = FusionStep.apply(stiction("12h", T0 + 4 * HOUR, fic()), null, OpenConditions.none(), HealthLanes.none(), null);

@@ -63,6 +63,8 @@ public final class CplmLoopStructureParser {
             readStructure(loopId, structureJson, s);
         } catch (RuntimeException e) {
             s.normalMode = null;
+            s.requiredDuty = null;
+            s.dutyExceptModes = null;
             s.memberships = new CplmLoopStructure.Membership[0];
             reject(loopId, "STRUCTURE_UNREADABLE", String.valueOf(e.getMessage()));
         }
@@ -94,6 +96,7 @@ public final class CplmLoopStructureParser {
             if (NORMAL_MODES.contains(mode)) into.normalMode = mode;
             else reject(loopId, "NORMAL_MODE_UNKNOWN", mode);
         }
+        readDuty(loopId, n.get("requiredDuty"), into);                       // CHG-420 (R02 D10)
         JsonNode ms = n.get("memberships");
         if (ms == null || ms.isNull()) return;
         if (!ms.isArray()) {
@@ -255,6 +258,28 @@ public final class CplmLoopStructureParser {
         if (n == null || n.isNull() || n.isMissingNode() || n.isContainerNode()) return null;
         String t = n.asText("").replace("﻿", "").trim();
         return t.isEmpty() ? null : t;
+    }
+
+    /** CHG-420: {"kind":"ALWAYS"} or {"kind":"EXCEPT_MODES","exceptModes":["AUT",..]}; anything else = not declared. */
+    static void readDuty(String loopId, JsonNode d, CplmLoopStructure into) {
+        if (d == null || d.isNull() || d.isMissingNode()) return;
+        String kind = d.isObject() ? upper(d.get("kind")) : null;
+        if (!"ALWAYS".equals(kind) && !"EXCEPT_MODES".equals(kind)) {
+            reject(loopId, "REQUIRED_DUTY_UNKNOWN", d.toString());
+            return;
+        }
+        java.util.List<String> modes = new java.util.ArrayList<>();
+        JsonNode ms = d.get("exceptModes");
+        if (ms != null && ms.isArray()) for (JsonNode m : ms) {
+            String w = upper(m);
+            if (w != null && com.ams.flink.cplm.structure.CompoundMode.actual(w) != null) modes.add(w);
+        }
+        if ("EXCEPT_MODES".equals(kind) && modes.isEmpty()) {
+            reject(loopId, "REQUIRED_DUTY_NO_EXCEPTIONS", d.toString());
+            return;
+        }
+        into.requiredDuty = kind;
+        into.dutyExceptModes = "EXCEPT_MODES".equals(kind) ? modes.toArray(new String[0]) : null;
     }
 
     private static String upper(JsonNode n) {

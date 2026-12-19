@@ -176,6 +176,23 @@ public sealed class CpmStructuresController : ControllerBase
             return Ok(v);
         });
 
+    /// <summary>CHG-420 (SME review R02 D10): when the loop's normal mode is required (ALWAYS / EXCEPT_MODES); Kind null = not declared.</summary>
+    [HttpGet("loops/{loopId}/required-duty")]
+    [Authorize(Policy = "analytics.view")]
+    public Task<IActionResult> GetRequiredDuty(string loopId, CancellationToken ct) =>
+        Run(async () => await _store.GetRequiredDutyAsync(loopId, ct) is { } v ? Ok(v) : NotFound(Error("NOT_FOUND", $"Loop '{loopId}' is not registered.")));
+
+    [HttpPut("loops/{loopId}/required-duty")]
+    [Authorize(Policy = "cpm.manage")]
+    public Task<IActionResult> SetRequiredDuty(string loopId, [FromBody] RequiredDutyRequest? req, CancellationToken ct) =>
+        Run(async () =>
+        {
+            var v = await _store.SetRequiredDutyAsync(loopId, req, ct);
+            if (v is null) return NotFound(Error("NOT_FOUND", $"Loop '{loopId}' is not registered."));
+            _audit.Emit("CPM_LOOP_REQUIRED_DUTY_SET", Actor(), "CpmLoop", v.LoopId, new { v.Kind, v.ExceptModes });
+            return Ok(v);
+        });
+
     private void Audit(string eventType, StructureView s) =>
         _audit.Emit(eventType, Actor(), "CpmControlStructure", s.StructureId.ToString(),
             new { s.Kind, s.Name, s.Status, members = s.Members.Select(m => new { m.LoopId, m.Role, m.OutputDrives }) });
