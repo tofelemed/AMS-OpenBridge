@@ -13,13 +13,19 @@ namespace Traverse.CplmApi.Data;
 /// </summary>
 public static class GateMatrixCascade
 {
-    public static readonly string[] Keys = { "cascade", "normalMode", "normalModePct", "structure" };
+    public static readonly string[] Keys =
+    {
+        "cascade", "normalMode", "normalModePct", "structure",
+        // CHG-427 (R02 screens pass-through): eligibility, normal-mode detail, time-weighted basis, slave-demand meaning, health lanes
+        "eligibility", "normalModeDetail", "statBasis", "observedTimeS", "opTravelMeaning", "healthLanes",
+    };
 
     /// <summary>The fields a window list needs; everything else stays on the full matrix.</summary>
     private static readonly string[] CompactFields =
     {
         "structure_id", "role", "partner_loop_id", "master_loop_id", "slave_loop_id", "dominant_state",
         "problem_exists", "cause", "cause_loop_id", "affected_loop_id", "counted_on_loop_id", "own_exclusion",
+        "unresolved", // CHG-427: R02 M3 - the cause is a candidate, not decided
     };
 
     /// <summary>Adds the stored cascade object, <c>normalMode</c> and <c>normalModePct</c> when the payload has them.</summary>
@@ -32,13 +38,24 @@ public static class GateMatrixCascade
         if (payload.TryGetProperty("structure", out var st) && st.ValueKind == JsonValueKind.Object) matrix["structure"] = st.Clone();
         if (NormalMode(payload) is { } mode) matrix["normalMode"] = mode;
         if (payload.TryGetProperty("normal_mode_pct", out _)) matrix["normalModePct"] = Num(payload, "normal_mode_pct");
+        // CHG-427 (R02): each only when it carries something, so a row without it keeps exactly its keys (parity rule)
+        if (NonEmptyObject(payload, "eligibility") is { } el) matrix["eligibility"] = el;
+        if (NonEmptyObject(payload, "normal_mode_detail") is { } nd) matrix["normalModeDetail"] = nd;
+        if (Str(payload, "stat_basis") is { } sb)
+        {
+            matrix["statBasis"] = sb;
+            matrix["observedTimeS"] = Num(payload, "observed_time_s");
+        }
+        if (Str(payload, "op_travel_meaning") is { } otm) matrix["opTravelMeaning"] = otm;
+        if (payload.TryGetProperty("health_lanes", out var hl) && hl.ValueKind == JsonValueKind.Object
+            && hl.TryGetProperty("configured", out var cf) && cf.ValueKind == JsonValueKind.True) matrix["healthLanes"] = hl.Clone();
     }
 
     /// <summary>The summary carries the compact cascade copy and the normal-mode keys, only when the full matrix has them.</summary>
     public static Dictionary<string, object?> WithCascadeOf(this Dictionary<string, object?> summary, Dictionary<string, object?> full)
     {
         if (full.TryGetValue("cascade", out var c) && c is JsonElement cascade) summary["cascade"] = Compact(cascade);
-        foreach (var key in new[] { "normalMode", "normalModePct" })
+        foreach (var key in new[] { "normalMode", "normalModePct", "eligibility", "opTravelMeaning" }) // CHG-427: + small R02 keys
             if (full.TryGetValue(key, out var v)) summary[key] = v;
         return summary;
     }
@@ -73,6 +90,12 @@ public static class GateMatrixCascade
     public static string? NormalMode(JsonElement payload) =>
         payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("normal_mode", out var p) && p.ValueKind == JsonValueKind.String
             ? p.GetString() : null;
+
+    private static JsonElement? NonEmptyObject(JsonElement e, string n) =>
+        e.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.Object && p.EnumerateObject().Any() ? p.Clone() : null;
+
+    private static string? Str(JsonElement e, string n) =>
+        e.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
 
     private static double? Num(JsonElement e, string n) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.Number

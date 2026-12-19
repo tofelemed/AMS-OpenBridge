@@ -88,4 +88,37 @@ public sealed class GateMatrixCascadeTests
         c.GetProperty("dominant_state").GetString().Should().Be("UNKNOWN");
         c.GetProperty("closed_share").ValueKind.Should().Be(JsonValueKind.Null);
     }
+
+    // CHG-427 (R02 screens pass-through)
+    private const string R02Payload = """
+    { "gates": { "G0": "PASS" }, "eligibility": { "G5": { "status": "NOT_ENOUGH_DATA", "reason": "SHORT_SEGMENT" } },
+      "normal_mode_detail": { "required_share": 0.9, "known_share": 0.8 }, "stat_basis": "TIME_WEIGHTED", "observed_time_s": 3600,
+      "op_travel_meaning": "SLAVE_DEMAND_MOVEMENT", "health_lanes": { "configured": true, "pv_mask": [] },
+      "cascade": { "dominant_state": "CLOSED", "cause": "SLAVE_LIMITED_OR_NOT_FOLLOWING", "unresolved": true } }
+    """;
+
+    [Fact]
+    public void The_matrix_passes_the_R02_fields_through()
+    {
+        var m = Full(R02Payload);
+        m.GetProperty("eligibility").GetProperty("G5").GetProperty("status").GetString().Should().Be("NOT_ENOUGH_DATA");
+        m.GetProperty("normalModeDetail").GetProperty("known_share").GetDouble().Should().Be(0.8);
+        m.GetProperty("statBasis").GetString().Should().Be("TIME_WEIGHTED");
+        m.GetProperty("observedTimeS").GetDouble().Should().Be(3600);
+        m.GetProperty("opTravelMeaning").GetString().Should().Be("SLAVE_DEMAND_MOVEMENT");
+        m.GetProperty("healthLanes").GetProperty("configured").GetBoolean().Should().BeTrue();
+        var c = Summary(R02Payload);
+        c.GetProperty("cascade").GetProperty("unresolved").GetBoolean().Should().BeTrue();
+        c.GetProperty("eligibility").GetProperty("G5").ValueKind.Should().Be(JsonValueKind.Object);
+        c.GetProperty("opTravelMeaning").GetString().Should().Be("SLAVE_DEMAND_MOVEMENT");
+        c.TryGetProperty("healthLanes", out _).Should().BeFalse(because: "the window list stays small");
+    }
+
+    [Fact]
+    public void Empty_or_unconfigured_R02_fields_add_no_keys()
+    {
+        var m = Full("""{ "gates": { "G0": "PASS" }, "eligibility": {}, "normal_mode_detail": null, "health_lanes": { "configured": false } }""");
+        foreach (var k in new[] { "eligibility", "normalModeDetail", "statBasis", "observedTimeS", "opTravelMeaning", "healthLanes" })
+            m.TryGetProperty(k, out _).Should().BeFalse(because: k + " must not appear on a row without it (parity)");
+    }
 }
