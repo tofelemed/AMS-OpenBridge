@@ -33,6 +33,11 @@ describe('structure settings fields', () => {
     fireEvent.change(screen.getByRole('textbox', { name: /Link rate limit/ }), { target: { value: '0' } });
     expect(screen.getByText('The link rate limit must be a number above 0')).toBeTruthy();
     expect(screen.getByRole('textbox', { name: /Link bias/ })).toBeTruthy();
+    // CHG-428: the cascade's levels in the same group
+    const levels = screen.getByRole('textbox', { name: /Cascade levels/ }) as HTMLInputElement;
+    expect(levels.placeholder).toBe('Empty: 2');
+    fireEvent.change(levels, { target: { value: '7' } });
+    expect(screen.getByText('The cascade levels must be a whole number from 2 to 6')).toBeTruthy();
   });
 
   it('shows the ratio settings and says a broken density pair beside the empty one', () => {

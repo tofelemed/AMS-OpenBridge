@@ -8,6 +8,7 @@
  * set point limits · very low wild flow and reverse flow. Split range: how the valves are given (valve A and B, or a list of
  * valves, one at a time), the band and which valve the valve position measures · valve A · valve B, or the list
  * (SplitValvesFields). Cascade: the link bias and rate limit (optional; empty = not declared).
+ * CHG-428 (loop types R02 18): the cascade's levels in the same group (empty = 2 levels).
  */
 import React, { useId } from 'react';
 import type { StructureKind } from '../../../../api/cpm/structures';
@@ -18,11 +19,11 @@ import { settingsProblems, type SettingsDraft } from './structureSettings';
 import { toListMode, toPointsMode, valveNames, type BranchDraft } from './structureSettingsR02';
 import { SplitValvesFields } from './SplitValvesFields';
 
-const PLACEHOLDER: Record<string, string> = { ratioLowWildFlow: 'Empty: 5 % of the range', splitDeadBand: 'Empty: 2' };
+const PLACEHOLDER: Record<string, string> = { ratioLowWildFlow: 'Empty: 5 % of the range', splitDeadBand: 'Empty: 2', cascadeLevels: 'Empty: 2' };
 
 /** The groups of each kind, in form order; a split range's valve rows depend on how the valves are given. */
 const GROUPS: Record<StructureKind, string[][]> = {
-  CASCADE: [['linkBias', 'linkRateLimit']],
+  CASCADE: [['linkBias', 'linkRateLimit', 'cascadeLevels']],   // CHG-428: cascadeLevels
   RATIO: [['ratio', 'ratioBasis', 'ratioBias'], ['ratioConversion', 'wildDensity', 'controlledDensity'], ['ratioSpLow', 'ratioSpHigh'], ['ratioLowWildFlow', 'reverseFlow']],
   SPLIT_RANGE: [['splitMode', 'splitDeadBand', 'vpBranch'], ['aClosedAt', 'aOpenAt', 'aAvailable'], ['bClosedAt', 'bOpenAt', 'bAvailable']],
   OVERRIDE: [['selector']],
@@ -89,7 +90,7 @@ export const StructureSettingsFields: React.FC<{
       }
       default:
         return (
-          <input id={fid} className={`cpm-input${err ? ' cpm-input--error' : ''}`} inputMode="decimal" value={v}
+          <input id={fid} className={`cpm-input${err ? ' cpm-input--error' : ''}`} inputMode={k === 'cascadeLevels' ? 'numeric' : 'decimal'} value={v}
             placeholder={PLACEHOLDER[k]} aria-invalid={err ? true : undefined} onChange={e => set(k, e.target.value)} />
         );
     }
