@@ -17,15 +17,27 @@ public static class ControlStructureRules
     /// <summary>The member keys a structure may carry (scale low / high, bias, split low / high), all numbers.</summary>
     public static readonly string[] MemberParameterKeys = { "scaleLow", "scaleHigh", "bias", "splitLow", "splitHigh" };
 
-    /// <summary>Roles per kind: (role, min, max). Every member's role must be listed for its kind.</summary>
+    /// <summary>Roles per kind: (role, min, max). Every member's role must be listed for its kind. CHG-357 (loop types Phase 5):
+    /// relaxed so plant structures can be described - a ratio's wild flow may be a signal of the ratio slave, a split range
+    /// may be its controller alone (valve positions as its signals), a feedforward's input may be a signal of the controlled
+    /// loop (SLAVE). A split range still needs its controller or both valve loops (SplitRangeProblem).</summary>
     private static readonly Dictionary<string, (string Role, int Min, int Max)[]> Shapes = new()
     {
         ["CASCADE"] = new[] { (MemberRoles.Master, 1, 1), (MemberRoles.Slave, 1, 1) },
-        ["RATIO"] = new[] { ("RATIO_SLAVE", 1, 1), ("WILD_FLOW", 1, MaxMembers) },
-        ["SPLIT_RANGE"] = new[] { (MemberRoles.Master, 0, 1), ("VALVE_A", 1, 1), ("VALVE_B", 1, 1) },
+        ["RATIO"] = new[] { ("RATIO_SLAVE", 1, 1), ("WILD_FLOW", 0, MaxMembers) },
+        ["SPLIT_RANGE"] = new[] { (MemberRoles.Master, 0, 1), ("VALVE_A", 0, 1), ("VALVE_B", 0, 1) },
         ["OVERRIDE"] = new[] { ("CANDIDATE", 2, MaxMembers) },
-        ["FEEDFORWARD"] = new[] { ("FF_INPUT", 1, MaxMembers), (MemberRoles.Slave, 1, 1) },
+        ["FEEDFORWARD"] = new[] { (MemberRoles.Slave, 1, 1), ("FF_INPUT", 0, MaxMembers) },
     };
+
+    /// <summary>CHG-357: a split range needs its controller (the master), or both valve loops.</summary>
+    internal static string? SplitRangeProblem(IReadOnlyList<StructureMember> members)
+    {
+        if (members.Any(m => m.Role == MemberRoles.Master)) return null;
+        return members.Any(m => m.Role == "VALVE_A") && members.Any(m => m.Role == "VALVE_B")
+            ? null
+            : "A split range needs its controller, or both valve loops.";
+    }
 
     public static string KindWord(string kind) => kind switch
     {
@@ -81,6 +93,7 @@ public static class ControlStructureRules
         if (members.Count == 0 && problems.Count == 0) problems.Add("Add the loops of the structure.");
         if (members.Count > MaxMembers) problems.Add($"A structure has at most {MaxMembers} loops.");
         if (Shapes.TryGetValue(kind, out var shape)) problems.AddRange(ShapeProblems(kind, shape, members));
+        if (kind == "SPLIT_RANGE" && members.Count > 0 && SplitRangeProblem(members) is { } split) problems.Add(split);
 
         var validFrom = (req.ValidFrom?.UtcDateTime ?? nowUtc);
         validFrom = DateTime.SpecifyKind(validFrom, DateTimeKind.Utc);
@@ -97,6 +110,7 @@ public static class ControlStructureRules
         {
             if (p.ValueKind != JsonValueKind.Object) problems.Add("Settings must be a list of names and values.");
             else if ((parametersJson = p.GetRawText()).Length > MaxParametersLength) problems.Add("The settings are too long.");
+            else parametersJson = StructureSettings.Check(kind, p, problems);   // CHG-357: the known keys of the kind
         }
 
         if (problems.Count > 0) throw new StructureValidationException(string.Join(" ", problems));
@@ -146,13 +160,15 @@ public static class ControlStructureRules
     public static string? ElevatedRole(IEnumerable<string> roles) =>
         ConfigStore.SelfApprovingRoles.FirstOrDefault(r => roles.Contains(r, StringComparer.OrdinalIgnoreCase));
 
-    /// <summary>The status a new structure is saved with, and a sentence when it is not what an Admin asked for.</summary>
-    public static (string Status, string? Message) InitialStatus(string kind, bool elevated)
+    /// <summary>The status a new structure is saved with, and a sentence when it is not what an Admin asked for. CHG-357
+    /// (loop types Phase 5): an Admin's structure is confirmed when it is ready (a cascade always is); otherwise it is saved
+    /// as proposed with the list of what is missing.</summary>
+    public static (string Status, string? Message) InitialStatus(string kind, bool elevated, ReadinessResult readiness)
     {
         if (!elevated) return (StructureStatuses.Proposed, null);
-        return StructureKinds.Confirmable(kind)
+        return readiness.Ready
             ? (StructureStatuses.Confirmed, null)
-            : (StructureStatuses.Proposed, $"Saved as proposed: only a cascade can be confirmed in this version. {Article(KindWord(kind), true)} needs its member signals, which come later.");
+            : (StructureStatuses.Proposed, $"Saved as proposed: {Article(KindWord(kind))} is not ready to confirm. {readiness.MissingText()}");
     }
 
     /// <summary>Confirm or reject: a PROPOSED structure, decided by someone other than who proposed or last changed it
@@ -166,10 +182,11 @@ public static class ControlStructureRules
             throw new StructureForbiddenException($"You proposed or changed this structure. A different person must {(action == StructureActions.Confirm ? "confirm" : "reject")} it.");
     }
 
-    public static void EnsureConfirmable(string kind)
+    /// <summary>CHG-357: confirming a structure that is not ready is refused with the plain list of what is missing.</summary>
+    public static void EnsureReady(string kind, ReadinessResult readiness)
     {
-        if (!StructureKinds.Confirmable(kind))
-            throw new StructureConflictException($"Only a cascade can be confirmed in this version. {Article(KindWord(kind), true)} needs its member signals, which come later.");
+        if (!readiness.Ready)
+            throw new StructureConflictException($"This {KindWord(kind)} cannot be confirmed yet. {readiness.MissingText()}");
     }
 
     // ── the cascade graph ────────────────────────────────────────────────────

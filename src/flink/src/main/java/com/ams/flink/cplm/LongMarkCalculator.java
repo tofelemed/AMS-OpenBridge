@@ -78,6 +78,9 @@ public final class LongMarkCalculator {
             // null - nothing added to the result - for every loop that is not the master or slave of a confirmed cascade
             r.cascade = PairEvaluator.evaluate(r.loopId, newest == null ? null : newest.loopStructure, slice, peersById,
                     cutoff, markTs, KINDS[k], profile, PairHealthInput.NONE);
+            // CHG-360..363 (loop types Phase 5): ratio / split range / override / feedforward; null for every other loop
+            r.structure = com.ams.flink.cplm.structure.TypeEvaluator.evaluate(r.loopId, newest == null ? null : newest.loopStructure,
+                    slice, peersById, cutoff, markTs, profile);
             LongBufferCoverage.stamp(r, coverageFromMs);
             results.add(r);
         }

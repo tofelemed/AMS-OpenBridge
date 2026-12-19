@@ -68,6 +68,8 @@ public sealed class RoleDefaultsTests
         var slave = RoleDefaults.Roles["CASCADE/SLAVE"];
         slave.NormalModeDefault.Should().Be("CAS");
         slave.Checks["SP_BEHAVIOUR"].Should().Be("OFF");
+        slave.Checks["VALVE_SHAPE"].Should().Be("WHILE_CLOSED_OR_SP_QUIET");   // CHG-274
+        slave.Checks["EFFORT"].Should().Be("WHILE_SP_QUIET");
     }
 
     [Fact]
@@ -89,6 +91,7 @@ public sealed class RoleDefaultsTests
     [InlineData("speed_ratio_good", 4.0)]
     [InlineData("speed_ratio_preferred", 10.0)]
     [InlineData("speed_ratio_poor_max", 3.0)]
+    [InlineData("master_swing_min_pp", 10.0)]
     public void Pair_thresholds_carry_the_design_values(string name, double expected) =>
         RoleDefaults.PairThresholds[name].Should().Be(expected);
 
@@ -97,6 +100,22 @@ public sealed class RoleDefaultsTests
     [InlineData("  CASCADE/SLAVE ")]
     public void A_role_is_found_whatever_its_case(string role) =>
         RoleDefaults.Find(role)!.Role.Should().Be("CASCADE/SLAVE");
+
+    // CHG-357 (loop types Phase 5): the Phase 5 rows replace the Phase 2 placeholders SPLIT_RANGE/VALVE_A and FEEDFORWARD/FF_INPUT
+    [Theory]
+    [InlineData("ratio/ratio_slave", "RATIO/RATIO_SLAVE", "CAS")]
+    [InlineData("SPLIT_RANGE/MASTER", "SPLIT_RANGE/MASTER", null)]
+    [InlineData("override/candidate", "OVERRIDE/CANDIDATE", null)]
+    [InlineData("FEEDFORWARD/SLAVE", "FEEDFORWARD/SLAVE", null)]
+    public void The_phase5_roles_are_found_with_engine_phase_5(string query, string role, string? normalMode)
+    {
+        var r = RoleDefaults.Find(query)!;
+        r.Role.Should().Be(role);
+        r.EnginePhase.Should().Be(5);
+        r.NormalModeDefault.Should().Be(normalMode);
+        RoleDefaults.Find("SPLIT_RANGE/VALVE_A").Should().BeNull("the placeholder row is gone");
+        RoleDefaults.Find("FEEDFORWARD/FF_INPUT").Should().BeNull("the placeholder row is gone");
+    }
 
     [Fact]
     public void An_unknown_role_is_not_found()
@@ -141,6 +160,9 @@ public sealed class RoleDefaultsTests
         // never opened: NpgsqlDataSource.Create does not connect
         builder.Services.AddSingleton(new ControlStructureStore(
             NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Database=unused"), registry, NullLogger<ControlStructureStore>.Instance));
+        // CHG-293 gave the controller a CascadePairStore; the host never registered it (every endpoint test answered 500)
+        builder.Services.AddSingleton(new CascadePairStore(
+            NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Database=unused"), registry, NullLogger<CascadePairStore>.Instance));
         builder.Services.AddSingleton<ICplmAuditEmitter, NoAudit>();
         // Phase 3 (CHG-293): the controller also serves GET structures/{id}/response; never opened here
         builder.Services.AddSingleton(new CascadePairStore(NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Database=unused")));
@@ -188,6 +210,21 @@ public sealed class RoleDefaultsTests
         body.GetProperty("roles").EnumerateObject().Select(p => p.Name).Should().Equal("CASCADE/SLAVE");
         body.GetProperty("roles").GetProperty("CASCADE/SLAVE").GetProperty("normal_mode_default").GetString().Should().Be("CAS");
         body.GetProperty("pair").GetProperty("closed_target_share").GetProperty("value").GetDouble().Should().Be(0.95);
+    }
+
+    [Fact]
+    public async Task A_phase5_role_query_answers_that_role()
+    {
+        var (app, http) = await Start();
+        await using var _ = app;
+
+        var res = await http.SendAsync(Get(Url + "?role=split_range/master"));
+
+        res.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = JsonDocument.Parse(await res.Content.ReadAsStringAsync()).RootElement;
+        body.GetProperty("roles").EnumerateObject().Select(p => p.Name).Should().Equal("SPLIT_RANGE/MASTER");
+        body.GetProperty("roles").GetProperty("SPLIT_RANGE/MASTER").GetProperty("checks").GetProperty("VALVE_SHAPE").GetString().Should().Be("PER_VALVE");
+        body.GetProperty("member_signals").GetProperty("vp_b").GetProperty("registry_role").GetString().Should().Be("VP_B");
     }
 
     [Fact]

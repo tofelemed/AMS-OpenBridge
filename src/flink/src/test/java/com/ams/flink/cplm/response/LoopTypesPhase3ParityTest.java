@@ -142,9 +142,14 @@ public class LoopTypesPhase3ParityTest {
         for (String[] v : variants) {
             CplmLoopStructure st = CplmLoopStructureParser.parse(L1, v[0], v[1]);
             Live l = live(withStructure(LoopSim.standalone(L1, SECONDS), st));
-            assertEquals("live results, " + v[0], LIVE_RESULTS_SHA256, digest(l.results));
+            // CHG-365 (loop types Phase 5): a ratio slave is now a judged Phase 5 role; with no ratio signals and the loop in AUT
+            // its events are exactly today's plus the `structure` stamp, so the RATIO variant is compared without the stamp
+            boolean phase5 = v[0] != null && v[0].contains("\"RATIO_SLAVE\"");
+            List<String> results = phase5 ? TypeResponseSim.withoutStamp(l.results) : l.results;
+            List<String> replayed = replay(withStructure(LoopSim.standalone(L1, SECONDS), st));
+            assertEquals("live results, " + v[0], LIVE_RESULTS_SHA256, digest(results));
             assertEquals("live evidence, " + v[0], LIVE_EVIDENCE_SHA256, digest(l.evidence));
-            assertEquals("replay, " + v[0], REPLAY_RESULTS_SHA256, digest(replay(withStructure(LoopSim.standalone(L1, SECONDS), st))));
+            assertEquals("replay, " + v[0], REPLAY_RESULTS_SHA256, digest(phase5 ? TypeResponseSim.withoutStamp(replayed) : replayed));
         }
     }
 }

@@ -105,16 +105,22 @@ public sealed class ControlStructureRulesTests
 
     // ── approval ──
 
+    // CHG-357 (loop types Phase 5): an Admin's structure is confirmed when it is ready; a cascade always is.
     [Theory]
-    [InlineData("CASCADE", true, "CONFIRMED", false)]
-    [InlineData("CASCADE", false, "PROPOSED", false)]
-    [InlineData("RATIO", true, "PROPOSED", true)]     // only a cascade can be confirmed: an Admin's ratio stays proposed, with a reason
-    [InlineData("RATIO", false, "PROPOSED", false)]
-    public void Admins_confirm_a_cascade_at_once_engineers_propose(string kind, bool elevated, string status, bool hasMessage)
+    [InlineData("CASCADE", true, true, "CONFIRMED", false)]
+    [InlineData("CASCADE", false, true, "PROPOSED", false)]
+    [InlineData("RATIO", true, true, "CONFIRMED", false)]
+    [InlineData("RATIO", true, false, "PROPOSED", true)]      // not ready: an Admin's ratio stays proposed, with the missing list
+    [InlineData("RATIO", false, true, "PROPOSED", false)]
+    public void Admins_confirm_a_ready_structure_at_once_engineers_propose(string kind, bool elevated, bool ready, string status, bool hasMessage)
     {
-        var (s, message) = ControlStructureRules.InitialStatus(kind, elevated);
+        var readiness = ready
+            ? new ReadinessResult(true, Array.Empty<ReadinessItem>())
+            : new ReadinessResult(false, new[] { new ReadinessItem("ratio", "Ratio", "MISSING", "F1", "RATIO_SP", "Enter the ratio.") });
+        var (s, message) = ControlStructureRules.InitialStatus(kind, elevated, readiness);
         s.Should().Be(status);
         (message is not null).Should().Be(hasMessage);
+        if (hasMessage) message.Should().Be("Saved as proposed: a ratio is not ready to confirm. Enter the ratio.");
     }
 
     [Fact]
@@ -139,15 +145,16 @@ public sealed class ControlStructureRulesTests
     }
 
     [Theory]
-    [InlineData("RATIO", "A ratio")]
-    [InlineData("SPLIT_RANGE", "A split range")]
-    [InlineData("OVERRIDE", "An override")]
-    [InlineData("FEEDFORWARD", "A feedforward")]
-    public void Only_a_cascade_is_confirmable_the_others_get_a_plain_409_reason(string kind, string word)
+    [InlineData("RATIO", "ratio")]
+    [InlineData("SPLIT_RANGE", "split range")]
+    [InlineData("OVERRIDE", "override")]
+    [InlineData("FEEDFORWARD", "feedforward")]
+    public void A_structure_that_is_not_ready_gets_a_plain_409_list(string kind, string word)
     {
-        FluentActions.Invoking(() => ControlStructureRules.EnsureConfirmable("CASCADE")).Should().NotThrow();
-        FluentActions.Invoking(() => ControlStructureRules.EnsureConfirmable(kind))
-            .Should().Throw<StructureConflictException>().WithMessage($"Only a cascade can be confirmed*{word} needs its member signals*");
+        FluentActions.Invoking(() => ControlStructureRules.EnsureReady(kind, new ReadinessResult(true, Array.Empty<ReadinessItem>()))).Should().NotThrow();
+        var missing = new ReadinessResult(false, new[] { new ReadinessItem("x", "X", "MISSING", Detail: "Add the thing.") });
+        FluentActions.Invoking(() => ControlStructureRules.EnsureReady(kind, missing))
+            .Should().Throw<StructureConflictException>().WithMessage($"This {word} cannot be confirmed yet. Add the thing.");
     }
 
     // ── the cascade graph ──

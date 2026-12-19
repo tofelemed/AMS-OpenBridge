@@ -50,9 +50,10 @@ public class RoleApplicabilityTest {
             JsonNode n = r.get("normal_mode_default");
             String want = n == null || n.isNull() ? null : n.asText();
             assertEquals(e.getKey() + " normal mode", want, RoleApplicability.normalModeDefaults().get(e.getKey()));
-            boolean phase2 = r.get("engine_phase").asInt() == 2;
+            boolean phase2 = r.get("engine_phase").asInt() == 2, phase5 = r.get("engine_phase").asInt() == 5;
             String[] kr = e.getKey().split("/");
             assertEquals(e.getKey() + " engine phase", phase2, RoleApplicability.engineApplies(kr[0], kr[1]));
+            assertEquals(e.getKey() + " engine phase 5", phase5, RoleApplicability.phase5Applies(kr[0], kr[1]));
         }
     }
 
@@ -68,10 +69,20 @@ public class RoleApplicabilityTest {
     }
 
     @Test
-    public void onlyTheCascadeRolesChangeAnythingInPhase2() {
+    public void everyRuleNameIsInTheContract() throws Exception {
+        JsonNode rules = M.readTree(contractFile()).get("rules");
+        for (Map<Check, Rule> row : RoleApplicability.table().values()) {
+            for (Rule r : row.values()) assertTrue(r.name(), rules.has(r.name()));
+        }
+    }
+
+    @Test
+    public void onlyTheJudgedRolesChangeAnything() {
         for (Check c : Check.values()) {
-            assertEquals(Rule.AS_TODAY, RoleApplicability.rule("RATIO", "RATIO_SLAVE", c));
+            // CHG-355 (Phase 5): wild flow, valve block and feedforward input loops are judged as standalone loops
+            assertEquals(Rule.AS_TODAY, RoleApplicability.rule("RATIO", "WILD_FLOW", c));
             assertEquals(Rule.AS_TODAY, RoleApplicability.rule("SPLIT_RANGE", "VALVE_A", c));
+            assertEquals(Rule.AS_TODAY, RoleApplicability.rule("FEEDFORWARD", "FF_INPUT", c));
             assertEquals(Rule.AS_TODAY, RoleApplicability.rule(null, null, c));
             assertEquals(Rule.AS_TODAY, RoleApplicability.rule("CASCADE", "BOSS", c));
         }
@@ -81,12 +92,37 @@ public class RoleApplicabilityTest {
         assertEquals(Rule.WHILE_CLOSED, RoleApplicability.rule("CASCADE", "MASTER", Check.CONTROL_ERROR));
         assertEquals(Rule.WHILE_CLOSED, RoleApplicability.rule("CASCADE", "MASTER", Check.OSCILLATION));
         assertEquals(Rule.AS_TODAY, RoleApplicability.rule("CASCADE", "MASTER", Check.SP_BEHAVIOUR));
-        // the slave: its SP is the master's output; valve and effort while the SP is quiet
+        // the slave: its SP is the master's output; valve shape while it controls (closed or SP quiet, CHG-274), effort
+        // while the SP is quiet
         assertEquals(Rule.OFF, RoleApplicability.rule("CASCADE", "SLAVE", Check.SP_BEHAVIOUR));
-        assertEquals(Rule.WHILE_SP_QUIET, RoleApplicability.rule("CASCADE", "SLAVE", Check.VALVE_SHAPE));
+        assertEquals(Rule.WHILE_CLOSED_OR_SP_QUIET, RoleApplicability.rule("CASCADE", "SLAVE", Check.VALVE_SHAPE));
         assertEquals(Rule.WHILE_SP_QUIET, RoleApplicability.rule("CASCADE", "SLAVE", Check.EFFORT));
         assertEquals(Rule.AS_TODAY, RoleApplicability.rule("CASCADE", "SLAVE", Check.CONTROL_ERROR));
         assertEquals(Rule.AS_TODAY, RoleApplicability.rule("CASCADE", "SLAVE", Check.OSCILLATION));
+        // CHG-355 (Phase 5)
+        assertEquals(Rule.OFF, RoleApplicability.rule("RATIO", "RATIO_SLAVE", Check.SP_BEHAVIOUR));
+        assertEquals(Rule.RATIO_FOLLOW, RoleApplicability.rule("RATIO", "RATIO_SLAVE", Check.CONTROL_ERROR));
+        assertEquals(Rule.PER_VALVE, RoleApplicability.rule("SPLIT_RANGE", "MASTER", Check.VALVE_SHAPE));
+        assertEquals(Rule.WHILE_SELECTED, RoleApplicability.rule("OVERRIDE", "CANDIDATE", Check.OSCILLATION));
+        assertEquals(Rule.FF_REMOVED, RoleApplicability.rule("FEEDFORWARD", "SLAVE", Check.EFFORT));
+        assertEquals(Rule.WHILE_FF_QUIET, RoleApplicability.rule("FEEDFORWARD", "SLAVE", Check.VALVE_SHAPE));
+    }
+
+    @Test
+    public void theTypeThresholdsAndMemberSignalsAreTheContract() throws Exception {
+        JsonNode root = M.readTree(contractFile());
+        JsonNode types = root.get("types");
+        List<String> names = new ArrayList<>();
+        for (Iterator<String> it = types.fieldNames(); it.hasNext(); ) names.add(it.next());
+        assertEquals(new ArrayList<>(TypeDefaults.values().keySet()), names);
+        for (Map.Entry<String, Double> e : TypeDefaults.values().entrySet()) {
+            assertEquals(e.getKey(), types.get(e.getKey()).get("value").asDouble(), e.getValue(), 0.0);
+        }
+        List<String> signals = new ArrayList<>();
+        for (Iterator<String> it = root.get("member_signals").fieldNames(); it.hasNext(); ) signals.add(it.next());
+        assertEquals(java.util.Arrays.asList(com.ams.flink.cplm.contract.TupleCodec.MEMBER_SIGNALS), signals);
+        assertEquals(java.util.Arrays.asList(MemberSignals.WILD_FLOW, MemberSignals.RATIO_SP, MemberSignals.VP_B, MemberSignals.SEL,
+                MemberSignals.FF, MemberSignals.FF_ON), signals);
     }
 
     @Test

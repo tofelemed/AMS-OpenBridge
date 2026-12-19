@@ -14,6 +14,13 @@ import java.util.Map;
  */
 public final class TupleCodec {
     private static final String[] ROLES = {"pv", "sp", "op", "vp", "mode"};
+    /**
+     * CHG-359 (loop types Phase 5, item 5.1): the member signals of ratio, split range, override and feedforward structures,
+     * in contracts/loop-roles/v1.json {@code member_signals} order. The data source's param_roles maps a DCS leaf to one of
+     * these names (configuration only); ingestion sends it as a top-level number and, in a 1.1 tuple, as a roles{} entry
+     * with its own quality and age. A tuple without them is parsed exactly as before.
+     */
+    public static final String[] MEMBER_SIGNALS = {"wild_flow", "ratio_sp", "vp_b", "sel", "ff", "ff_on"};
 
     private TupleCodec() {
     }
@@ -44,6 +51,7 @@ public final class TupleCodec {
         } else {
             synthesiseLegacy(s, roles);
         }
+        memberSignals(root, block, s, roles);
         s.roles = roles;
     }
 
@@ -74,6 +82,20 @@ public final class TupleCodec {
             o.reason = "NON_FINITE";
         }
         return o;
+    }
+
+    /** CHG-359: each member signal from the roles{} block, else from the top-level number (labelled legacy, tuple quality). */
+    private static void memberSignals(JsonNode root, JsonNode block, CplmNormalizedSample s, Map<String, RoleObservation> roles) {
+        for (String role : MEMBER_SIGNALS) {
+            JsonNode n = block != null && block.isObject() ? block.get(role) : null;
+            if (n != null && n.isObject()) {
+                roles.put(role, parseRole(role, n));
+                continue;
+            }
+            JsonNode top = root.get(role);
+            if (top == null || !top.isNumber() || !Double.isFinite(top.asDouble())) continue;
+            roles.put(role, legacy(role, top.asDouble(), null, s.eventTsMs, s.isGoodQuality() ? "GOOD" : "BAD"));
+        }
     }
 
     /** A 1.0 tuple has one timestamp and one quality: attribute them to every role, labelled. */

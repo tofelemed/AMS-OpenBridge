@@ -141,7 +141,7 @@ public sealed partial class ControlStructureStore
     // ── shared steps of the writes ───────────────────────────────────────────
 
     /// <summary>Matches each member to its registered loop (stored casing) and refuses an unknown or retired loop.</summary>
-    private static async Task<IReadOnlyList<StructureMember>> ResolveMembersAsync(NpgsqlConnection conn, NpgsqlTransaction tx, IReadOnlyList<StructureMember> members)
+    private static async Task<IReadOnlyList<StructureMember>> ResolveMembersAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, IReadOnlyList<StructureMember> members)
     {
         var lower = members.Select(m => m.LoopId.ToLowerInvariant()).Distinct().ToArray();
         var stored = (await conn.QueryAsync<(string LoopId, bool IsActive)>(

@@ -239,6 +239,7 @@ public class CplmGateResult extends CplmGateResultFields {
         out.put("gate13_reason", gate13Reason);
         if (interaction != null) interaction.write(out.putObject("interaction")); else out.putNull("interaction");
         if (cascade != null) cascade.write(out.putObject("cascade"));          // CHG-264: only for a cascade member
+        if (structure != null) structure.write(out.putObject("structure"));    // CHG-360: only for a Phase 5 member
         out.put("long_metrics_qualified", longMetricsQualified);
         out.put("gate14_status", pubStatus(gate14Status));
         out.put("g14_confidence_cap", g14ConfidenceCap);

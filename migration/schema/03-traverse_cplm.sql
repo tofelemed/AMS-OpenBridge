@@ -1550,3 +1550,8 @@ BEGIN
         GRANT ALL ON analytics.cplm_kpi_daily, analytics.cplm_event_frames TO ams_user;
     END IF;
 END $$;
+
+-- loop types Phase 5 (CHG-357, 79_cplm_member_signal_roles.sql / cpm-31): member-signal roles in cpm.loop_tag_map
+ALTER TABLE cpm.loop_tag_map DROP CONSTRAINT IF EXISTS loop_tag_map_signal_role_check;
+ALTER TABLE cpm.loop_tag_map ADD CONSTRAINT loop_tag_map_signal_role_check CHECK (signal_role IN
+    ('PV','SP','OP','VP','MODE','STATUS','QUALITY','UPSTREAM','UTILITY','WILD_FLOW','RATIO_SP','VP_B','SEL','FF','FF_ON'));

@@ -42,9 +42,10 @@ def sp(tag, eu) -> Callable:
     return f
 
 
-def stiction(tag, band, slip) -> Callable:
+def stiction(tag, band, slip, jump=0.0) -> Callable:
+    """jump > 0: the stick-slip model (VP sticks and lags OP by band - jump .. band, CHG-274); 0: the old slip-past model."""
     def f(p):
-        p[tag].valve.stick_band, p[tag].valve.slip = band, slip
+        p[tag].valve.stick_band, p[tag].valve.slip, p[tag].valve.jump = band, slip, jump
     return f
 
 
@@ -126,8 +127,8 @@ SCENARIOS = [
              p3="No master events (not in automatic); the slave's set-point step at 4 min is a CASCADE_SP_STEP (reference "
                 "REMOTE, partner mode MAN)",
              p1="Master MODE 2, slave MODE 3; slave SP steps with the operator's output at 4 min; results as today"),
-    _cascade("cascade-slave-sticky", "Sticking slave valve (stick band 4 %, slip 2 %)",
-             [(60, stiction(S, 4.0, 2.0))],
+    _cascade("cascade-slave-sticky", "Sticking slave valve (stick-slip: sticks 8 %, jumps 3 %; VP lags OP)",
+             [(60, stiction(S, 8.0, 0.0, jump=3.0))],
              "Cause 'slave valve'; master 'affected'; the problem counted once",
              p4="One event on the slave, linked to the master; KPI counts one problem", minutes=15.0),
     _cascade("cascade-slave-at-limit", "Slave valve at its limit (cooling water supply drops, slave OP pinned at 100 %)",

@@ -11,6 +11,8 @@ public sealed record MappedParameter(string Role, bool IsTupleMember, double? Nu
 /// the tuple as a numeric extension field (docs/ot-data-integration/09 §2). MODE is
 /// numeric on this gateway (e.g. 4.0) and translated via mode_value_map; unmapped
 /// values pass through raw — visible degradation, never a silent guess.
+/// CHG-356: the Phase 5 member signals (MemberSignals: wild_flow, ratio_sp, vp_b, sel, ff, ff_on) are such extension
+/// fields too; they have no built-in leaf, so they flow only once param_roles maps a leaf to them.
 /// </summary>
 public static class LoopParameterMapper
 {

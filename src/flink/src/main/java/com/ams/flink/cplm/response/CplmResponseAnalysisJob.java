@@ -8,19 +8,30 @@ import com.ams.flink.cplm.CplmNormalizedSample;
 import com.ams.flink.cplm.contract.CplmTopics;
 import com.ams.flink.cplm.evidence.EvidenceArtifact;
 import com.ams.flink.cplm.evidence.EvidenceKafkaRecords;
+import com.ams.flink.cplm.health.HealthTimeline;
+import com.ams.flink.cplm.health.LoopHealthContextRecord;
 import com.ams.flink.cplm.response.cascade.CascadePartnerFanout;
 import com.ams.flink.cplm.response.cascade.CascadeResponseContext;
 import com.ams.flink.cplm.response.cascade.CascadeResponseStep;
 import com.ams.flink.cplm.response.cascade.PairModelNote;
 import com.ams.flink.cplm.response.cascade.PairResponseFunction;
 import com.ams.flink.cplm.response.cascade.PartnerTrack;
+import com.ams.flink.cplm.response.cascade.TypeHoldout;
+import com.ams.flink.cplm.response.cascade.TypeResponseContext;
+import com.ams.flink.cplm.response.cascade.TypeResponseStep;
 import com.ams.flink.cplm.response.controller.ControllerSnapshot;
 import com.ams.flink.cplm.response.metrics.EventDataset;
 import com.ams.flink.cplm.response.model.ModelFamily;
+import org.apache.flink.api.common.eventtime.WatermarkStrategy;
+import org.apache.flink.api.common.serialization.SimpleStringSchema;
+import org.apache.flink.api.common.state.MapState;
+import org.apache.flink.api.common.state.MapStateDescriptor;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.configuration.Configuration;
+import org.apache.flink.connector.kafka.source.KafkaSource;
+import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -60,12 +71,30 @@ public final class CplmResponseAnalysisJob {
         DataStream<CplmNormalizedSample> normalized = CplmIngestPipeline.build(env, cfg, "cplm-response-source");
         // CHG-290 (loop types Phase 3): a cascade member's samples also reach its partner's key (a loop in no cascade passes
         // through as it is), so the master sees the slave's mode and the slave the master's
+        // CHG-308 (H2 section 9): the loop's instrument health joins the capture, so an event taken while its PV transmitter or a
+        // valve positioner is failed / in a function check never teaches a model (ENFORCE) or is noted (WATCH). The topic is
+        // compacted and small: every start reads it from the beginning, as the fusion job does.
+        String healthContextTopic = argOr(args, "health-context-topic", CplmTopics.INSTRUMENT_HEALTH_CONTEXT);
+        KafkaSource<String> healthSource = KafkaSource.<String>builder()
+                .setBootstrapServers(cfg.brokers)
+                .setTopics(healthContextTopic)
+                .setGroupId(cfg.consumerGroupId + "-health-in")
+                .setStartingOffsets(OffsetsInitializer.earliest())
+                .setValueOnlyDeserializer(new SimpleStringSchema())
+                .build();
+        DataStream<LoopHealthContextRecord> health = env
+                .fromSource(healthSource, WatermarkStrategy.noWatermarks(), "cplm-response-health-source")
+                .map(LoopHealthContextRecord::fromJson)
+                .filter(h -> h != null && h.loopId != null && !h.loopId.isEmpty())
+                .name("cplm-response-health-parse")
+                .uid("cplm-response-health-parse");
         SingleOutputStreamOperator<String> results = normalized
                 .flatMap(new CascadePartnerFanout())
                 .name("cplm-response-partner-fanout")
                 .uid("cplm-response-partner-fanout")
                 .keyBy(CascadePartnerFanout::key)
-                .process(new ResponseProcessFunction(rcfg, purpose, analysisRunId))
+                .connect(health.keyBy(h -> h.loopId))
+                .process(new ResponseHealthProcess(rcfg, purpose, analysisRunId))
                 .name("cplm-response-capture-evaluate")
                 .uid("cplm-response-capture-evaluate");
         // CHG-292: the pair stage - each cascade's two models, the model-based speed ratio - next to the results
@@ -109,6 +138,11 @@ public final class CplmResponseAnalysisJob {
         // CHG-290 / CHG-291 (loop types Phase 3): written only for a cascade member - a standalone loop never has either
         private transient ValueState<PartnerTrack> partner;
         private transient ValueState<CascadeResponseContext> cascadeContext;
+        // CHG-365 (loop types Phase 5): written only for a ratio / split range / override / feedforward loop
+        private transient ValueState<TypeResponseContext> typeContext;
+        private transient MapState<String, TypeHoldout> sideHoldout;
+        /** CHG-308: the loop's H2 health lanes (one entry per lane interval); empty unless a device is linked. */
+        private transient MapState<String, LoopHealthContextRecord> health;
         private transient ResponseEvaluator evaluator;
         private transient java.util.Map<String, ResponseEvaluator> bundleEvaluators;
         // review I1/I2 (2026-09-25): what the capture dropped, and how often a loop's capture had to be reset
@@ -128,6 +162,11 @@ public final class CplmResponseAnalysisJob {
             partner = getRuntimeContext().getState(new ValueStateDescriptor<>("responseCascadePartner", TypeInformation.of(PartnerTrack.class)));
             cascadeContext = getRuntimeContext().getState(new ValueStateDescriptor<>("responseCascadeContext",
                     TypeInformation.of(CascadeResponseContext.class)));
+            typeContext = getRuntimeContext().getState(new ValueStateDescriptor<>("responseTypeContext", TypeInformation.of(TypeResponseContext.class)));
+            sideHoldout = getRuntimeContext().getMapState(new MapStateDescriptor<>("responseSideHoldout",
+                    TypeInformation.of(String.class), TypeInformation.of(TypeHoldout.class)));
+            health = getRuntimeContext().getMapState(new MapStateDescriptor<>("responseHealth",
+                    TypeInformation.of(String.class), TypeInformation.of(LoopHealthContextRecord.class)));
             evaluator = new ResponseEvaluator(cfg);
             org.apache.flink.metrics.MetricGroup mg = getRuntimeContext().getMetricGroup();
             droppedDuplicate = mg.counter("response_samples_dropped_duplicate");
@@ -171,8 +210,51 @@ public final class CplmResponseAnalysisJob {
             return bundleEvaluators.computeIfAbsent(hash + "|" + settings.pvSpanEu, h -> new ResponseEvaluator(settings));
         }
 
+        /** CHG-308: where a step's side records go (the one-input and the health-joined operator give their own context). */
+        interface Side {
+            void evidence(String record);
+
+            void pairNote(PairModelNote note);
+        }
+
         @Override
         public void processElement(CplmNormalizedSample s, Context ctx, Collector<String> out) throws Exception {
+            step(s, ctx.timerService().currentProcessingTime(), out, new Side() {
+                @Override
+                public void evidence(String record) {
+                    ctx.output(EVIDENCE, record);
+                }
+
+                @Override
+                public void pairNote(PairModelNote note) {
+                    ctx.output(PAIR_NOTES, note);
+                }
+            });
+        }
+
+        /**
+         * CHG-308: one record of the instrument-health context topic for this loop (the health-joined operator,
+         * {@link ResponseHealthProcess}). Only H2 lane records are kept (keyed one per lane interval, as the fusion job keeps
+         * them); a record written before H2 changes nothing here (the Response job had no health before).
+         */
+        void onHealthRecord(LoopHealthContextRecord r) throws Exception {
+            if (r == null || !r.isH2() || r.role == null || r.role.isEmpty()) return;
+            health.put(HealthTimeline.stateKey(r), r);
+        }
+
+        /** CHG-308: the loop's H2 health timeline at {@code atMs} (expired lanes dropped); null when none was ever received. */
+        HealthTimeline healthAt(long atMs) throws Exception {
+            if (health == null || health.isEmpty()) return null;
+            java.util.List<LoopHealthContextRecord> kept = new java.util.ArrayList<>();
+            java.util.List<String> expired = new java.util.ArrayList<>();
+            for (java.util.Map.Entry<String, LoopHealthContextRecord> e : health.entries()) {
+                if (HealthTimeline.expired(e.getValue(), atMs)) expired.add(e.getKey()); else kept.add(e.getValue());
+            }
+            for (String k : expired) health.remove(k);
+            return kept.isEmpty() ? null : HealthTimeline.of(kept);
+        }
+
+        void step(CplmNormalizedSample s, long nowMs, Collector<String> out, Side side) throws Exception {
             if (s.peerOfLoopId != null) {                                       // CHG-290: a cascade partner's sample
                 PartnerTrack t = partner.value();
                 if (t == null) t = new PartnerTrack();
@@ -186,11 +268,18 @@ public final class CplmResponseAnalysisJob {
             // is not (spec §2.7) - presence alone froze u_applied on the lab and hid every OP step
             boolean vpUsable = s.vpEligible(cfg.vpMaxAgeS);
             long dup0 = c.droppedDuplicate, late0 = c.droppedLate;
+            HealthTimeline ht = healthAt(s.eventTsMs);
+            ResponseHealthGate.beforeSample(c, ht, s.eventTsMs / 1000.0);          // CHG-308: ENFORCE only; else no change
             java.util.List<CascadeResponseStep.Stamped> closedNow;
             CascadeResponseContext cc = cascadeContext.value();
             boolean member = CascadeResponseStep.applies(s, cc);
+            TypeResponseContext tc = member ? null : typeContext.value();
+            boolean typed = !member && TypeResponseStep.applies(s, tc);        // CHG-365: a cascade member keeps the cascade path
             try {
-                if (!member) {
+                if (typed) {
+                    if (tc == null) tc = new TypeResponseContext();
+                    closedNow = TypeResponseStep.onSample(c, s, vpUsable, tc, cfg);
+                } else if (!member) {
                     closedNow = CascadeResponseStep.unstamped(c.onSample(s, vpUsable));        // a standalone loop: as before
                 } else {
                     if (cc == null) cc = new CascadeResponseContext();
@@ -215,6 +304,14 @@ public final class CplmResponseAnalysisJob {
                     cascadeContext.update(cc);
                 }
             }
+            if (typed) {
+                if (tc.signature == null) {                                     // left its structure: back to the standalone path
+                    typeContext.clear();
+                    sideHoldout.clear();
+                } else {
+                    typeContext.update(tc);
+                }
+            }
             ResponseEvaluator evaluator = closedNow.isEmpty() ? null : evaluatorFor(cfg);   // the settings hash only when a capture closed
             for (CascadeResponseStep.Stamped stamped : closedNow) {
                 ResponseCapture.Closed closed = stamped.closed;
@@ -222,19 +319,27 @@ public final class CplmResponseAnalysisJob {
                 // CHG-212: the tuning in force at the event's step (CENTUM P / I / D over MQTT); unknown until the plant publishes it
                 com.ams.flink.cplm.response.controller.CentumTuning tuning = com.ams.flink.cplm.response.controller.CentumTuning.of(closed.tuningAtT0, cfg);
                 ControllerSnapshot controller = tuning == null ? ControllerSnapshot.unknown() : tuning.snapshot;
-                ResponseEvaluator.Outcome o = evaluator.evaluate(closed, family, holdout.value(), holdoutU0.value() == null ? 0 : holdoutU0.value(),
-                        controller, ctx.timerService().currentProcessingTime(), purpose, analysisRunId, 0);
+                // CHG-365: a split-range side's event is validated against, and leaves, that side's own holdout
+                TypeHoldout sideModel = stamped.holdoutKey == null ? null : sideHoldout.get(stamped.holdoutKey);
+                EventDataset prior = stamped.holdoutKey == null ? holdout.value() : TypeHoldout.dataset(sideModel);
+                Double priorU0 = stamped.holdoutKey == null ? holdoutU0.value() : TypeHoldout.u0(sideModel);
+                ResponseEvaluator.Outcome o = evaluator.evaluate(closed, family, prior, priorU0 == null ? 0 : priorU0,
+                        controller, nowMs, purpose, analysisRunId, 0);
                 withTuning(o.result, tuning, MAPPER);
+                if (stamped.structure != null) o.result.structure = stamped.structure;
+                ResponseHealthGate.onResult(o.result, closed, ht, cfg.preSupportS);   // CHG-308: reason (ENFORCE) / note (WATCH)
                 if (stamped.cascade != null) {                                  // CHG-291 / CHG-292: a cascade member's event
                     o.result.cascade = stamped.cascade;
                     PairModelNote note = PairModelNote.of(o.result, stamped.structureId, stamped.role, stamped.partnerLoopId);
-                    if (note != null) ctx.output(PAIR_NOTES, note);
+                    if (note != null) side.pairNote(note);
                 }
                 out.collect(o.result.toJson());
                 for (EvidenceArtifact a : o.artifacts) {
-                    for (String record : EvidenceKafkaRecords.records(a, MAPPER, o.result.emittedAtMs)) ctx.output(EVIDENCE, record);
+                    for (String record : EvidenceKafkaRecords.records(a, MAPPER, o.result.emittedAtMs)) side.evidence(record);
                 }
-                if (o.holdoutCandidate != null) {
+                if (o.holdoutCandidate != null && stamped.holdoutKey != null) {
+                    sideHoldout.put(stamped.holdoutKey, TypeHoldout.of(o.holdoutCandidate, o.holdoutU0));
+                } else if (o.holdoutCandidate != null) {
                     holdout.update(o.holdoutCandidate);
                     holdoutU0.update(o.holdoutU0);
                 }

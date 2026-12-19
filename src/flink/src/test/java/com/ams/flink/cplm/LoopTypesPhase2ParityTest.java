@@ -89,8 +89,33 @@ public class LoopTypesPhase2ParityTest {
         for (CplmLoopStructure v : variants) {
             assertTrue("parsed", v != null);
             assertNull(v.normalMode);
-            assertEquals("structure " + Arrays.toString(v.memberships), base, outputs(v));
+            List<String> out = outputs(v);
+            // CHG-360 (loop types Phase 5): a ratio slave is now judged by its role; without its member signals it gains only
+            // the `structure` object (signal_state MISSING) and every other byte stays as before
+            boolean phase5 = v.memberships.length > 0 && "RATIO_SLAVE".equals(v.memberships[0].role);
+            if (phase5) {
+                for (String j : out) assertTrue("structure object", j.contains("\"structure\":{\"method_id\":\"structure-type/v1\""));
+                out = withoutStructure(out);
+            }
+            assertEquals("structure " + Arrays.toString(v.memberships), base, out);
         }
+    }
+
+    /** The outputs with the Phase 5 {@code structure} object removed (parsed, removed, written back by the same mapper). */
+    static List<String> withoutStructure(List<String> json) {
+        List<String> out = new ArrayList<>();
+        org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.ObjectMapper m =
+                new org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.ObjectMapper();
+        for (String j : json) {
+            try {
+                org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.JsonNode n = m.readTree(j);
+                ((org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.node.ObjectNode) n).remove("structure");
+                out.add(m.writeValueAsString(n));
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        }
+        return out;
     }
 
     @Test

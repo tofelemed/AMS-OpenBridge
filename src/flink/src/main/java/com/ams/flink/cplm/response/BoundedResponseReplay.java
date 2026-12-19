@@ -2,6 +2,9 @@ package com.ams.flink.cplm.response;
 
 import com.ams.flink.cplm.CplmNormalizedSample;
 import com.ams.flink.cplm.response.controller.CentumTuning;
+import com.ams.flink.cplm.response.cascade.TypeHoldout;
+import com.ams.flink.cplm.response.cascade.TypeResponseContext;
+import com.ams.flink.cplm.response.cascade.TypeResponseStep;
 import com.ams.flink.cplm.response.controller.ControllerSnapshot;
 import com.ams.flink.cplm.response.event.ResponseEvent;
 import com.ams.flink.cplm.response.metrics.EventDataset;
@@ -10,7 +13,9 @@ import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.ObjectMap
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 
 /**
@@ -63,11 +68,16 @@ public final class BoundedResponseReplay {
      * null until {@link #onPartner} is called (then a master's outer events and a slave's partner modes come back as live).
      */
     private com.ams.flink.cplm.response.cascade.PartnerTrack partnerTrack;
+    /** CHG-365 (loop types Phase 5): a ratio / split range / override / feedforward loop's context and side holdouts, as live. */
+    private TypeResponseContext typeContext;
+    private final Map<String, TypeHoldout> sideHoldout = new HashMap<>();
     /** Samples the capture ignored (a duplicate or late time) and captures reset after a poisoned state - live counts these too. */
     public long droppedSamples, captureResets;
     /** CHG-239 (3.7): closed events evaluated (G12 fits run). */
     public long evaluated;
     private Predicate<ResponseCapture.Closed> evaluateIf = closed -> true;
+    /** CHG-309: the loop's instrument health over the replayed period (H2 lanes); null = none, the replay runs as before. */
+    private com.ams.flink.cplm.health.HealthTimeline health;
 
     /** {@code cfg}: the live Response job's settings (its --g12-* arguments); purpose and run id go on every result. */
     public BoundedResponseReplay(ResponseJobConfig cfg, String purpose, String analysisRunId) {
@@ -94,16 +104,35 @@ public final class BoundedResponseReplay {
         partnerTrack.add(partner);
     }
 
+    /**
+     * CHG-309 (H2 design section 9): the loop's health timeline, read through {@link ResponseHealthGate} exactly as the live job
+     * reads its health context - ENFORCE censors an event taken on a failed / function-checked PV transmitter or positioner,
+     * WATCH only notes it.
+     */
+    public BoundedResponseReplay withHealth(com.ams.flink.cplm.health.HealthTimeline health) {
+        this.health = health;
+        return this;
+    }
+
     /** One sample, its {@code resolvedProfile} set as the live profile join sets it; the events it closed (usually none). */
     public List<Event> onSample(CplmNormalizedSample s) {
         ResponseCapture c = live.captureFor(s, capture);
         ResponseJobConfig cfg = c.config();
         boolean vpUsable = s.vpEligible(cfg.vpMaxAgeS);
         long dropped0 = c.droppedDuplicate + c.droppedLate;
+        ResponseHealthGate.beforeSample(c, health, s.eventTsMs / 1000.0);          // CHG-309: as live
         List<com.ams.flink.cplm.response.cascade.CascadeResponseStep.Stamped> closedNow;
         boolean member = com.ams.flink.cplm.response.cascade.CascadeResponseStep.applies(s, cascadeContext);
+        boolean typed = !member && TypeResponseStep.applies(s, typeContext);   // CHG-365: own signals only - decides as live
         try {
-            if (!member) {
+            if (typed) {
+                if (typeContext == null) typeContext = new TypeResponseContext();
+                closedNow = TypeResponseStep.onSample(c, s, vpUsable, typeContext, cfg);
+                if (typeContext.signature == null) {
+                    typeContext = null;
+                    sideHoldout.clear();
+                }
+            } else if (!member) {
                 closedNow = com.ams.flink.cplm.response.cascade.CascadeResponseStep.unstamped(c.onSample(s, vpUsable));
             } else {
                 if (cascadeContext == null) cascadeContext = new com.ams.flink.cplm.response.cascade.CascadeResponseContext();
@@ -121,9 +150,12 @@ public final class BoundedResponseReplay {
         ResponseEvaluator evaluator = closedNow.isEmpty() ? null : live.evaluatorFor(cfg);
         for (com.ams.flink.cplm.response.cascade.CascadeResponseStep.Stamped stamped : closedNow) {
             ResponseCapture.Closed closed = stamped.closed;
+            String hk = stamped.holdoutKey;                                       // CHG-365: a split-range side's own holdout
             if (!evaluateIf.test(closed)) {
                 EventDataset next = ResponseEvaluator.holdoutCandidate(closed);   // what evaluate() would have held, without the fit
-                if (next != null) {
+                if (next != null && hk != null) {
+                    sideHoldout.put(hk, TypeHoldout.of(next, closed.u0));
+                } else if (next != null) {
                     holdout = next;
                     holdoutU0 = closed.u0;
                 }
@@ -134,12 +166,19 @@ public final class BoundedResponseReplay {
             ModelFamily family = CplmResponseAnalysisJob.ResponseProcessFunction.familyFor(s);
             CentumTuning tuning = CentumTuning.of(closed.tuningAtT0, cfg);
             ControllerSnapshot controller = tuning == null ? ControllerSnapshot.unknown() : tuning.snapshot;
-            ResponseEvaluator.Outcome o = evaluator.evaluate(closed, family, holdout, holdoutU0 == null ? 0 : holdoutU0,
+            TypeHoldout side = hk == null ? null : sideHoldout.get(hk);
+            EventDataset prior = hk == null ? holdout : TypeHoldout.dataset(side);
+            Double priorU0 = hk == null ? holdoutU0 : TypeHoldout.u0(side);
+            ResponseEvaluator.Outcome o = evaluator.evaluate(closed, family, prior, priorU0 == null ? 0 : priorU0,
                     controller, s.eventTsMs, purpose, analysisRunId, 0);
             CplmResponseAnalysisJob.withTuning(o.result, tuning, MAPPER);
+            ResponseHealthGate.onResult(o.result, closed, health, cfg.preSupportS);   // CHG-309: as live
             if (stamped.cascade != null) o.result.cascade = stamped.cascade;   // CHG-296: stamped as live
+            if (stamped.structure != null) o.result.structure = stamped.structure;   // CHG-365
             out.add(new Event(closed.event, o.result));
-            if (o.holdoutCandidate != null) {
+            if (o.holdoutCandidate != null && hk != null) {
+                sideHoldout.put(hk, TypeHoldout.of(o.holdoutCandidate, o.holdoutU0));
+            } else if (o.holdoutCandidate != null) {
                 holdout = o.holdoutCandidate;
                 holdoutU0 = o.holdoutU0;
             }

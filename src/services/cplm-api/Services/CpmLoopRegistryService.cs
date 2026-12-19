@@ -19,7 +19,11 @@ public sealed partial class CpmLoopRegistryService : ICpmLoopRegistryService
     /// (G14), which is a documented degradation, not a blocker.
     /// </summary>
     public static readonly string[] RequiredRoles = { "PV", "SP", "OP", "MODE" };
-    public static readonly string[] OptionalRoles = { "VP", "STATUS", "QUALITY", "UPSTREAM", "UTILITY" };
+    /// <summary>CHG-357 (loop types Phase 5): + the member signals a ratio, split range, override or feedforward needs
+    /// (WILD_FLOW, RATIO_SP, VP_B, SEL, FF, FF_ON; Structures.MemberSignals). Declared per loop at go-live; never projected as
+    /// UNS signal assets (StoredSignalRoles), never required: a loop without them behaves exactly as before.</summary>
+    public static readonly string[] OptionalRoles =
+        { "VP", "STATUS", "QUALITY", "UPSTREAM", "UTILITY", "WILD_FLOW", "RATIO_SP", "VP_B", "SEL", "FF", "FF_ON" };
 
     /// <summary>Lowercase to match the loop_registry CHECK constraint exactly.</summary>
     private static readonly string[] ValidCriticalities = { "low", "medium", "high", "critical" };
@@ -262,7 +266,7 @@ public sealed partial class CpmLoopRegistryService : ICpmLoopRegistryService
     private static readonly char[] LoopIdForbidden =
         { '/', '\\', '?', '#', '%', '&', ';', '|', '$', '"', '\'', '<', '>', '`', '{', '}', '[', ']' };
 
-    private static void Validate(CpmLoopActivateRequest request)
+    internal static void Validate(CpmLoopActivateRequest request)   // internal: CHG-357 tests (member signal roles)
     {
         // v2.5 (2G.1): every dimension against the registry contract, one message per field
         var modelErrors = Registry.LoopModelDimensions.Validate(request.Model);

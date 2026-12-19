@@ -28,6 +28,12 @@ public class PairAssessment implements Serializable {
     public double closedShare, masterManualShare, masterNotControllingShare, openShare, openSlaveManualShare;
     public double primaryDirectShare, slaveNotControllingShare, unknownShare, unexpectedMasterModeShare;
     public double spQuietShare;
+    /**
+     * CHG-274: the share of slave instants that are CLOSED or have a quiet SP - the period the slave's valve shape is judged
+     * on (inner flow loops are judged while they control on the master's moving SP). NaN = a record written before CHG-274
+     * (the fusion stage then falls back to {@link #spQuietShare}, the old rule).
+     */
+    public double slaveValveMaskShare = Double.NaN;
 
     // ── pair measures (2.5) ───────────────────────────────────────
     /** OK / CHECK_LINK_OR_SCALING / NOT_RESOLVABLE. */
@@ -45,6 +51,19 @@ public class PairAssessment implements Serializable {
     public String speedRatioModelState, speedRatioModelReason;
     public boolean slaveLimited;
     public double slaveLimitedShare = Double.NaN;
+    /**
+     * CHG-275: the share of closed instants at a limit WHILE the master swings (cycles with a large output swing); that
+     * limit time counts toward master tuning, not "slave limited". {@link #slaveLimited} reads only the rest.
+     */
+    public double slaveLimitedSwingShare = Double.NaN;
+    /**
+     * CHG-275: the master output's own cycle (s) when it swings - an ACF period inside the SLAVE's class band (the master
+     * output is the slave set point) - and the share of closed instants it swings (>= {@link RoleDefaults#MASTER_SWING_MIN_PP}
+     * peak to peak over one cycle). NaN = not computed (a record before CHG-275, or too few closed samples).
+     */
+    public double masterSwingPeriodS = Double.NaN, masterSwingShare = Double.NaN;
+    /** CHG-275: the follow check over the closed instants the master does NOT swing (NaN: none or too few of them). */
+    public double followOutsideCalmShare = Double.NaN;
     public double masterPeriodS = Double.NaN;
     public double slavePeriodS = Double.NaN;
     /** TRUE / FALSE / NOT_RESOLVABLE: the slave cycles while in AUT with a quiet SP (cause rule 4). */
@@ -55,7 +74,7 @@ public class PairAssessment implements Serializable {
     /** VP_FOLLOWS / VP_NOT_FOLLOWING / NO_VP. */
     public String slaveVpState = "NO_VP";
     public double slaveVpMismatchShare = Double.NaN;
-    /** SHAPE_FOUND / NO_SHAPE / NOT_EVALUATED (valve shape on the slave while its SP is quiet). */
+    /** SHAPE_FOUND / NO_SHAPE / NOT_EVALUATED (valve shape on the slave while it controls: closed or SP quiet, CHG-274). */
     public String slaveShapeState = "NOT_EVALUATED";
     public double masterBadShare, slaveBadShare;
 
@@ -112,6 +131,7 @@ public class PairAssessment implements Serializable {
         s.put("UNKNOWN", unknownShare);
         o.put("unexpected_master_mode_share", unexpectedMasterModeShare);
         o.put("sp_quiet_share", spQuietShare);
+        num(o, "slave_valve_mask_share", slaveValveMaskShare);
         o.put("link_state", linkState);
         num(o, "link_mismatch_share", linkMismatchShare);
         o.put("follow_state", followState);
@@ -126,6 +146,10 @@ public class PairAssessment implements Serializable {
         }
         o.put("slave_limited", slaveLimited);
         num(o, "slave_limited_share", slaveLimitedShare);
+        num(o, "slave_limited_swing_share", slaveLimitedSwingShare);
+        num(o, "master_swing_period_s", masterSwingPeriodS);
+        num(o, "master_swing_share", masterSwingShare);
+        num(o, "follow_outside_calm_share", followOutsideCalmShare);
         num(o, "master_period_s", masterPeriodS);
         num(o, "slave_period_s", slavePeriodS);
         o.put("slave_cycles_alone", slaveCyclesAlone);
@@ -174,6 +198,7 @@ public class PairAssessment implements Serializable {
         p.unknownShare = s.path("UNKNOWN").asDouble(0);
         p.unexpectedMasterModeShare = n.path("unexpected_master_mode_share").asDouble(0);
         p.spQuietShare = n.path("sp_quiet_share").asDouble(0);
+        p.slaveValveMaskShare = num(n, "slave_valve_mask_share");
         p.linkState = n.path("link_state").asText("NOT_RESOLVABLE");
         p.linkMismatchShare = num(n, "link_mismatch_share");
         p.followState = n.path("follow_state").asText("NOT_RESOLVABLE");
@@ -188,6 +213,10 @@ public class PairAssessment implements Serializable {
         }
         p.slaveLimited = n.path("slave_limited").asBoolean(false);
         p.slaveLimitedShare = num(n, "slave_limited_share");
+        p.slaveLimitedSwingShare = num(n, "slave_limited_swing_share");
+        p.masterSwingPeriodS = num(n, "master_swing_period_s");
+        p.masterSwingShare = num(n, "master_swing_share");
+        p.followOutsideCalmShare = num(n, "follow_outside_calm_share");
         p.masterPeriodS = num(n, "master_period_s");
         p.slavePeriodS = num(n, "slave_period_s");
         p.slaveCyclesAlone = n.path("slave_cycles_alone").asText("NOT_RESOLVABLE");

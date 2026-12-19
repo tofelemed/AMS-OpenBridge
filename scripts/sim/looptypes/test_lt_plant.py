@@ -58,6 +58,21 @@ class Scenarios(unittest.TestCase):
             run(p, 30)
             self.assertIn("P1", sc.expected, sc.name)
 
+    def test_cascade_slave_sticky_valve_lags_its_output(self):
+        """CHG-274: the sticking slave valve is a fair test - its position sticks and lags the output (the old model never
+        lagged it by more than the band), so the positioner reading and the slave's cycle can show it."""
+        p = Plant()
+        p.settle(600)
+        BY_NAME["cascade-slave-sticky"].events[0][1](p)
+        s = p["LT_FIC10102"]
+        lags, n = 0, 0
+        for _ in range(int(1800 / 0.25)):
+            p.step(0.25)
+            n += 1
+            if abs(s.valve.position - s.op) > 5.0:
+                lags += 1
+        self.assertGreater(lags / n, 0.10)
+
     def test_override_constraint_hands_over_to_pressure(self):
         p = Plant()
         p.settle(600)

@@ -133,6 +133,11 @@ samples -> flatMap CascadePartnerFanout (uid cplm-response-partner-fanout)
   existing field. Detector settings moved to `CaptureDetectorSettings` (verbatim) to keep the file under 500 lines.
 - A role change while an event is open (structure confirmed / ended, partner changed) censors it `CONTEXT_CHANGED` via
   `ResponseCapture.onContextChanged` (same as a binding change today).
+- CHG-308 (after Phase 3, H2 design section 9): the instrument-health context topic is joined in the same operator
+  (uid unchanged; now two inputs, `ResponseHealthProcess` wrapping the same per-loop step, new keyed map state
+  `responseHealth`, consumer group `<response group>-health-in`). Under ENFORCE an event taken on a failed or
+  function-checked PV transmitter / own positioner is censored HEALTH_INELIGIBLE; under WATCH only `health_watch_note`.
+  A cascade partner's devices never censor. CHG-309: the same in response recalculation.
 
 ### 3.2 Storage and API (CHG-293, cplm-api)
 
@@ -180,7 +185,8 @@ null)`, every new branch starts from `role != null`); the fan-out passes it thro
 - **Response job**: per the System Response runbook it is always **resubmitted without state** (its `ResponseCapture`
   state is Kryo; no field was added anyway). New operators: `cplm-response-partner-fanout`,
   `cplm-response-cascade-pair` (new uids; a state-less start creates them). New state descriptors in the existing
-  operator are created empty.
+  operator are created empty. CHG-308 makes `cplm-response-capture-evaluate` a two-input operator and adds the source
+  `cplm-response-health-source` / `cplm-response-health-parse`: a state-less start needs nothing else.
 - **Long and Fusion jobs**: the only changed state class is `CplmLoopStructure.Membership` (four nullable fields:
   `speedRatio`, `speedRatioState`, `speedRatioReason`, `speedRatioAtMs`) inside `CplmNormalizedSample` in the Long
   buffers. POJO schema evolution: a Membership saved by the Phase 2 jar (with scales, without ratio fields) and by the

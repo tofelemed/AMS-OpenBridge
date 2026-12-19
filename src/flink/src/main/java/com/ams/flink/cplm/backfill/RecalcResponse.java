@@ -103,7 +103,7 @@ public final class RecalcResponse {
      */
     public static Counts replay(RecalcPlan plan, String loopId, List<CplmNormalizedSample> warmup, List<CplmNormalizedSample> samples,
                                 CplmLoopDynamicsProfile profile, Consumer<String> sink, Seen seen) {
-        return replay(plan, loopId, warmup, samples, java.util.Collections.<CplmNormalizedSample>emptyList(), profile, sink, seen);
+        return replay(plan, loopId, warmup, samples, java.util.Collections.<CplmNormalizedSample>emptyList(), profile, null, sink, seen);
     }
 
     /**
@@ -113,8 +113,23 @@ public final class RecalcResponse {
      */
     public static Counts replay(RecalcPlan plan, String loopId, List<CplmNormalizedSample> warmup, List<CplmNormalizedSample> samples,
                                 List<CplmNormalizedSample> partner, CplmLoopDynamicsProfile profile, Consumer<String> sink, Seen seen) {
+        return replay(plan, loopId, warmup, samples, partner, profile, null, sink, seen);
+    }
+
+    /** CHG-309: as above with the loop's instrument health ({@code health} null = none), read as the live Response job reads it. */
+    public static Counts replay(RecalcPlan plan, String loopId, List<CplmNormalizedSample> warmup, List<CplmNormalizedSample> samples,
+                                CplmLoopDynamicsProfile profile, com.ams.flink.cplm.health.HealthTimeline health,
+                                Consumer<String> sink, Seen seen) {
+        return replay(plan, loopId, warmup, samples, java.util.Collections.<CplmNormalizedSample>emptyList(), profile, health, sink, seen);
+    }
+
+    /** CHG-346 + CHG-309: the partner's samples (Phase 4) and the loop's instrument health (H2) together - the full replay. */
+    public static Counts replay(RecalcPlan plan, String loopId, List<CplmNormalizedSample> warmup, List<CplmNormalizedSample> samples,
+                                List<CplmNormalizedSample> partner, CplmLoopDynamicsProfile profile,
+                                com.ams.flink.cplm.health.HealthTimeline health, Consumer<String> sink, Seen seen) {
         int p = 0;
-        BoundedResponseReplay replay = new BoundedResponseReplay(plan.responseConfig, CplmBackfillRecalcJob.PURPOSE, plan.analysisRunId);
+        BoundedResponseReplay replay = new BoundedResponseReplay(plan.responseConfig, CplmBackfillRecalcJob.PURPOSE, plan.analysisRunId)
+                .withHealth(health);
         if (plan.gapGiven) replay.evaluateOnly(new Selection(plan));         // an event it leaves out is captured, never fitted
         int sent = 0, closed = 0;
         for (List<CplmNormalizedSample> part : java.util.Arrays.asList(warmup, samples)) {

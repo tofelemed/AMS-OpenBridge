@@ -17,12 +17,23 @@ public final class RoleInput {
     public final boolean cascadeLeave;
     /** The command path the capture resolves its input path from; null keeps the capture's own. */
     public final String commandPath;
+    /**
+     * CHG-365 (loop types Phase 5, item 5.6): an override candidate that is not selected - leaving capture censors the open
+     * event NOT_SELECTED (else MODE_TRANSFER, as today).
+     */
+    public final boolean selectorLeave;
 
     public RoleInput(boolean capture, boolean forceOp, boolean remoteReference, boolean cascadeLeave, String commandPath) {
+        this(capture, forceOp, remoteReference, cascadeLeave, commandPath, false);
+    }
+
+    public RoleInput(boolean capture, boolean forceOp, boolean remoteReference, boolean cascadeLeave, String commandPath,
+                     boolean selectorLeave) {
         this.capture = capture;
         this.forceOp = forceOp;
         this.remoteReference = remoteReference;
         this.cascadeLeave = cascadeLeave;
         this.commandPath = commandPath;
+        this.selectorLeave = selectorLeave;
     }
 }

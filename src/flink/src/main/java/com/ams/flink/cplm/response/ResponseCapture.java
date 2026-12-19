@@ -126,6 +126,16 @@ public final class ResponseCapture implements Serializable {
 
     public void setCommandPath(String commandPath) { this.commandPath = commandPath == null ? "UNKNOWN" : commandPath; }
 
+    /**
+     * CHG-308 (loop types H2, System Response hook): the instrument-health gate for the NEXT sample - set by
+     * {@link ResponseHealthGate#beforeSample} only when health is enforced and the loop's PV transmitter or positioner is in
+     * F or C over the open event (or the span a new one would use). The next {@link #onSample} then censors the open event
+     * HEALTH_INELIGIBLE and opens none. False by default (no health linked, or WATCH): nothing changes.
+     */
+    public void setHealthIneligible(boolean ineligible) {
+        this.healthIneligible = ineligible;
+    }
+
     /** Called when the loop's PV instrument becomes INELIGIBLE / recovers (from the health context stream). */
     public List<Closed> onHealth(boolean ineligible, double atS) {
         this.healthIneligible = ineligible;
@@ -182,7 +192,11 @@ public final class ResponseCapture implements Serializable {
                 machine.onSourceGap(lastTs);
                 closed.addAll(closeLast());
             } else if (lastMode != null && auto != "AUT".equals(lastMode) && !auto) {
-                if (role != null && role.cascadeLeave) machine.onCascadeNotClosed(tS); else machine.onModeTransfer(tS);
+                if (role != null && role.selectorLeave) machine.onNotSelected(tS);              // CHG-365: an override candidate
+                else if (role != null && role.cascadeLeave) machine.onCascadeNotClosed(tS); else machine.onModeTransfer(tS);
+                closed.addAll(closeLast());
+            } else if (healthIneligible) {                                         // CHG-308: never teaches a model
+                machine.onHealthIneligible(tS);
                 closed.addAll(closeLast());
             }
         }
