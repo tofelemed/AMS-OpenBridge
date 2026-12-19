@@ -35,6 +35,12 @@ ALTER TABLE analytics.cplm_event_frames
     ADD COLUMN IF NOT EXISTS partner_loop_id   text;
 COMMIT;
 
+-- CHG-375 (lab finding, 19 Dec 2026): a CONCURRENTLY build that failed (lock_timeout, e.g. while the evidence prune runs)
+-- leaves an INVALID index, which IF NOT EXISTS below would skip on a re-run. Drop such a leftover first (nothing when valid).
+SELECT 'DROP INDEX CONCURRENTLY IF EXISTS analytics.idx_cplm_event_frames_affected'
+WHERE EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'analytics' AND c.relname = 'idx_cplm_event_frames_affected' AND NOT i.indisvalid) \gexec
+
 -- outside the transaction: CREATE INDEX CONCURRENTLY cannot run inside one
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_cplm_event_frames_affected
     ON analytics.cplm_event_frames USING gin (affected_loop_ids) WHERE affected_loop_ids IS NOT NULL;
@@ -52,5 +58,7 @@ SELECT 'cpm-30 OK | kpi_daily cascade columns: ' || (SELECT count(*)::text FROM 
     || ' | event_frames pair columns: ' || (SELECT count(*)::text FROM information_schema.columns
         WHERE table_schema = 'analytics' AND table_name = 'cplm_event_frames'
           AND column_name IN ('structure_id', 'pair_cause', 'cause_loop_id', 'affected_loop_ids', 'partner_loop_id')) || ' of 5'
-    || ' | affected index: ' || coalesce((SELECT indexname::text FROM pg_indexes WHERE schemaname = 'analytics'
-        AND tablename = 'cplm_event_frames' AND indexname = 'idx_cplm_event_frames_affected'), 'MISSING');
+    -- CHG-375: an index left INVALID by a failed concurrent build is reported as such, never as OK
+    || ' | affected index: ' || coalesce((SELECT c.relname::text || CASE WHEN i.indisvalid THEN '' ELSE ' INVALID (re-run this script)' END
+        FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'analytics' AND c.relname = 'idx_cplm_event_frames_affected'), 'MISSING');

@@ -107,7 +107,8 @@ describe('LoopStructureHeader', () => {
     const onLoop = vi.fn();
     renderIt('LT_TIC10101', onLoop);
     expect(await screen.findByText('Cascade · master')).toBeTruthy();
-    expect(await screen.findByText('Cascade open')).toBeTruthy();
+    // CHG-376: the one closed-time rule (closed 40 % of the known time, mostly open)
+    expect(await screen.findByText('Cascade open (closed 40 %)')).toBeTruthy();
     fireEvent.click(screen.getByRole('link', { name: 'LT_FIC10102' }));
     expect(onLoop).toHaveBeenCalledWith('LT_FIC10102');
   });

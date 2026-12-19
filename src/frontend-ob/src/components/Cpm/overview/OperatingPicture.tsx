@@ -10,6 +10,9 @@
  * - CHG-177 (owner review, Overview v2): no card around the note and the cards; they sit on the page's five-column grid, the
  *   same columns as the panels below (five to a row down to 960 px, two below). A failure or "No monitored loops" keeps
  *   its panel.
+ * - CHG-376 (loop types Phase 6B round 2a): after the ten cards, "Cascade open" (only when the scope has a measured cascade) and
+ *   "Device health" (only when a loop in scope has a linked device), each opening its list; the monitored line gains
+ *   "N counted on the partner loop" when the engine counted a pair's problem on the other loop (PairHealthCards).
  */
 import React from 'react';
 import type { CpmFleetScope } from '../../../api/cpmApi';
@@ -20,6 +23,7 @@ import { useFleetKpis } from '../kpi/useFleetKpis';
 import { KpiCard } from '../kpi/KpiCard';
 import { KPI_META, kpiIconTone } from '../kpi/kpiMeta';
 import { KPI_GROUPS, kpiTone, pct, reasonsText } from '../kpi/fleetKpiView';
+import { CountedOnPartnerNote, DeviceHealthCard } from './PairHealthCards';
 
 const Card: React.FC<{ f: FleetKpiFigure; scope?: FleetKpiScope; sub?: React.ReactNode }> = ({ f, scope, sub }) => {
   const meta = KPI_META[f.key];
@@ -31,6 +35,11 @@ const Card: React.FC<{ f: FleetKpiFigure; scope?: FleetKpiScope; sub?: React.Rea
   );
 };
 
+/** The device-health card in its list item; an item with no card is hidden (CSS :empty), so it leaves no empty cell. */
+const DeviceHealthItem: React.FC<{ scope: FleetKpiScope }> = ({ scope }) => (
+  <div role="listitem" className="cpm-ov-cards__optional"><DeviceHealthCard scope={scope} /></div>
+);
+
 export const OperatingPicture: React.FC<{ scope?: CpmFleetScope; windowKind?: string }> = ({ scope: plant, windowKind }) => {
   const scope: FleetKpiScope = { ...plant, windowKind };
   const q = useFleetKpis(scope);
@@ -39,10 +48,14 @@ export const OperatingPicture: React.FC<{ scope?: CpmFleetScope; windowKind?: st
   const pick = (keys: readonly string[]) => keys.map(key => figures.get(key as FleetKpiFigure['key'])).filter((f): f is FleetKpiFigure => !!f);
   const performance = pick([...KPI_GROUPS[0].keys, ...KPI_GROUPS[1].keys]);
   const coverage = pick(KPI_GROUPS[2].keys);
+  const cascade = pick(['cascade-open']);   // CHG-376: sent only when the scope has a measured cascade
 
   return (
     <section className="cpm-op" aria-label="Operating picture">
-      <p className="cpm-op__count">{k ? `${k.monitored} ${k.monitored === 1 ? 'loop' : 'loops'} monitored` : 'Loading…'}</p>
+      <p className="cpm-op__count">
+        {k ? `${k.monitored} ${k.monitored === 1 ? 'loop' : 'loops'} monitored` : 'Loading…'}
+        {k && <CountedOnPartnerNote figure={figures.get('counted-on-partner')} scope={scope} />}
+      </p>
       {q.isError && <div className="cpm-surface"><QueryError title="Operating picture unavailable" error={q.error} retry={() => void q.refetch()} /></div>}
       {/* CHG-098 (SME review 2 #29): widen the scope or enable monitoring. */}
       {k && k.monitored === 0 && <div className="cpm-surface"><EmptyState title="No monitored loops"
@@ -57,6 +70,8 @@ export const OperatingPicture: React.FC<{ scope?: CpmFleetScope; windowKind?: st
                 sub={f.key === 'not-assessable' && f.count > 0 ? reasonsText(k) : `${pct(f.count, f.denominator)} % of monitored`} />
             </div>
           ))}
+          {cascade.map(f => <div role="listitem" key={f.key}><Card f={f} scope={scope} /></div>)}
+          <DeviceHealthItem scope={scope} />
         </div>
       )}
     </section>

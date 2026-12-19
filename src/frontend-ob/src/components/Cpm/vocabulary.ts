@@ -179,6 +179,8 @@ const EXCLUSION_REASON: Readonly<Record<string, string>> = {
 export function exclusionLabel(code: string | null | undefined): string {
   const c = (code ?? '').trim().toUpperCase();
   if (c === 'EXCLUDED_MODE') return 'Excluded: loop not in automatic';
+  // CHG-379 (loop types Phase 4 CHG-342): judged, the pair's problem counted once on the partner - not an exclusion in words
+  if (c === 'EXCLUDED_COUNTED_ON_PARTNER') return 'Counted on the partner loop';
   const reason = EXCLUSION_REASON[c];
   if (reason) return `Excluded: ${reasonLabel(reason)}`;
   return c.startsWith('EXCLUDED_') ? `Excluded: ${c.slice('EXCLUDED_'.length).toLowerCase().replace(/_/g, ' ')}` : 'Excluded';

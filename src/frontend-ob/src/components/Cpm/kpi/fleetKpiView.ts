@@ -46,6 +46,11 @@ const REASON: Record<string, string> = {
   SENSOR_FAULT: 'sensor fault',
   NOT_YET_JUDGED: 'not yet judged',
   EXCLUDED_OTHER: 'excluded',
+  // CHG-376 (Phase 4 CHG-340): a cascade member's role exclusions are reasons of their own
+  WAITING_FOR_SLAVE: 'waiting for the slave',
+  BYPASSED: 'bypassed (master drives the valve)',
+  NOT_CONTROLLING: 'not controlling',
+  COUNTED_ON_PARTNER: 'counted on the partner loop',
 };
 
 export const reasonLabel = (r: string | null | undefined): string => (r ? REASON[r] ?? r.toLowerCase().replace(/_/g, ' ') : '');

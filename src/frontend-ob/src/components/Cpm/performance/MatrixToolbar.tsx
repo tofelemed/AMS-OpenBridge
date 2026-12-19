@@ -8,8 +8,8 @@ import { FilterChip } from '../../../ui/forms/FilterChip';
 import { TextInput } from '../../../ui/forms/TextInput';
 import { SegmentedControl } from '../../../ui/SegmentedControl';
 import { ROW_FILTERS, type MatrixView, type RowFilter } from '../gateStatus';
-import { BAND_WORD, type DiagnosisBandKey } from '../vocabulary';
 import { LOOP_SORTS, type LoopSort } from './loopSort';
+import { RESULT_BAND_WORD, type ResultBand } from './perfLoopTypes';
 
 const VIEWS: ReadonlyArray<{ value: MatrixView; label: string }> = [
   { value: 'checks', label: 'Findings' },
@@ -25,10 +25,10 @@ export const MatrixToolbar: React.FC<{
   mode: RowFilter;
   counts: Record<RowFilter, number>;
   onModeChange: (m: RowFilter) => void;
-  /** Result bands present in the loops, in display order. */
-  bands: DiagnosisBandKey[];
-  band: DiagnosisBandKey | '';
-  onBandChange: (b: DiagnosisBandKey | '') => void;
+  /** Result bands present in the loops, in display order (CHG-377: plus "Counted on the partner loop" when present). */
+  bands: ResultBand[];
+  band: ResultBand | '';
+  onBandChange: (b: ResultBand | '') => void;
   /** The page's own condition filter, in the same row. */
   conditionFilter?: React.ReactNode;
   gate: string | null;
@@ -48,9 +48,9 @@ export const MatrixToolbar: React.FC<{
     <select className="cpm-select" aria-label="Row filter" value={mode} onChange={e => onModeChange(e.target.value as RowFilter)}>
       {ROW_FILTERS.map(f => <option key={f.value} value={f.value}>{`${f.label} ${counts[f.value]}`}</option>)}
     </select>
-    <select className="cpm-select" aria-label="Result" value={band} onChange={e => onBandChange(e.target.value as DiagnosisBandKey | '')}>
+    <select className="cpm-select" aria-label="Result" value={band} onChange={e => onBandChange(e.target.value as ResultBand | '')}>
       <option value="">Any result</option>
-      {bands.map(b => <option key={b} value={b}>{BAND_WORD[b]}</option>)}
+      {bands.map(b => <option key={b} value={b}>{RESULT_BAND_WORD[b]}</option>)}
     </select>
     {conditionFilter}
     {gate && <FilterChip label={`Failing ${gate}`} selected onToggle={onClearGate} />}

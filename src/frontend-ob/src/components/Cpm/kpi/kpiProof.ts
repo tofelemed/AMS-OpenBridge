@@ -49,6 +49,8 @@ export function commonLimit(rows: FleetKpiRow[]): string | null {
 
 /** "Time in AUTO / CASCADE 62 % — below 95 %": the same, with the name of the measure. */
 export function decidingText(row: FleetKpiRow): string {
+  // CHG-379: a loop counted on its partner has no measure of its own here - the verdict says it once ("Counted on <loop>")
+  if (row.outcome === 'CountedOnPartner') return verdictText(row);
   const { label, measured, value } = row.deciding;
   if (measured && value != null) return `${label} ${decidingValue(row)}`;
   return label === 'State' ? stateText(row) : `${label}: not measured`;
@@ -74,6 +76,8 @@ export function verdictText(row: FleetKpiRow): string {
   // CHG-132: the age is in the Measured column and the Window column, so the verdict is the one word
   if (row.state === 'Stale') return 'Stale';
   if (row.state !== 'Assessed') return stateText(row);
+  // CHG-376 (Phase 4 CHG-342): judged, the pair's problem counted once on the partner - never "poor", never "not assessable"
+  if (row.outcome === 'CountedOnPartner') return row.pair?.countedOnLoopId ? `Counted on ${row.pair.countedOnLoopId}` : 'Counted on the partner loop';
   // NO_CALL / INSUFFICIENT_EVIDENCE are verdicts — judged, no fault reached the evidence threshold — never "not evaluated"
   const word = NO_FAULT.has(row.diagnosis ?? '') ? 'No fault identified' : row.diagnosis ? diagnosisLabel(row.diagnosis) : '—';
   return row.evidenceScore != null ? `${word} · evidence ${row.evidenceScore}` : word;
@@ -172,6 +176,9 @@ export const KPI_WHY: Partial<Record<FleetKpiKey, string>> = {
   'not-assessable': 'The window could not be judged — reported with its cause, never as 0 (NAMUR NE 107; GUM).',
   stale: 'No new result for more than 1 h (four missed 15-minute evaluations): the pipeline or the feed stopped (OPC UA "last usable value").',
   'never-evaluated': 'Monitored but never evaluated: an onboarding or signal-mapping gap.',
+  // CHG-376 (loop types Phase 6B round 2a)
+  'cascade-open': 'A cascade that should be closed works only when the slave follows the master. Counted once per cascade, on the slave loop, when it was closed less than 95 % of the time its state was known (time with no data from one of the loops is left out).',
+  'counted-on-partner': 'A cascade pair has one problem: the engine counts it on the loop that causes it. The other loop is judged too, but its problem is not counted a second time.',
   finding: 'Suspected or confirmed findings of any family.',
   symptom: 'Detected or classified symptoms: evidence below 75, listed but not counted as findings.',
   'no-fault-limited': 'No fault identified, but a performance criterion was missed — out of normal mode more than 5 % of the window, at an OP limit more than 10 %, good-error share below the floor or not evaluated (G3), or strong actuator activity (G4) — so not counted as performing acceptably.',

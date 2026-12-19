@@ -84,7 +84,13 @@ export const HealthEffectsPage: React.FC = () => {
   const query = useMemo(() => effectQuery(p, from), [p, from]);
   const q = useHealthEffects(query);
   const mode = useHealthMode();
-  const units = usePlantLocations().data?.units;
+  const locations = usePlantLocations().data;
+  const units = locations?.units;
+  // CHG-379: the Overview's device-health KPI opens this list in its plant scope (hsite / harea): named, and one click clears it
+  const scopeSlug = p.harea || p.hsite;
+  const scopeName = scopeSlug
+    ? [...(locations?.areas ?? []), ...(locations?.sites ?? [])].find(a => a.contextualPath.split('/').pop() === scopeSlug)?.name ?? scopeSlug
+    : '';
   const back = instrumentsHref(currentParams);
   const set = (patch: Partial<typeof EFFECT_DEFAULTS>) => update({ ...patch, hpage: '1' });
   const commitLoop = React.useCallback((v: string) => update({ hloop: v, hpage: '1' }), [update]);
@@ -93,7 +99,7 @@ export const HealthEffectsPage: React.FC = () => {
   const view = q.data ? effectRows(q.data.items, q.data.total, p) : null;
   const effectEntries = useMemo(() => Object.entries(sum?.byEffect ?? {}).sort((a, b) => b[1] - a[1]), [sum]);
   const unitOptions = mode.data?.units.map(u => u.unit) ?? (p.hunit ? [p.hunit] : []);
-  const narrowed = !!(p.hunit || p.hloop || p.happlied || p.heffect);
+  const narrowed = !!(p.hunit || p.hloop || p.happlied || p.heffect || p.hsite || p.harea);
 
   if (q.isError && isMissing(q.error)) {
     return (
@@ -112,6 +118,12 @@ export const HealthEffectsPage: React.FC = () => {
             <option value="">All units</option>
             {unitOptions.map(u => <option key={u} value={u}>{unitWord(u, units)}</option>)}
           </select>
+          {scopeSlug && (
+            <button type="button" className="cpm-pill" aria-pressed aria-label={`Plant scope ${scopeName}: show every area`}
+              title="Show every area" onClick={() => set({ hsite: '', harea: '' })}>
+              {`${scopeName} ✕`}
+            </button>
+          )}
           <LoopBox value={p.hloop} onCommit={commitLoop} />
           <select className="cpm-select" aria-label="Applied" value={p.happlied} onChange={e => set({ happlied: e.target.value })}>
             <option value="">Applied or would apply</option>
@@ -151,7 +163,7 @@ export const HealthEffectsPage: React.FC = () => {
             loading={q.isLoading} error={q.isError ? q.error : undefined} onRetry={() => void q.refetch()}
             emptyTitle="Nothing would change" emptyReason={`Device health changes no result in this period (${periodWord(period).toLowerCase()}).`}
             filtered={narrowed} filteredTitle="No window matches these filters"
-            onResetFilters={() => update({ hunit: '', hloop: '', happlied: '', heffect: '', hpage: '1' })} />
+            onResetFilters={() => update({ hunit: '', hloop: '', happlied: '', heffect: '', hsite: '', harea: '', hpage: '1' })} />
         </div>
         {view && view.pageCount > 1 && (
           <div className="cpm-events-pager">

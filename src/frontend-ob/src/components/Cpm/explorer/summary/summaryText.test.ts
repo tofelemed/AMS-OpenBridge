@@ -58,6 +58,11 @@ describe('limitationsOf', () => {
     ]);
     expect(limitationsOf(undefined)).toEqual([]);
   });
+  it('words the cascade flag as its cause does, never "Cascade not closed" (CHG-376)', () => {
+    expect(limitationsOf(['CASCADE_NOT_CLOSED'])).toEqual([
+      'Closed too little to judge the pair: the cascade was closed less than 90 % of the window, so no pair cause is named',
+    ]);
+  });
 });
 
 describe('evidenceOf', () => {

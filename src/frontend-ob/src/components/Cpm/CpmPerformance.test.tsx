@@ -21,16 +21,34 @@ vi.mock('./plantScope', () => ({ useCpmScope: () => ({ params: {} }) }));
 vi.mock('./kpi/useFleetKpis', () => ({ useFleetKpis: () => ({ data: undefined, isError: false }) }));
 
 const KEYS = ['G0', 'G3', 'G5', 'G15'];
-const ROWS = [{
+const BASE_ROWS = [{
   loopId: 'FIC10301', displayName: 'Feed flow', loopType: 'flow', windowEnd: null, diagnosis: 'NOT_EVALUATED', confidence: null,
   gates: { G0: 'PASS', G3: 'PASS', G5: 'WARN', G15: 'NOT_EVALUATED' },
   lastVerdict: { windowEnd: '2026-10-06T19:15:00Z', diagnosis: 'SUSPECTED_STICTION', confidence: 0.6, ageMs: 5 * 86_400_000 },
 }];
+// CHG-377: a confirmed cascade - the master carries the problem, the slave is counted on it
+const PAIR_ROWS = [
+  { loopId: 'LT_TIC10101', displayName: 'Reactor temperature', loopType: 'temperature', windowEnd: '2026-12-19T10:00:00Z',
+    diagnosis: 'SUSPECTED_OSCILLATION', confidence: 0.8, gates: { G0: 'PASS', G3: 'PASS', G5: 'WARN', G15: 'SUSPECTED' },
+    normalMode: 'AUT', cascade: { role: 'MASTER', partner_loop_id: 'LT_FIC10102', counted_on_loop_id: 'LT_TIC10101' } },
+  { loopId: 'LT_FIC10102', displayName: 'Cooling water flow', loopType: 'flow', windowEnd: '2026-12-19T10:00:00Z',
+    diagnosis: 'EXCLUDED_COUNTED_ON_PARTNER', confidence: null, gates: { G0: 'PASS', G3: 'PASS', G5: 'WARN', G15: 'NOT_EVALUATED' },
+    normalMode: 'CAS', normalModePct: 0.97,
+    cascade: { role: 'SLAVE', partner_loop_id: 'LT_TIC10101', counted_on_loop_id: 'LT_TIC10101', own_exclusion: 'EXCLUDED_COUNTED_ON_PARTNER', own_diagnosis: 'SUSPECTED_OSCILLATION' } },
+];
+const data = vi.hoisted(() => ({ rows: [] as unknown[], structures: [] as unknown[] }));
+const ROWS = BASE_ROWS;
+data.rows = ROWS;
+vi.mock('../../hooks/useLoopTypes', () => ({ useStructures: () => ({ data: data.structures }) }));
+const CASCADE = {
+  structureId: 's1', kind: 'CASCADE', status: 'CONFIRMED', validFrom: '2026-12-01T00:00:00Z', validTo: null,
+  members: [{ loopId: 'LT_TIC10101', role: 'MASTER' }, { loopId: 'LT_FIC10102', role: 'SLAVE' }],
+};
 vi.mock('../../hooks/useCpm', () => ({
   useCpmLoops: () => ({ data: { loops: [] } }),
   useCpmResolutions: () => ({ data: { fusion: { firesOn: ['12h', '24h'] }, windows: [] } }),
   useFleetSummary: () => ({ data: { loops: { total: 5, monitored: 3 } } }),
-  useFleetHeatmap: () => ({ data: { loops: ROWS, gateKeys: KEYS, total: 1 }, isLoading: false, isError: false }),
+  useFleetHeatmap: () => ({ data: { loops: data.rows, gateKeys: KEYS, total: data.rows.length }, isLoading: false, isError: false }),
   useFleetRankings: () => ({ data: undefined }),
   useLatestGates: () => ({
     isLoading: false, isError: false, error: null,
@@ -40,7 +58,7 @@ vi.mock('../../hooks/useCpm', () => ({
   useCpmLoop: () => ({ data: undefined }),
   useGateCatalogue: () => ({ data: undefined }),
 }));
-afterEach(cleanup);
+afterEach(() => { cleanup(); data.rows = BASE_ROWS; data.structures = []; });
 
 const page = (url: string) => render(<MemoryRouter initialEntries={[url]}><CpmPerformance /></MemoryRouter>);
 
@@ -109,5 +127,61 @@ describe('Performance list', () => {
   it('hands the capability tile the monitored loops as its total', () => {
     page('/cpm/performance?rows=all');
     expect(kpiProps.last?.fleetTotal).toBe(3);
+  });
+});
+
+describe('Performance list: loop types (CHG-377)', () => {
+  const withPair = () => { data.rows = [...BASE_ROWS, ...PAIR_ROWS]; data.structures = [CASCADE]; };
+
+  it('shows no role filter when no loop is in a confirmed cascade', () => {
+    page('/cpm/performance?rows=all');
+    expect(screen.queryByRole('combobox', { name: 'Loop role' })).toBeNull();
+  });
+
+  it('shows each loop\'s role and declared normal mode, and a loop counted on its partner as such', () => {
+    withPair();
+    page('/cpm/performance?rows=all');
+    expect(screen.getByText('Cascade master · Normal mode Automatic')).toBeTruthy();
+    expect(screen.getByText('Cascade slave · Normal mode Cascade').getAttribute('title')).toContain('97 %');
+    const counted = screen.getByTestId('counted-on-partner');
+    expect(counted.textContent).toBe('Counted on LT_TIC10101');
+    expect(counted.getAttribute('title')).toContain('Oscillation');
+    expect(screen.queryByText(/Excluded/)).toBeNull();
+  });
+
+  it('says "Counted on" in the selected-loop band too', () => {
+    withPair();
+    page('/cpm/performance?rows=all&loop=LT_FIC10102');
+    const band = screen.getByRole('region', { name: 'Selected loop' });
+    expect(within(band).getByTestId('counted-on-partner').textContent).toBe('Counted on LT_TIC10101');
+  });
+
+  it('filters by role through the address, with a count per role', () => {
+    withPair();
+    page('/cpm/performance?rows=all&role=slave');
+    const select = screen.getByRole('combobox', { name: 'Loop role' }) as HTMLSelectElement;
+    expect(select.value).toBe('slave');
+    expect([...select.options].map(o => o.text)).toEqual(['Any role', 'Single loop 1', 'Cascade master 1', 'Cascade slave 1']);
+    expect(screen.queryByText('FIC10301')).toBeNull();
+    expect(screen.queryByText('LT_TIC10101', { selector: 'strong' })).toBeNull();
+    expect(screen.getByText('LT_FIC10102', { selector: 'strong' })).toBeTruthy();
+  });
+
+  it('counts the pair\'s problem once in Needs attention, on the loop it is counted on', () => {
+    withPair();
+    page('/cpm/performance');
+    const rowFilter = screen.getByRole('combobox', { name: 'Row filter' }) as HTMLSelectElement;
+    expect([...rowFilter.options][0].text).toBe('Needs attention 2');
+    expect(screen.getByText('LT_TIC10101', { selector: 'strong' })).toBeTruthy();
+    expect(screen.queryByText('LT_FIC10102', { selector: 'strong' })).toBeNull();
+  });
+
+  it('gives a loop counted on its partner its own result band, never Excluded', () => {
+    withPair();
+    page('/cpm/performance?rows=all');
+    const result = screen.getByRole('combobox', { name: 'Result' }) as HTMLSelectElement;
+    const words = [...result.options].map(o => o.text);
+    expect(words).toContain('Counted on the partner loop');
+    expect(words).not.toContain('Excluded');
   });
 });

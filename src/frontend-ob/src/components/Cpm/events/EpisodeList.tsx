@@ -11,6 +11,7 @@ import { TonePill } from '../shared';
 import { diagnosisLabel } from '../vocabulary';
 import { reviewView, severityWord, stateLine } from './shelfState';
 import { stamp, zoneTag } from './eventTime';
+import { EpisodePairRow } from './EventPairLine';
 
 export const EpisodeList: React.FC<{
   events: CpmEventFrame[];
@@ -41,6 +42,8 @@ export const EpisodeList: React.FC<{
             <span className="cpm-event-row__title">{e.loop_id}</span>
             <span className="cpm-episodes__line">{diagnosisLabel(e.peak_diagnosis)}</span>
             <span className="cpm-event-row__sub cpm-episodes__line">EVT-{e.id} · {e.window_kind}</span>
+            {/* CHG-378: a cascade pair episode names its cause loop and the loop it affects */}
+            <EpisodePairRow event={e} />
           </button>
           <span><TonePill tone={sev.tone}>{sev.label}</TonePill></span>
           <span className="cpm-event-row__states">

@@ -2,7 +2,8 @@
  * CHG-331 (loop types Phase 6B round 1): the small parts every loop page shares for structured loops.
  * - RoleBadge: "Cascade · master" ("! To confirm" while a second person still has to confirm it).
  * - PartnerLink: the other loop, opening the SAME page for it (the page's own loop switch, so its filters stay).
- * - CascadeStateChip: the cascade state in words, the detail in the tooltip; closed is neutral, other states amber.
+ * - CascadeStateChip: the cascade state in words, the detail in the tooltip; closed is neutral, other states amber (CHG-376:
+ *   a window's closed time through the one rule in cascadeClosure).
  * - DeviceChip: a signal's device - its tag (to the device's page) and its NE107 state (code + word, "No comm", "Not checked").
  * - NotApplicableForRole: the words a check shows when it does not apply to the loop's role.
  * Pills are the app's cpm-pill; NE107 chips are Phase 6A's (registry/looptypes/LtParts); no new colour.
@@ -13,7 +14,8 @@ import type { InstrumentHealth } from '../../../api/cpm/instruments';
 import type { SignalDevice } from '../../../hooks/useLoopRelations';
 import { DeviceState, LtPill } from '../registry/looptypes/LtParts';
 import { kindWord, roleInLine } from '../registry/structures/structureWords';
-import { NOT_APPLICABLE_FOR_ROLE, cascadeStateHelp, cascadeStateTone, cascadeStateWord, notApplicableHelp, pct } from './cascadeWords';
+import { NOT_APPLICABLE_FOR_ROLE, cascadeStateHelp, cascadeStateTone, cascadeStateWord, notApplicableHelp } from './cascadeWords';
+import { cascadeClosure, type ClosureInput } from './cascadeClosure';
 import './looptypes6b.css';
 
 export const RoleBadge: React.FC<{ kind: string; role: string; waiting?: boolean }> = ({ kind, role, waiting }) => (
@@ -57,16 +59,21 @@ export const PartnerLink: React.FC<{ loopId: string; partnerId: string; onOpen: 
   );
 };
 
-export const CascadeStateChip: React.FC<{ state: string | null | undefined; closedShare?: number | null; when?: string | null }> = ({ state, closedShare, when }) => {
-  const tone = cascadeStateTone(state);
+/**
+ * The cascade state in words, the detail in the tooltip. CHG-376: a window's cascade (shares / closed share) reads through the
+ * ONE closed-time rule (cascadeClosure), so the header, the KPI and the cause never disagree; a single instant's state (a
+ * System Response event's start) keeps its state word.
+ */
+export const CascadeStateChip: React.FC<{ state?: string | null; closure?: ClosureInput | null; when?: string | null }> = ({ state, closure, when }) => {
+  const c = closure ? cascadeClosure(closure) : null;
+  const tone = c ? c.tone : cascadeStateTone(state);
   const title = [
-    cascadeStateHelp(state),
-    typeof closedShare === 'number' ? `Closed ${pct(closedShare)} of the time.` : null,
+    c ? c.help : cascadeStateHelp(state),
     when ? `From the newest result (${when}).` : null,
   ].filter(Boolean).join(' ');
   return (
     <LtPill tone={tone === 'plain' ? undefined : tone} glyph={tone === 'warn' ? '!' : undefined} title={title}>
-      {cascadeStateWord(state)}
+      {c ? c.word : cascadeStateWord(state)}
     </LtPill>
   );
 };

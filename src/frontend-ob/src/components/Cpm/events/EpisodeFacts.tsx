@@ -13,6 +13,7 @@ import { diagnosisLabel } from '../vocabulary';
 import { conditionOf, conditionView, legacyAvailability } from './eventsState';
 import { isAcknowledged, reviewWord, shelfCountdown, shelfState } from './shelfState';
 import { stamp } from './eventTime';
+import { EpisodePairFacts } from './EventPairLine';
 
 /** The episode's operator history as the panel reads it (the `GET /events/{id}/actions` query). */
 export interface EpisodeHistory { isLoading: boolean; data?: { actions: CpmEventAction[] } }
@@ -46,6 +47,8 @@ export const EpisodeFacts: React.FC<{ event: CpmEpisode; now: number; history: E
         <TonePill tone={condition.tone} glyph={condition.glyph}>{condition.label}</TonePill>
         {legacy && <TonePill tone={legacy.tone} glyph={legacy.glyph}>{legacy.label}</TonePill>}
       </KvRow>
+      {/* CHG-378: a cascade pair problem's cause loop and the loop(s) it affects */}
+      <EpisodePairFacts event={event} />
       {/* CHG-032: review and suppression are independent facts, each with its own record. */}
       <KvRow label="Review">
         <TonePill tone={review.tone} glyph={review.glyph}>{review.label}</TonePill>

@@ -50,7 +50,8 @@ export const CascadeShares: React.FC<{ shares: Partial<Record<string, number>> |
             title={`${i.word} ${pct(i.share)}`} />
         ))}
       </div>
-      <span className="pe-shares__words">{text}</span>
+      {/* CHG-376: shares of the whole window (unknown time included), so they read apart from the closed-of-known-time words */}
+      <span className="pe-shares__words">Of the window: {text}</span>
     </div>
   );
 };

@@ -13,6 +13,8 @@ import { ObiLimitsOutsideOver } from '@oicl/openbridge-webcomponents-react/icons
 import { ObiAlarmSignalFail } from '@oicl/openbridge-webcomponents-react/icons/icon-alarm-signal-fail';
 import { ObiHistoryGoogle } from '@oicl/openbridge-webcomponents-react/icons/icon-history-google';
 import { ObiPending } from '@oicl/openbridge-webcomponents-react/icons/icon-pending';
+import { ObiLinkRemove } from '@oicl/openbridge-webcomponents-react/icons/icon-link-remove';
+import { ObiLink } from '@oicl/openbridge-webcomponents-react/icons/icon-link';
 import { ValveIcon } from './kpiIcons';
 import type { FleetKpiBasis, FleetKpiFigure, FleetKpiKey } from '../../../api/cpm/fleetKpis';
 
@@ -60,6 +62,13 @@ export const KPI_META: Partial<Record<FleetKpiKey, KpiMeta>> = {
   'never-evaluated': { Icon: ObiPending,
     formula: 'count(no result at all) ÷ monitored loops',
     threshold: () => 'No result yet' },
+  // CHG-376 (loop types Phase 6B round 2a; cplm-api Phase 4 CHG-341 / CHG-342): present only when the scope has them
+  'cascade-open': { Icon: ObiLinkRemove,
+    formula: 'count(cascades with closed time ÷ known time < limit) ÷ measured cascades;  one per cascade, on the slave loop',
+    threshold: () => 'Closed < 95 % of the time its state was known' },
+  'counted-on-partner': { Icon: ObiLink,
+    formula: 'count(cascade members whose problem the engine counted on the partner loop) ÷ assessed loops',
+    threshold: () => 'The pair’s problem is counted once, on the other loop' },
 };
 
 export const basisShort = (b: FleetKpiBasis): string => `Newest result ≤ ${Math.round(b.freshSeconds / 60)} min old`;
@@ -68,6 +77,7 @@ export const basisShort = (b: FleetKpiBasis): string => `Newest result ≤ ${Mat
 export type KpiIconTone = 'good' | 'mode' | 'warn' | 'none';
 const ICON_TONE: Partial<Record<FleetKpiKey, KpiIconTone>> = {
   'normal-mode': 'mode', 'manual-mode': 'mode', oscillating: 'warn', valve: 'warn', effort: 'warn', saturated: 'warn', stale: 'warn',
+  'cascade-open': 'warn',   // CHG-376
 };
 export const kpiIconTone = (f: Pick<FleetKpiFigure, 'key' | 'count'>): KpiIconTone =>
   (f.key === 'acceptable' ? (f.count > 0 ? 'good' : 'none') : ICON_TONE[f.key] ?? 'none');

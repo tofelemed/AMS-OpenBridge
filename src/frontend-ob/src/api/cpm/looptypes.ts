@@ -72,7 +72,13 @@ export interface CpmCascade extends CpmCascadeCompact {
   own_masked_good_error_pct?: number | null;
   own_masked_mae?: number | null;
   own_diagnosis?: string | null;
+  /** CHG-376 (Phase 4 CHG-348): runs of one state over the window (at most 288); absent on results before Phase 4. */
+  state_segments?: CascadeStateRun[] | null;
+  state_segments_truncated?: boolean | null;
 }
+
+/** CHG-376: one run of a cascade state inside a window (epoch ms). */
+export interface CascadeStateRun { from_ms: number; to_ms: number; state: CascadeState | string }
 
 /** The `cascade` object on a cascade member's System Response event (Flink response/cascade/CascadeStamp). */
 export interface CpmResponseCascade {
@@ -194,9 +200,14 @@ export interface HealthEffectItem {
 }
 export interface HealthEffectPage {
   total: number; items: HealthEffectItem[];
-  summary: { windows: number; loops: number; byEffect: Record<string, number> };
+  /** CHG-375: linkedLoops = loops of the same plant scope with a device link in force (absent on an older cplm-api). */
+  summary: { windows: number; loops: number; byEffect: Record<string, number>; linkedLoops?: number };
 }
-export interface HealthEffectQuery { loopId?: string; unit?: string; from?: string; to?: string; applied?: boolean; limit?: number; offset?: number }
+/** CHG-375: site / area (plant scope) and effect are filtered on the server (an older cplm-api ignores them). */
+export interface HealthEffectQuery {
+  loopId?: string; unit?: string; site?: string; area?: string; effect?: string; from?: string; to?: string; applied?: boolean;
+  limit?: number; offset?: number;
+}
 
 const put = (body: unknown): RequestInit => ({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
 const IBASE = `${CPM_BASE}/instruments`;
@@ -210,4 +221,52 @@ export function getHealthEffects(q: HealthEffectQuery = {}) {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== '') p.set(k, String(v));
   return apiJson<HealthEffectPage>(`${IBASE}/health-effects${p.size ? `?${p}` : ''}`);
+}
+
+// ── a cascade member's window (Phase 4, CHG-349) ─────────────────────────────
+
+/**
+ * CHG-379 (loop types Phase 6B round 2a): GET loops/{loopId}/windows/cascade - the structure valid at the window end, the
+ * partner's result of the same window and the state runs (Replay, Window Inspector). `reason` is NOT_A_CASCADE_MEMBER,
+ * NO_WINDOW or NO_PAIR_RESULT when there is nothing to show; 404 (LOOP_NOT_FOUND) for an unregistered loop.
+ */
+export interface CascadeWindow {
+  loopId: string;
+  windowKind: string;
+  windowStart?: string | null;
+  windowEnd?: string | null;
+  reason?: 'NOT_A_CASCADE_MEMBER' | 'NO_WINDOW' | 'NO_PAIR_RESULT' | string | null;
+  role?: string | null;
+  structure?: {
+    structureId: string; kind: string; name?: string | null; status?: string | null; validFrom?: string | null; validTo?: string | null;
+    members: Array<{ loopId: string; role: string; outputDrives?: string | null; displayName?: string | null }>;
+  } | null;
+  partner?: {
+    loopId: string; displayName?: string | null; windowEnd?: string | null; diagnosis?: string | null; ownExclusion?: string | null;
+    normalMode?: string | null; normalModePct?: number | null;
+  } | null;
+  cascade?: CpmCascade | null;
+  stateSegments?: CascadeStateRun[] | null;
+  stateSegmentsTruncated?: boolean | null;
+  normalMode?: string | null;
+  normalModePct?: number | null;
+}
+
+export const getCascadeWindow = (loopId: string, windowKind: string, windowEnd: string, signal?: AbortSignal) =>
+  apiJson<CascadeWindow>(
+    `${CPM_BASE}/loops/${encodeURIComponent(loopId)}/windows/cascade?windowKind=${encodeURIComponent(windowKind)}&windowEnd=${encodeURIComponent(windowEnd)}`,
+    { signal },
+  );
+
+// ── pair episodes (Phase 4, CHG-343) ─────────────────────────────────────────
+
+/** CHG-378: the `pair` block on a Loop Events row of a cascade pair problem (absent on every other episode). */
+export interface EventPair {
+  structureId: string;
+  cause?: PairCause | string | null;
+  causeLoopId?: string | null;
+  affectedLoopIds?: string[] | null;
+  partnerLoopId?: string | null;
+  /** CAUSE: the episode is on this loop (the problem is counted here); AFFECTED: the list was filtered by an affected loop. */
+  thisLoopRole?: 'CAUSE' | 'AFFECTED' | string | null;
 }

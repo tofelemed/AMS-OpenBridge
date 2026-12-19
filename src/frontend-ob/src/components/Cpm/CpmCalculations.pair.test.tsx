@@ -57,7 +57,7 @@ describe('Calculations: pair measures of a cascade member', () => {
     expect(within(screen.getByRole('list', { name: 'Calculations' })).getAllByRole('listitem')).toHaveLength(19);
     const rows = within(pairList()).getAllByRole('listitem');
     expect(rows).toHaveLength(9);
-    expect(rows[0].textContent).toContain('96 %');
+    expect(rows[0].textContent).toContain('97 %');   // CHG-376: closed share of the known time (0.96 / 0.99)
     expect(rows[0].textContent).toContain('Cascade closed');
     expect(rows[3].textContent).toContain('Too close');
   });

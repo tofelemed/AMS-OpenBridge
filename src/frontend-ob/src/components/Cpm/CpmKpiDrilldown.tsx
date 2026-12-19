@@ -30,6 +30,7 @@ import WindowKindToggle from './explorer/summary/WindowKindToggle';
 import { WINDOW_KINDS, useWindowKind } from './useWindowKind';
 
 const PAGE = 25;
+const PAIR_KPIS: FleetKpiKey[] = ['cascade-open', 'counted-on-partner'];
 const DRILL_ONLY: Array<{ key: FleetKpiKey; label: string }> = [
   { key: 'out-of-mode', label: 'Out of normal mode' },
   { key: 'finding', label: 'With a finding' },
@@ -73,6 +74,8 @@ export const CpmKpiDrilldown: React.FC = () => {
   const meta = KPI_META[measureKey];
   const options = useMemo(() => [
     ...KPI_GROUPS.flatMap(g => g.keys).map(key => ({ key, label: k?.kpis.find(f => f.key === key)?.label ?? key })),
+    // CHG-379 (loop types Phase 6B round 2a): the cascade KPIs, only when the scope has them (the server sends them then)
+    ...(k?.kpis ?? []).filter(f => PAIR_KPIS.includes(f.key)).map(f => ({ key: f.key, label: f.label })),
     ...DRILL_ONLY,
     // CHG-127: a state of the Overview bar, so a segment's list can say which state it shows
     ...(k?.segments ?? []).map(s => ({ key: s.key, label: `State: ${s.label}` })),

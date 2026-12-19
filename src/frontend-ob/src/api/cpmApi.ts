@@ -12,6 +12,7 @@ import { apiJson } from './apiFetch';
 import { CPM_BASE as BASE } from './cpm/base';
 import type { CpmTrendPoint } from './cpm/kpis';
 import type { CpmStoredResult } from './cpm/storedResult';
+import type { EventPair } from './cpm/looptypes';
 import { g15StatusFor } from '../components/Cpm/vocabulary';
 // v2.5: the gate matrix, KPI/trend/resolutions and the fusion v2 verdict types live in
 // ./cpm/* (file-size rule); they are re-exported here so existing imports keep working.
@@ -269,7 +270,7 @@ export interface CpmEventFrame {
   result_revision: number | null;
   /** v2.5 (1F, NR-029): union of the qualified support the episode rests on, ms. */
   qualified_support_ms: number | null;
-  /** v2.5 (1F): RECOVERED | FAMILY_CHANGED on a closed frame. */
+  /** v2.5 (1F): RECOVERED | FAMILY_CHANGED on a closed frame; CHG-378: COUNTED_ON_PARTNER (the problem moved to the partner's episode). */
   close_reason: string | null;
   /**
    * CHG-032: the shelf is its own lifecycle, independent of the ack. NONE | SHELVED | EXPIRED
@@ -279,6 +280,8 @@ export interface CpmEventFrame {
   shelved_by: string | null;
   shelved_at: string | null;
   shelve_reason: string | null;
+  /** CHG-378 (loop types Phase 4 CHG-343): the cascade pair problem this episode is; absent on every other episode. */
+  pair?: EventPair | null;
 }
 
 /** CHG-032: one row of the episode's operator history (GET /events/{id}/actions). */

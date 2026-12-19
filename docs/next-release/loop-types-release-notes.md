@@ -346,6 +346,95 @@ already applied.
 - Backend asks: an `effect=` filter on `/instruments/health-effects` (now filtered in the page over the newest rows), and a read
   of a unit's linked loops.
 
+## Phase 6B round 2a: loop types on the fleet pages (CHG-375..379)
+
+Plan section 5.2, the items that need the Phase 4 APIs. Owner decision 19 Dec: built and tested through 6B, seeded data allowed
+for the screenshots. No side drawers; existing pages only gained items; nothing moved or was removed; every filter stays.
+Phase 5 types (ratio / split range / override / feedforward) are not in this round (extension points below).
+
+**Images: ams-frontend + cplm-api.** SQL: `cpm-30` gains a guard (CHG-375, below); no other SQL. No Flink change.
+
+| CHG | Where | What changed |
+|---|---|---|
+| CHG-375 | cplm-api, SQL | **Fix (lab):** every fleet KPI read (`fleet/kpis`, drill-down, trend, daily store) returned 500 on Postgres: `payload->'cascade' - 'state_segments'` parses as `payload -> ('cascade' - 'state_segments')`; now bracketed (`FleetKpiSql.cs`). **Fix (lab):** a `CREATE INDEX CONCURRENTLY` in `cpm-30` that fails under `lock_timeout` (the evidence prune was running) left `idx_cplm_event_frames_affected` INVALID, a re-run skipped it (`IF NOT EXISTS`) and still printed OK; `cpm-30` now drops an invalid leftover first (`\gexec`) and reports `INVALID (re-run this script)`; cplm-api's start-up self-heal drops and rebuilds an invalid one too (`CplmEventFrameService.Schema.cs`). `GET /instruments/health-effects` gains `site`, `area` and `effect` filters and `summary.linkedLoops` (loops of the scope with a device link in force; `HealthEffectSql.cs`) |
+| CHG-376 | (shared), Overview | **One rule for a cascade's closed time** (`looptypes/cascadeClosure.ts`): the number is always the closed share of the time the state was known (the Cascade open KPI's own value); >= 95 % "Cascade closed", 50-95 % "Mostly closed (93 %)", below 50 % the state it mostly ran in ("Slave in manual (closed 20 %)"), no known time "Cascade state unknown". The window share, the unknown share and the engine's 90 % pair rule are in the tooltip. Used by the loop header, Calculations' "Cascade closed" measure (now "share of the known time"), the KPI drill-down rows, Window Inspector and the Historical band marks. The engine cause CASCADE_NOT_CLOSED now reads "Closed too little to judge the pair" (it said "Cascade not closed" beside a header that said "Cascade closed"). **Overview:** a "Cascade open" card after the ten cards (only when the scope has a measured cascade; opens its list), a "Device health" card (loops whose result device health changed or would change in the last 24 h, of the loops in scope with a device; only when a loop in scope has a linked device; opens "What health would change" in the same plant scope and period), and "N counted on the partner loop" in the monitored line (only when > 0; opens that list) |
+| CHG-377 | Performance, cplm-api | Each loop's role and declared normal mode under its name ("Cascade slave · Normal mode Cascade", time in it in the tooltip); a role filter (Any role / Single loop / Cascade master / Cascade slave, with counts, `?role=`; only when a loop in the list is in a confirmed cascade); a loop counted on its partner reads "Counted on <partner>" (never "Excluded", never poor), has its own Result band and leaves "Needs attention", so the pair's problem shows once. Data: three keys on the existing `GET /fleet/heatmap` rows (`cascade` compact, `normalMode`, `normalModePct`; null keys left out, so standalone rows are unchanged) - no new read (`HeatmapLoopTypes.cs`, `FleetLatestSql.cs`) |
+| CHG-378 | Loop Events | A pair episode shows "Cause LT_FIC10102 · affects LT_TIC10101" under its id, the same words when the list is filtered by the affected loop; the episode panel gains Cause and Affected rows (each loop shows that loop's episodes on the same page). Close reason COUNTED_ON_PARTNER reads "Closed · Counted on <partner>". The list is one server page, so a pair episode is listed once |
+| CHG-379 | KPI drill-down, Window Inspector, Replay | KPI lists: the new KPIs (Cascade open, Counted on partner loop) in the KPI dropdown when the scope has them; a **Cascade** column on rows of cascade members (role, partner link, the closed-time words, normal mode with the time in it); a loop counted on its partner reads "Counted on <loop>"; the role exclusions read "waiting for the slave", "bypassed (master drives the valve)", "not controlling". Window Inspector and Evidence Replay read `GET loops/{id}/windows/cascade`: the cascade band draws the engine's state runs inside the window (round 1 drew one mark per window); Window Inspector gains the closed-time words and the partner's finding for the same window. A cplm-api without the endpoint keeps round 1's reading. "What health would change" takes the Overview's plant scope (a named pill that clears it) |
+
+### Pages in this round and their files
+
+| Page | Files |
+|---|---|
+| Overview | `overview/PairHealthCards.tsx` (new), `overview/OperatingPicture.tsx`, `kpi/kpiMeta.ts`, `kpi/kpiProof.ts`, `styles/cpm-overview.css` |
+| KPI drill-down | `kpi/KpiPairCell.tsx` (new), `kpi/KpiRowsTable.tsx`, `kpi/fleetKpiView.ts`, `CpmKpiDrilldown.tsx`, `api/cpm/fleetKpis.ts` |
+| Performance | `performance/perfLoopTypes.ts`, `PerfLoopTypeParts.tsx`, `usePerfLoopTypes.ts` (new), `api/cpm/heatmapLoopTypes.ts` (new), `CpmPerformance.tsx`, `GateMatrix.tsx`, `GateMatrixChecks.tsx`, `performance/GateMatrixGrid.tsx`, `MatrixToolbar.tsx`, `SelectedLoopBand.tsx` |
+| Loop Events | `events/eventPair.ts`, `EventPairLine.tsx` (new), `events/EpisodeList.tsx`, `EpisodeFacts.tsx`, `eventsState.ts`, `api/cpmApi.ts` |
+| Window Inspector / Replay | `pairEvidence/useCascadeWindow.ts` (new), `WindowPairFacts.tsx`, `ReplayPairLanes.tsx`, `looptypes/stateSegments.ts`, `api/cpm/looptypes.ts` |
+| Shared wording | `looptypes/cascadeClosure.ts` (new), `cascadeWords.ts`, `LoopTypeParts.tsx`, `LoopStructureHeader.tsx`, `calc/pair/pairMeasures.ts`, `pairEvidence/pairWords.ts` |
+| What health would change | `registry/instruments/health/HealthEffectsPage.tsx`, `healthWords.ts` |
+
+### Behaviour to record in prod_decision.md (round 2a)
+
+| Item | Decision |
+|---|---|
+| Closed time on screen | one rule everywhere: closed share of the known time; "Cascade closed" only at >= 95 % (the KPI limit); the engine's 90 % pair rule stays in the tooltip and the cause words |
+| Device health card | last 24 h of "what health would change" rows in the Overview's plant scope, of the loops with a device link in force; hidden when no loop in scope has a link |
+| Counted on partner | never shown as poor, excluded or not assessable; Performance's "Needs attention" leaves it out (the pair's problem shows on the loop it is counted on) |
+| cpm-30 | run outside the evidence-prune window; a failed concurrent index build is repaired by a re-run (no longer reported OK) |
+
+### Phase 5 extension points (ratio / split range / override / feedforward)
+
+- Closed time: `cascadeClosure` is cascade-only; a Phase 5 kind with a state of its own adds its rule beside it, not inside it.
+- Roles: `RoleBadge` / `roleInLine` / `kindWord` take new kinds by word; Performance's role filter maps a member of another
+  confirmed kind to "other" (`performance/perfLoopTypes.ts` `ROLE_FILTERS`, `loopTypeLine`), shown under Any role only.
+- KPI lists: `KpiPairCell` reads the row's `pair` (cascade today); a new kind's block would add a sibling key and cell.
+- Loop Events: `events/eventPair.ts` words the `pair` block by `cause`; new causes fall back to the code until worded.
+
+### Tests and lab (round 2a), 19 Dec 2026
+
+- **Lab SQL:** `cpm-30` on the lab `traverse_cplm`: apply (first run hit `lock_timeout` on the concurrent index and left it
+  INVALID - the defect fixed in CHG-375), re-apply, rollback (`phase 4 columns left: 0 | affected index: dropped`), apply,
+  re-apply: all OK, index valid. The repair was then proven on a deliberately invalid index of that name: dropped and rebuilt.
+- **Lab cplm-api:** image tagged `docker-cplm-api:pre-6b2` (rollback; `:pre-6b` kept), rebuilt from this branch, healthy
+  through the gateway.
+- **dotnet (lab DB, `CPLM_TEST_DB` on 5436):** LoopTypesP4DbTests 2, FleetKpiDailyTests 8, FleetKpiEndpointTests 5,
+  KpiConsistencyTests 6, CascadePairStoreTests 4, InstrumentStoreDbTests 3, InstrumentHealthH2DbTests 3 = 31 passed, 0 failed;
+  new HealthEffectScopeDbTests 2 (+ H2 3) = 5 passed; HeatmapLoopTypesTests + FleetHeatmapSqlShapeTests 12 passed.
+- **Frontend:** `tsc --noEmit` clean; eslint `--max-warnings 0` on every changed file clean; vitest on the new and changed
+  test files and the touched pages' tests: 1388 of 1390 in the wide run, the two were `CpmCalculations.pair` (expectation
+  updated to the known-time share, 7/7 after) and `InstrumentsTab` (timing under load; 6/6 alone); events 102/102,
+  performance 45/45; `npm run build` passes.
+
+- **Browser round (lab, Vite 5174 -> gateway 8081, admin; superadmin for the two SuperAdmin pages), no console errors:**
+  Overview (Cascade open 1, Device health 2, "1 counted on the partner loop"; the pair's problem listed once), KPI lists
+  Cascade open and Counted on partner loop, What health would change in the Overview's scope, Performance (role filter,
+  role line, counted-on band), Loop Events (cause and affected loop, "Closed · Counted on the partner loop"), Window
+  Inspector and Evidence Replay (state runs from `windows/cascade`), Loop Explorer header, Calculations "Cascade closed",
+  Investigation; Day, Night and 390 px. SuperAdmin: Gate Configuration "Settings per role" renders read only (both role
+  cards + pair limits); Data Sources PRM status shown on a temporary MQTT_PRM source on the test broker ("Connected",
+  counters 0; the source was deleted after - the lab has no PRM source of its own). Use `localhost:5174` in the browser:
+  the auth service refuses the `127.0.0.1:5174` origin (login returns 500).
+- **Fixed from the browser round:** a counted-on loop's Measured cell said "Excluded: counted on partner" beside its
+  verdict (now the verdict once, `kpiProof.ts`); the Cascade open list repeated the closed time in the Cascade cell (shown
+  in Measured only); the Loop Events row filtered by the affected loop read "Affected by <its own loop>" (now the same
+  "Cause … · affects …" line under both loops); `EXCLUDED_COUNTED_ON_PARTNER` read "Excluded" in window pickers (now
+  "Counted on the partner loop", `vocabulary.ts`); the window's state shares now say "Of the window:" so 92 % of the window
+  and 94 % of the known time read apart; the verdict flag `CASCADE_NOT_CLOSED` read "Cascade not closed" in
+  Investigation's "What is still unconfirmed" (now the cause's words, `explorer/summary/summaryText.ts`).
+- **Seeded for the screenshots, all removed after** (marker `seed6b2`; LT_ loops and structures kept): 38 gate rows with
+  cascade objects for LT_TIC10101 / LT_FIC10102 (12h + 24h, windows ending 19 Dec 00:45..02:45 UTC, plus two copied onto
+  the real 18 Dec 15:00 window so Window Inspector lists it), 2 episodes (an open pair episode on LT_FIC10102, a closed
+  COUNTED_ON_PARTNER one on LT_TIC10101), 3 devices (LT_TT10101, LT_FT10102 in F, LT_FV10102 in M) with states and 3 links,
+  8 health-effect rows. Unseed left 0 of each; no KPI daily row was computed while seeded.
+
+### Still open after round 2a
+
+- Overview's Recent events panel does not show the pair line (it lists loop + finding only); Performance's gate dialog still
+  words a counted-on loop's raw diagnosis.
+- The device-health card's list is a sub-page of Instruments: its back link goes to Instruments (browser Back returns to
+  the Overview).
+
 ## Phase 3: System Response for cascades (CHG-290..296)
 
 Design: [loop-types-phase3-design.md](loop-types-phase3-design.md). Images: Flink jar, cplm-api. SQL: `76_cplm_cascade_response.sql`

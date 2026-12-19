@@ -10,6 +10,7 @@
 import type { CpmEventFrame } from '../../../api/cpmApi';
 import type { CpmTone } from '../shared';
 import { diagnosisLabel, phrase } from '../vocabulary';
+import { COUNTED_ON_HELP, COUNTED_ON_PARTNER, countedOnWord } from './eventPair';
 
 export type ConditionState = 'OPEN' | 'CLOSED';
 export type AvailabilityState = 'OBSERVED' | 'UNOBSERVABLE' | 'LEGACY';
@@ -37,13 +38,17 @@ export function availabilityPill(e: Pick<CpmEventFrame, 'availability_state' | '
  * CHG-167 (owner review): the panel's one Condition row, in the words of the list's line, as tone + glyph + word. A closed
  * episode says why it closed; an open one says when its newest window could not be judged.
  */
-export function conditionView(e: Pick<CpmEventFrame, 'closed_at' | 'condition_state' | 'availability_state' | 'close_reason'>):
+export function conditionView(e: Pick<CpmEventFrame, 'closed_at' | 'condition_state' | 'availability_state' | 'close_reason'> & Pick<Partial<CpmEventFrame>, 'pair'>):
   { label: string; tone: CpmTone; glyph: string } {
-  if (conditionOf(e) === 'CLOSED') return { label: e.close_reason ? `Closed · ${phrase(e.close_reason)}` : 'Closed', tone: 'muted', glyph: '○' };
+  if (conditionOf(e) === 'CLOSED') return { label: e.close_reason ? `Closed · ${closeReasonWord(e)}` : 'Closed', tone: 'muted', glyph: '○' };
   return availabilityOf(e) === 'UNOBSERVABLE'
     ? { label: 'Open · Unobservable', tone: 'warn', glyph: '⊘' }
     : { label: 'Open', tone: 'warn', glyph: '●' };
 }
+
+/** CHG-378: why a closed episode closed; COUNTED_ON_PARTNER names the partner the problem is now counted on. */
+export const closeReasonWord = (e: Pick<CpmEventFrame, 'close_reason'> & Pick<Partial<CpmEventFrame>, 'pair'>): string =>
+  e.close_reason === COUNTED_ON_PARTNER ? countedOnWord(e) : phrase(e.close_reason);
 
 /** A row written before v2.5 has no availability: said beside the condition, never assumed observed. */
 export function legacyAvailability(e: Pick<CpmEventFrame, 'availability_state'>): { label: string; tone: CpmTone; glyph: string } | null {
@@ -60,7 +65,8 @@ export function availabilityCopy(e: CpmEventFrame): string {
       ? 'Closed by an evaluable, fault-free result with enough qualified support.'
       : e.close_reason === 'FAMILY_CHANGED'
         ? 'Closed because a different fault family took over the loop.'
-        : 'Closed.';
+        : e.close_reason === COUNTED_ON_PARTNER ? COUNTED_ON_HELP   // CHG-378
+          : 'Closed.';
   }
   return a === 'UNOBSERVABLE'
     ? 'Still open: the newest window could not be judged (excluded or insufficient data), so the condition has NOT recovered.'

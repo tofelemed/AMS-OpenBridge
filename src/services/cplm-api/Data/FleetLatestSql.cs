@@ -136,6 +136,11 @@ public static class FleetLatestSql
     /// then): the controller serves the verdict as the row. The verdict probe <c>v</c> must not select the payload: on a hypertable
     /// the old chunks are compressed and reading it decompressed a segment per loop (0.25 s -> 4.4 s on the lab, 24 Nov 2026). The
     /// lookup <c>vp</c> reads it for the one row of a loop that shows its last stored result; its WHERE is a one-time filter otherwise.</remarks>
+    /// <remarks>CHG-377 (loop types Phase 6B round 2a, Performance): the loop's DECLARED normal mode (registry
+    /// <c>normal_mode</c>), the window's time in that mode (<c>normal_mode_pct</c>) and the engine's cascade object (without its
+    /// state runs; the controller keeps only the compact copy). Read from the row the lateral already reads (no extra probe);
+    /// <c>(payload-&gt;'cascade') - 'state_segments'</c> is bracketed because <c>-</c> binds tighter than <c>-&gt;</c>
+    /// (CHG-375). The controller serves the keys only when present (HeatmapLoopTypes), so a standalone row is unchanged.</remarks>
     public static string HeatmapFiltered(string healthWhere) => $"""
         SELECT r.loop_id, r.display_name, r.site, r.loop_type,
                n.window_end, n.diagnosis, n.confidence, n.gates, n.method_run_ids, n.insufficient_reason, n.flags,
@@ -144,12 +149,18 @@ public static class FleetLatestSql
                (vp.payload->'gates')::text AS v_gates,
                vp.method_run_ids::text AS v_method_run_ids,
                vp.payload->>'insufficient_evidence_reason' AS v_insufficient_reason,
-               (vp.payload->'observability_flags')::text AS v_flags
+               (vp.payload->'observability_flags')::text AS v_flags,
+               r.normal_mode AS declared_normal_mode,
+               n.cascade, n.normal_mode_pct,
+               ((vp.payload->'cascade') - 'state_segments')::text AS v_cascade,
+               CASE WHEN jsonb_typeof(vp.payload->'normal_mode_pct') = 'number' THEN (vp.payload->>'normal_mode_pct')::float8 END AS v_normal_mode_pct
         FROM cpm.loop_registry r
         LEFT JOIN LATERAL (
             SELECT g.window_end, g.diagnosis, g.confidence, (g.payload->'gates')::text AS gates,
                    g.method_run_ids::text AS method_run_ids, g.payload->>'insufficient_evidence_reason' AS insufficient_reason,
                    (g.payload->'observability_flags')::text AS flags,
+                   ((g.payload->'cascade') - 'state_segments')::text AS cascade,
+                   CASE WHEN jsonb_typeof(g.payload->'normal_mode_pct') = 'number' THEN (g.payload->>'normal_mode_pct')::float8 END AS normal_mode_pct,
                    {RefillSql.IsVerdict("g")} AS newest_is_verdict, {RefillSql.Refilling("g")} AS refilling,
                    {RefillSql.CoverageFrom("g")} AS coverage_from
             FROM analytics.cplm_gate_results g

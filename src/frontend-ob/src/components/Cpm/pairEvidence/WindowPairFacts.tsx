@@ -6,6 +6,10 @@
  *   click to the Trend page pinned to the window (the panel has no chart of its own).
  * - For a loop with linked devices: their NE107 state runs inside the window.
  * A loop in no structure and with no linked device gains nothing.
+ * CHG-379 (round 2a): the window is read from GET loops/{id}/windows/cascade (the structure valid then, the partner's result of
+ * the same window, the engine's state runs). The block gains the closed-time words (the one rule, cascadeClosure), the
+ * partner's finding beside its signals link, and a Cascade row of state runs over time above the device rows. A cplm-api
+ * without the endpoint keeps round 1's reading (the window's full row).
  */
 import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
@@ -14,6 +18,9 @@ import { trendHref } from '../cpaHref';
 import { KvRow } from '../shared';
 import { useWindowAt } from '../evidence/useWindowAt';
 import { CascadeShares, QueryGuard } from './PairParts';
+import { CascadeStateChip } from '../looptypes/LoopTypeParts';
+import { diagnosisLabel } from '../vocabulary';
+import { cascadeRunRow, useCascadeWindow } from './useCascadeWindow';
 import { WindowStateBands } from './StateBands';
 import { PAIR_KINDS } from './WindowPairContext';
 import './pairEvidence.css';
@@ -22,18 +29,26 @@ interface Props { loopId: string; kind: string; windowStart: string | null; wind
 
 const Inner: React.FC<Props> = ({ loopId, kind, windowStart, windowEnd }) => {
   const { cascade, partnerId } = useLoopMembership(loopId);
-  const at = useWindowAt(cascade && PAIR_KINDS.includes(kind) && windowEnd ? loopId : undefined, kind, windowEnd);
-  const shares = at.row?.cascade?.state_shares;
+  const pairKind = !!cascade && PAIR_KINDS.includes(kind) && !!windowEnd;
+  const cw = useCascadeWindow(loopId, kind, windowEnd, pairKind);
+  // round 1's read, only when this cplm-api has no cascade window endpoint
+  const at = useWindowAt(pairKind && cw.isError ? loopId : undefined, kind, windowEnd);
+  const pairRecord = cw.data?.cascade ?? at.row?.cascade ?? null;
+  const shares = pairRecord?.state_shares;
   const range = useMemo(() => {
     const from = windowStart ? Date.parse(windowStart) : NaN;
     const to = windowEnd ? Date.parse(windowEnd) : NaN;
     return Number.isFinite(from) && Number.isFinite(to) && to > from ? { from, to } : null;
   }, [windowStart, windowEnd]);
+  const runRow = useMemo(() => cascadeRunRow(cw.data, range), [cw.data, range]);
+  const lead = useMemo(() => (runRow ? [runRow] : []), [runRow]);
+  const partner = cw.data?.partner;
   return (
     <>
       {cascade && shares && Object.keys(shares).length > 0 && (
         <div className="pe-panel-block" data-testid="window-cascade">
           <span className="cpm-kv__label">Cascade</span>
+          <CascadeStateChip closure={{ shares, closedShare: pairRecord?.closed_share, dominantState: pairRecord?.dominant_state }} />
           <CascadeShares shares={shares} />
         </div>
       )}
@@ -43,12 +58,15 @@ const Inner: React.FC<Props> = ({ loopId, kind, windowStart, windowEnd }) => {
             title={`${partnerId}: PV, SP and OP over this window, on the Trend page`}>
             {partnerId} {'↗'}
           </Link>
+          {partner?.diagnosis && (
+            <span className="pe-section__sub" title={`${partner.loopId}: its result for the same window.`}>{` · ${diagnosisLabel(partner.diagnosis)}`}</span>
+          )}
         </KvRow>
       )}
-      <WindowStateBands loopId={loopId} range={range} label="Device states in this window"
+      <WindowStateBands loopId={loopId} range={range} lead={lead} label={lead.length ? 'States in this window' : 'Device states in this window'}
         wrap={band => (
           <div className="pe-panel-block">
-            <span className="cpm-kv__label">Devices</span>
+            <span className="cpm-kv__label">{lead.length ? 'States' : 'Devices'}</span>
             {band}
           </div>
         )} />

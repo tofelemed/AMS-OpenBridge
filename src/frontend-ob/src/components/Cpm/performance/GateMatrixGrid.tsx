@@ -9,6 +9,7 @@
  * `element.focus()`, and `obc-button` keeps its <button> in a shadow root without delegatesFocus, so it can neither
  * take that focus nor give up its own tab stop.
  * CHG-226: a loop kept at its last stored result says so under its result link, once per row, as in the Findings view.
+ * CHG-377 (loop types): the role / normal-mode line under the loop; "Counted on <partner>" as the result link's text.
  */
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -18,6 +19,8 @@ import { gateMark, gateName } from '../gateStatus';
 import { diagnosisLabel } from '../vocabulary';
 import { investigationHref } from '../cpaHref';
 import { lastStoredText } from '../storedResult';
+import type { PerfLoopType } from './perfLoopTypes';
+import { CountedResult, LoopTypeSub } from './PerfLoopTypeParts';
 
 const NAV_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
 
@@ -36,9 +39,11 @@ export const GateMatrixGrid: React.FC<{
   onOpenLoop: (loopId: string) => void;
   onOpenGate: (loopId: string, gate: string) => void;
   inputFlagsOf?: (loopId: string) => string[];
+  /** CHG-377: role / normal-mode line and "Counted on <partner>" (absent: a single loop). */
+  loopTypeOf?: (loopId: string) => PerfLoopType | undefined;
 }> = ({
   rows, start, total, orderedGateKeys, tierGroups, selectedLoopId, windowKind, resetKey,
-  onSelectLoop, onOpenLoop, onOpenGate, inputFlagsOf,
+  onSelectLoop, onOpenLoop, onOpenGate, inputFlagsOf, loopTypeOf,
 }) => {
   const navigate = useNavigate();
   const gridRef = React.useRef<HTMLTableElement>(null);
@@ -93,6 +98,7 @@ export const GateMatrixGrid: React.FC<{
           {rows.map((row, r) => {
             const selected = selectedLoopId?.toLowerCase() === row.loopId.toLowerCase();
             const stored = lastStoredText(row);
+            const lt = loopTypeOf?.(row.loopId);
             return (
               <tr key={row.loopId} aria-rowindex={start + r + 3} aria-selected={selected}
                 className={selected ? 'cpm-matrix__row--selected' : undefined}>
@@ -102,6 +108,7 @@ export const GateMatrixGrid: React.FC<{
                     onFocus={() => setCursor({ r, c: 0 })} onClick={() => onOpenLoop(row.loopId)}>
                     <strong>{row.loopId}</strong>
                     <span className="cpm-event-row__sub">{serviceName(row)}</span>
+                    <LoopTypeSub t={lt} />
                   </button>
                 </th>
                 {orderedGateKeys.map((k, gi) => {
@@ -125,7 +132,7 @@ export const GateMatrixGrid: React.FC<{
                     tabIndex={tabIndexOf(r, colCount - 1)} title={`Review ${row.loopId} in Investigation`}
                     onFocus={() => setCursor({ r, c: colCount - 1 })}
                     onClick={() => navigate(investigationHref(row.loopId, { kind: windowKind }))}>
-                    {diagnosisLabel(row.diagnosis)}
+                    {lt?.countedOn ? <CountedResult t={lt} windowKind={windowKind} asText /> : diagnosisLabel(row.diagnosis)}
                   </button>
                   {stored && <span className="cpm-event-row__sub cpm-matrix__stored">{stored}</span>}
                 </td>

@@ -9,6 +9,10 @@
  * only narrowed it.
  *
  * Every figure is real; where a metric has no model yet the tile says so.
+ *
+ * CHG-377 (loop types Phase 6B round 2a): a role filter (Single loop / Cascade master / Cascade slave, ?role=) beside Any
+ * condition, each loop's role and declared normal mode under its name, and a loop whose problem is counted on its partner shown
+ * as "Counted on <partner>" (never Excluded, not in Needs attention). Shown only where a confirmed cascade is in the list.
  */
 import { ReasonedButton } from './ReasonedButton';
 import { usePipelineAccess } from './access';
@@ -32,6 +36,8 @@ import { MatrixViewToggle } from './performance/MatrixToolbar';
 import PerformanceGateDialog from './performance/PerformanceGateDialog';
 import { loopSortOf, type LoopSort } from './performance/loopSort';
 import { useLoopRank } from './performance/useLoopRank';
+import { usePerfLoopTypes } from './performance/usePerfLoopTypes';
+import { RoleSelect } from './performance/PerfLoopTypeParts';
 import { buildTierGroups, isRowFilter, latestWindowEnd, matrixViewOf, type MatrixView } from './gateStatus';
 import { useCpmLoops, useCpmResolutions, useFleetHeatmap, useFleetSummary } from '../../hooks/useCpm';
 import { useFleetKpis } from './kpi/useFleetKpis';
@@ -155,6 +161,11 @@ export const CpmPerformance: React.FC = () => {
   const fleetTotal = summary.data?.loops.monitored ?? null;
 
   const heatmapLoops = useMemo(() => heatmap.data?.loops ?? [], [heatmap.data]);
+  // CHG-377 (loop types): the role filter (?role=), each loop's role / declared normal mode / "counted on the partner"
+  const loopTypes = usePerfLoopTypes(heatmapLoops, params, write);
+  const listLoops = loopTypes.filtered;
+  const roleFilter = loopTypes.showFilter
+    ? <RoleSelect value={loopTypes.role} counts={loopTypes.counts} onChange={loopTypes.setRole} /> : null;
   const inputFlagsOf = useMemo(() => {
     const byId = new Map((registry.data?.loops ?? []).map(l => [l.loopId.toLowerCase(), l]));
     const flagsById = new Map(heatmapLoops.map(r => [r.loopId.toLowerCase(), r.observabilityFlags ?? []]));
@@ -256,14 +267,14 @@ export const CpmPerformance: React.FC = () => {
         {heatmapLoops.length > 0 && (
           <>
             <GateRollup
-              loops={heatmapLoops}
+              loops={listLoops}
               gateKeys={orderedGateKeys}
               activeGate={scopeFilter.gate}
               onSelectGate={gate => setFilter({ gate })}
             />
 
             <GateMatrix
-              loops={heatmapLoops}
+              loops={listLoops}
               orderedGateKeys={orderedGateKeys}
               tierGroups={tierGroups}
               filter={scopeFilter}
@@ -280,9 +291,12 @@ export const CpmPerformance: React.FC = () => {
               sort={sort}
               onSortChange={setSort}
               rank={rank}
-              toolbarStart={conditionFilter}
-              fleetTotal={heatmap.data?.total ?? fleetTotal}
-              band={selectedRow && <SelectedLoopBand row={selectedRow} windowKind={windowKind} onOpenLoop={openLoop} />}
+              toolbarStart={<>{conditionFilter}{roleFilter}</>}
+              loopTypeOf={loopTypes.loopTypeOf}
+              // CHG-377: under a role filter the list is short on purpose, not cut by the server
+              fleetTotal={loopTypes.role ? null : heatmap.data?.total ?? fleetTotal}
+              band={selectedRow && <SelectedLoopBand row={selectedRow} windowKind={windowKind} onOpenLoop={openLoop}
+                loopType={loopTypes.loopTypeOf(selectedRow.loopId)} />}
             />
           </>
         )}

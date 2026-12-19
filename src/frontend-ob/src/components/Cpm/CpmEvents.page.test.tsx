@@ -261,3 +261,24 @@ describe('eventPageParams', () => {
     expect(p.toString()).toBe('state=all&sort=triage&page=3&pageSize=20&q=FIC10302&severity=HIGH');
   });
 });
+
+// CHG-378 (loop types Phase 6B round 2a): a pair problem is one episode, listed under both loops; filtered by the affected loop
+// the same episode comes back (server: pair.thisLoopRole AFFECTED) and its row says what affects the loop. No row is repeated.
+describe('Loop Events pair episodes (CHG-378)', () => {
+  const pairOf = (role: 'CAUSE' | 'AFFECTED') => ({ pair: { structureId: 's1', cause: 'SLAVE_VALVE', causeLoopId: 'FIC7',
+    affectedLoopIds: ['TIC6'], partnerLoopId: 'TIC6', thisLoopRole: role } });
+  it('the cause loop’s list names the cause and the affected loop on the row', () => {
+    pageHook.mockReturnValue(page([7, 8], 2, [pairOf('CAUSE')]));
+    quiet();
+    mount('/cpm/events?filter=all&loop=FIC7');
+    expect(pageHook.mock.calls[0][0]).toMatchObject({ loopId: 'FIC7' });
+    expect(screen.getAllByTestId('episode-pair').map(l => l.textContent)).toEqual(['Cause FIC7 · affects TIC6']);
+  });
+  it('the affected loop’s list shows the same episode once, with the same cause line', () => {
+    pageHook.mockReturnValue(page([7], 1, [pairOf('AFFECTED')]));
+    quiet();
+    mount('/cpm/events?filter=all&loop=TIC6');
+    expect(screen.getAllByRole('button', { name: /FIC7/ })).toHaveLength(1);
+    expect(screen.getByTestId('episode-pair').textContent).toBe('Cause FIC7 · affects TIC6');
+  });
+});

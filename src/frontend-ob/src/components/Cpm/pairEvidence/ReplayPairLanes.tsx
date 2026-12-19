@@ -7,6 +7,9 @@
  * - The state bands over the window: the cascade state (from the window summaries' `cascade`, a cascade member only) and the
  *   linked devices' NE107 states.
  * A loop in no structure and with no linked device gains nothing; a partner without samples says so in one muted line.
+ * CHG-379 (round 2a): the cascade band draws the engine's state runs inside the replayed window (GET loops/{id}/windows/cascade,
+ * Phase 4 state segments) instead of one mark per window; a window without runs (older result, older cplm-api) keeps round 1's
+ * marks from the window summaries.
  */
 import React, { useMemo } from 'react';
 import ReactECharts from 'echarts-for-react';
@@ -19,6 +22,7 @@ import { roleInLine } from '../registry/structures/structureWords';
 import { buildReplayOption } from '../replay/ReplayChart';
 import { QueryGuard } from './PairParts';
 import { WindowStateBands, useCascadeRow } from './StateBands';
+import { cascadeRunRow, useCascadeWindow } from './useCascadeWindow';
 import './pairEvidence.css';
 
 /** The replay chart's option for the partner, held to the window's range (its own buckets may start or end inside it). */
@@ -63,8 +67,11 @@ const Inner: React.FC<Props> = ({ loopId, kind, windowStart, windowEnd, cursorTs
     const to = windowEnd ? Date.parse(windowEnd) : NaN;
     return Number.isFinite(from) && Number.isFinite(to) && to > from ? { from, to } : null;
   }, [windowStart, windowEnd]);
-  const cascadeRow = useCascadeRow(loopId, kind, range, !!cascade);
-  const lead = useMemo(() => (cascadeRow ? [cascadeRow] : []), [cascadeRow]);
+  const cw = useCascadeWindow(loopId, kind, windowEnd, !!cascade && !!range);
+  const runRow = useMemo(() => cascadeRunRow(cw.data, range), [cw.data, range]);
+  // round 1's per-window marks only when the window has no runs (read once the runs are known to be missing)
+  const cascadeRow = useCascadeRow(loopId, kind, range, !!cascade && !runRow && (cw.isError || cw.isSuccess));
+  const lead = useMemo(() => (runRow ? [runRow] : cascadeRow ? [cascadeRow] : []), [runRow, cascadeRow]);
   const partnerRole = cascade?.partners[0]?.role ?? '';
   return (
     <>

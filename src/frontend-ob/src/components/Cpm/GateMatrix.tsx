@@ -10,6 +10,8 @@
  * It no longer defaults to every loop: "Needs attention" is the first row set, because at fleet scale most rows have
  * no verdict yet. "Not evaluated" stays one choice away, since "why has my loop not been judged?" is a real question.
  * A gate cell opens the gate's dialog; the page owns that dialog and the selected-loop band (`band`, above the table).
+ * CHG-377 (loop types): `loopTypeOf` adds the role / normal-mode line, the "Counted on <partner>" result and its Result band; a
+ * loop counted on its partner is not in "Needs attention" (the pair's problem shows once).
  */
 import React from 'react';
 import type { CpmHeatmapLoop } from '../../api/cpmApi';
@@ -21,7 +23,7 @@ import { GateMatrixChecks } from './GateMatrixChecks';
 import { GateMatrixGrid } from './performance/GateMatrixGrid';
 import { MatrixToolbar } from './performance/MatrixToolbar';
 import { sortLoops, type LoopSort } from './performance/loopSort';
-import { BAND_WORD, bandOf, type DiagnosisBandKey } from './vocabulary';
+import { RESULT_BAND_WORD, resultBandOf, type PerfLoopType, type ResultBand } from './performance/perfLoopTypes';
 
 const PAGE_SIZE = 15;
 
@@ -55,32 +57,44 @@ export interface GateMatrixProps {
   toolbarStart?: React.ReactNode;
   /** The selected-loop band, above the table. */
   band?: React.ReactNode;
+  /** CHG-377: a loop's role, declared normal mode and whether its problem is counted on its partner (absent: a single loop). */
+  loopTypeOf?: (loopId: string) => PerfLoopType | undefined;
 }
 
 export const GateMatrix: React.FC<GateMatrixProps> = ({
   loops, orderedGateKeys, tierGroups, filter, onFilterChange, page, onPageChange, selectedLoopId, onSelectLoop,
   onOpenLoop, onOpenGate, windowKind, fleetTotal, inputFlagsOf, view = 'checks', sort, onSortChange, rank,
-  toolbarStart, band,
+  toolbarStart, band, loopTypeOf,
 }) => {
   // The text box and the result filter are deliberately NOT in the URL: the box churns one history entry per keystroke
   // and nobody shares "loops matching FIC-0". Mode and gate are, because "show me everything failing G1" is the link
   // an engineer pastes.
   const [qDraft, setQDraft] = React.useState('');
   const q = useDebounce(qDraft, 250);
-  const [result, setResult] = React.useState<DiagnosisBandKey | ''>('');
+  const [result, setResult] = React.useState<ResultBand | ''>('');
   const effective = React.useMemo(() => ({ ...filter, q }), [filter, q]);
+  const bandOfRow = React.useCallback((r: CpmHeatmapLoop) => resultBandOf(r, loopTypeOf?.(r.loopId)), [loopTypeOf]);
+  // CHG-377: a loop whose problem is counted on its partner is judged, but the pair's problem needs attention once - on the
+  // loop it is counted on - so it leaves the "Needs attention" set (and its count); Evaluated and All keep it
+  const counted = React.useCallback((r: CpmHeatmapLoop) => !!loopTypeOf?.(r.loopId)?.countedOn, [loopTypeOf]);
 
-  const counts = React.useMemo(() => filterCounts(loops, orderedGateKeys), [loops, orderedGateKeys]);
+  const counts = React.useMemo(() => {
+    const c = filterCounts(loops, orderedGateKeys);
+    const pairOnce = filterRows(loops.filter(counted), orderedGateKeys, { mode: 'attention', gate: null, q: '' }).length;
+    return { ...c, attention: c.attention - pairOnce };
+  }, [loops, orderedGateKeys, counted]);
   const bands = React.useMemo(() => {
-    const present = new Set(loops.map(l => bandOf(l.diagnosis)));
-    return (Object.keys(BAND_WORD) as DiagnosisBandKey[]).filter(b => present.has(b));
-  }, [loops]);
+    const present = new Set(loops.map(bandOfRow));
+    return (Object.keys(RESULT_BAND_WORD) as ResultBand[]).filter(b => present.has(b));
+  }, [loops, bandOfRow]);
   // a scope change can remove the chosen band from the list: drop the filter, so none stays on unseen
   React.useEffect(() => { if (result && !bands.includes(result)) setResult(''); }, [result, bands]);
   const rows = React.useMemo(() => {
-    const filtered = filterRows(loops, orderedGateKeys, effective).filter(r => !result || bandOf(r.diagnosis) === result);
+    const filtered = filterRows(loops, orderedGateKeys, effective)
+      .filter(r => !result || bandOfRow(r) === result)
+      .filter(r => effective.mode !== 'attention' || !counted(r));
     return sortLoops(filtered, sort, rank);
-  }, [loops, orderedGateKeys, effective, result, sort, rank]);
+  }, [loops, orderedGateKeys, effective, result, sort, rank, bandOfRow, counted]);
 
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const safePage = Math.min(Math.max(1, page), pageCount);
@@ -128,12 +142,12 @@ export const GateMatrix: React.FC<GateMatrixProps> = ({
         <>
           {view === 'checks' ? (
             <GateMatrixChecks rows={visible} orderedGateKeys={orderedGateKeys} selectedLoopId={selectedLoopId} windowKind={windowKind}
-              onSelectLoop={onSelectLoop} onOpenLoop={onOpenLoop} onOpenGate={onOpenGate} inputFlagsOf={inputFlagsOf} />
+              onSelectLoop={onSelectLoop} onOpenLoop={onOpenLoop} onOpenGate={onOpenGate} inputFlagsOf={inputFlagsOf} loopTypeOf={loopTypeOf} />
           ) : (
             <GateMatrixGrid rows={visible} start={start} total={rows.length} orderedGateKeys={orderedGateKeys} tierGroups={tierGroups}
               selectedLoopId={selectedLoopId} windowKind={windowKind}
               resetKey={`${safePage}|${filter.mode}|${filter.gate}|${q}|${result}|${sort}`}
-              onSelectLoop={onSelectLoop} onOpenLoop={onOpenLoop} onOpenGate={onOpenGate} inputFlagsOf={inputFlagsOf} />
+              onSelectLoop={onSelectLoop} onOpenLoop={onOpenLoop} onOpenGate={onOpenGate} inputFlagsOf={inputFlagsOf} loopTypeOf={loopTypeOf} />
           )}
 
           {pageCount > 1 && (

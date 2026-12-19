@@ -19,7 +19,8 @@ describe('pair measures', () => {
 
   it('closed share: the value, the window state as the result, every state share as an input, the targets as limits', () => {
     const v = view('pair-closed');
-    expect(v.value).toBe('96 %');
+    // CHG-376: closed of the known time (0.96 / 0.99), the KPI's number
+    expect(v.value).toBe('97 %');
     expect(v.result).toEqual({ word: 'Cascade closed', tone: 'plain' });
     expect(v.inputs.map(i => `${i.label}: ${i.value}`)).toEqual(['Cascade closed: 96 %', 'Cascade open: 3 %', 'Cascade state unknown: 1 %', 'Samples: 4,320']);
     expect(v.limits).toEqual([

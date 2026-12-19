@@ -8,10 +8,11 @@
  *   named beside it; before the first row the state is unknown and nothing is drawn.
  */
 import type { CpmTone } from '../shared';
-import type { CpmCascadeCompact } from '../../../api/cpm/looptypes';
+import type { CascadeStateRun, CpmCascadeCompact } from '../../../api/cpm/looptypes';
 import type { PrmHistoryRow } from '../../../api/cpm/instruments';
 import { NE107_WORD } from '../registry/instruments/deviceWords';
 import { cascadeStateHelp, cascadeStateWord, pct } from './cascadeWords';
+import { cascadeClosure } from './cascadeClosure';
 
 export interface StateSegment {
   startMs: number;
@@ -45,12 +46,45 @@ export function cascadeSegments(windows: CascadeWindow[], range: { from: number;
     const state = w.cascade?.dominant_state ?? 'UNKNOWN';
     const closed = w.cascade?.closed_share;
     const head = out[out.length - 1];
-    const label = cascadeStateWord(state);
+    const { label, tone } = windowStateMark(w.cascade);
     const detail = `${cascadeStateHelp(state)}${typeof closed === 'number' ? ` Closed ${pct(closed)} of the window.` : ''}`;
     // neighbours with one state merge, so the band reads as runs
     if (head && head.label === label && head.endMs >= endMs - span) { head.endMs = endMs; head.windowEnd = w.windowEnd; return; }
-    out.push({ startMs: endMs - span, endMs, tone: cascadeTone(state), label, detail, windowEnd: w.windowEnd });
+    out.push({ startMs: endMs - span, endMs, tone, label, detail, windowEnd: w.windowEnd });
   });
+  return out;
+}
+
+/**
+ * CHG-376: a window's mark reads through the one closed-time rule (cascadeClosure) without its number, so equal neighbours still
+ * merge: "Cascade closed" (>= 95 %), "Mostly closed", or the state it mostly ran in. A window without a closed share keeps its
+ * dominant state's word.
+ */
+export function windowStateMark(c: CpmCascadeCompact | null | undefined): { label: string; tone: CpmTone } {
+  const state = c?.dominant_state ?? 'UNKNOWN';
+  if (typeof c?.closed_share !== 'number') return { label: cascadeStateWord(state), tone: cascadeTone(state) };
+  const k = cascadeClosure({ closedShare: c.closed_share, dominantState: state });
+  if (!k.open) return { label: 'Cascade closed', tone: 'muted' };
+  if ((k.closedOfKnown ?? 0) >= 0.5) return { label: 'Mostly closed', tone: 'warn' };
+  const other = state !== 'CLOSED' && state !== 'UNKNOWN' ? state : 'OPEN';
+  return { label: cascadeStateWord(other), tone: 'warn' };
+}
+
+/**
+ * CHG-379 (round 2a, Phase 4 CHG-348): the engine's exact state runs inside one window (`state_segments`, epoch ms), clipped to
+ * the range; neighbours with one state merge. Replaces round 1's one-mark-per-window approximation where a window is shown.
+ */
+export function cascadeRunSegments(runs: CascadeStateRun[] | null | undefined, range: { from: number; to: number }): StateSegment[] {
+  const out: StateSegment[] = [];
+  for (const r of [...(runs ?? [])].sort((a, b) => a.from_ms - b.from_ms)) {
+    const s = Math.max(r.from_ms, range.from);
+    const e = Math.min(r.to_ms, range.to);
+    if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) continue;
+    const label = cascadeStateWord(r.state);
+    const head = out[out.length - 1];
+    if (head && head.label === label && head.endMs >= s) { head.endMs = Math.max(head.endMs, e); continue; }
+    out.push({ startMs: s, endMs: e, tone: cascadeTone(r.state), label, detail: cascadeStateHelp(r.state) });
+  }
   return out;
 }
 

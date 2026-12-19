@@ -11,12 +11,16 @@ export type FleetKpiKey =
   | 'all' | 'assessed' | 'acceptable' | 'no-fault-limited' | 'finding' | 'symptom' | 'oscillating' | 'valve' | 'effort'
   | 'normal-mode' | 'out-of-mode' | 'manual-mode' | 'saturated' | 'not-assessable' | 'stale' | 'never-evaluated'
   | 'periodic' | 'capability'   // the Performance tiles' lists
+  // CHG-376 (loop types Phase 6B round 2a, cplm-api Phase 4 CHG-341 / CHG-342): present only when the scope has a measured
+  // cascade / a loop counted on its partner
+  | 'cascade-open' | 'counted-on-partner'
   | FleetKpiBarKey;
 
 /** CHG-127: the Overview bar's states. Each loop is in exactly one, and each lists exactly its count. */
 export type FleetKpiBarKey =
   | 'bar-acceptable' | 'bar-oscillating' | 'bar-valve' | 'bar-effort' | 'bar-saturated' | 'bar-manual'
-  | 'bar-not-assessable' | 'bar-stale' | 'bar-never-evaluated' | 'bar-review';
+  | 'bar-not-assessable' | 'bar-stale' | 'bar-never-evaluated' | 'bar-review'
+  | 'bar-counted-on-partner';   // CHG-376: only when a loop in scope is counted on its partner
 
 /** CHG-089: a fleet scope plus the fused window the KPIs are counted on (12h default, 24h on request). */
 export type FleetKpiScope = CpmFleetScope & { windowKind?: string };
@@ -56,7 +60,11 @@ export interface FleetKpis {
   newestResultAt?: string | null;
   states: { assessed: number; notAssessable: number; stale: number; neverEvaluated: number };
   notAssessableByReason: Array<{ reason: string; count: number }>;
-  assessed: { acceptable: number; noFaultLimited: number; finding: number; symptomOnly: number; unrecognised: number };
+  assessed: {
+    acceptable: number; noFaultLimited: number; finding: number; symptomOnly: number; unrecognised: number;
+    /** CHG-376 (Phase 4 CHG-342): judged, its problem counted once on the partner loop; absent when 0. */
+    countedOnPartner?: number;
+  };
   kpis: FleetKpiFigure[];
   /** CHG-127: one state per monitored loop, in bar order (they sum to `monitored`); absent on an older cplm-api. */
   segments?: FleetKpiFigure[];
@@ -118,6 +126,31 @@ export interface FleetKpiRow extends CpmStoredResult {
     g3Status?: string | null; g4Status?: string | null; goodErrorPct?: number | null; errorPctOfSpan?: number | null;
   };
   lastVerdict?: { diagnosis: string; windowEnd?: string | null } | null;
+  /** CHG-376 (Phase 4 CHG-342 / CHG-350): only on the rows of cascade members. */
+  pair?: FleetKpiPair | null;
+}
+
+/** CHG-376: a cascade member's pair facts on a KPI drill-down row (cplm-api FleetKpiCascade.Pair). */
+export interface FleetKpiPair {
+  structureId?: string | null;
+  role?: 'MASTER' | 'SLAVE' | string | null;
+  partnerLoopId?: string | null;
+  dominantState?: string | null;
+  closedShare?: number | null;
+  openShare?: number | null;
+  unknownShare?: number | null;
+  /** Closed share of the time the state was known; the Cascade open KPI compares it with 0.95. */
+  closedOfKnown?: number | null;
+  problemExists?: boolean | null;
+  cause?: string | null;
+  causeLoopId?: string | null;
+  affectedLoopId?: string | null;
+  countedOnLoopId?: string | null;
+  countedHere?: boolean | null;
+  ownDiagnosis?: string | null;
+  ownExclusion?: string | null;
+  normalMode?: string | null;
+  normalModePct?: number | null;
 }
 
 export interface FleetKpiLoops {

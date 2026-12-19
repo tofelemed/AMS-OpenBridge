@@ -39,12 +39,19 @@ export const cascadeStateHelp = (s: string | null | undefined): string =>
 export const cascadeStateTone = (s: string | null | undefined): LtTone =>
   s === 'CLOSED' ? 'plain' : !s || s === 'UNKNOWN' ? 'muted' : 'warn';
 
+/**
+ * CHG-376: the engine's cause CASCADE_NOT_CLOSED (closed < 90 % of the window: the pair is not judged) in words that cannot
+ * contradict the closed share the header shows (looptypes/cascadeClosure, the one rule for closed time).
+ */
+export const NOT_CLOSED_CAUSE_WORD = 'Closed too little to judge the pair';
+export const NOT_CLOSED_CAUSE_HELP = 'The pair is judged only when the cascade is closed at least 90 % of the window.';
+
 /** The cause of a pair problem, naming the loop it sits on. */
 export function causeWords(cause: string | null | undefined, causeLoop?: string | null): string {
   const on = causeLoop ? ` (${causeLoop})` : '';
   switch (cause as PairCause) {
     case 'INSTRUMENT': return `Instrument fault${on}`;
-    case 'CASCADE_NOT_CLOSED': return 'Cascade not closed';
+    case 'CASCADE_NOT_CLOSED': return NOT_CLOSED_CAUSE_WORD;   // CHG-376: never "not closed" beside a closed share
     case 'SLAVE_VALVE': return `Slave valve${on}`;
     case 'SLAVE_CYCLES': return `Slave cycles on its own${on}`;
     case 'SLAVE_LIMITED_OR_NOT_FOLLOWING': return `Slave at a limit or not following${on}`;

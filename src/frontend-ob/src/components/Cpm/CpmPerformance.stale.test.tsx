@@ -29,6 +29,8 @@ vi.mock('../../hooks/useCpm', () => ({
   useCpmLoop: () => ({ data: undefined }),
   useGateCatalogue: () => ({ data: undefined }),
 }));
+// CHG-377: the role filter reads the one shared structure list (none here: every loop is a single loop)
+vi.mock('../../hooks/useLoopTypes', () => ({ useStructures: () => ({ data: [] }) }));
 beforeAll(() => setActiveZone('UTC'));
 afterEach(cleanup);
 

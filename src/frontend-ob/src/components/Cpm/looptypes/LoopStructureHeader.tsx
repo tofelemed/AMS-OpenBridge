@@ -4,6 +4,8 @@
  * Nothing shows for a single loop. Reads: the ONE shared structure list; for a confirmed cascade also the loop's newest 12 h
  * result (gates/latest, the same cached read Summary and Calculations use), whose `cascade` the engine wrote. "Now" is the
  * newest result: the engine judges a cascade per window, every 15 minutes; the tooltip names the window.
+ * CHG-376 (round 2a): the state reads through the one closed-time rule (cascadeClosure): "Cascade closed" only at >= 95 % of the
+ * known time, else "Mostly closed (83 %)" - the KPI's number - so the header no longer says closed while the cause says not.
  */
 import React, { useContext } from 'react';
 import { QueryClientContext, useQuery } from '@tanstack/react-query';
@@ -37,7 +39,7 @@ const Header: React.FC<{ loopId: string; onLoop: (loopId: string) => void }> = (
         </React.Fragment>
       ))}
       {cascade && c && (
-        <CascadeStateChip state={c.dominant_state} closedShare={c.state_shares?.CLOSED ?? null}
+        <CascadeStateChip closure={{ shares: c.state_shares, closedShare: c.closed_share, dominantState: c.dominant_state }}
           when={latest.data?.windowEnd ? `window ending ${fmtInstantBare(latest.data.windowEnd)}` : null} />
       )}
     </span>

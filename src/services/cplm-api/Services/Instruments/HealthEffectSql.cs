@@ -3,14 +3,19 @@ using Npgsql;
 
 namespace Traverse.CplmApi.Services.Instruments;
 
-public sealed record HealthEffectQuery(string? LoopId, string? Unit, DateTime? From, DateTime? To, bool? Applied, int Limit, int Offset);
+/// <remarks>CHG-375 (loop types Phase 6B round 2a): Site / Area (the Overview's plant scope) and Effect (one effect code) filter
+/// on the server, so the device-health KPI and its drill-down count the same rows without reading pages in the browser.</remarks>
+public sealed record HealthEffectQuery(string? LoopId, string? Unit, DateTime? From, DateTime? To, bool? Applied, int Limit, int Offset,
+    string? Site = null, string? Area = null, string? Effect = null);
 
 public sealed record HealthEffectItem(
     string LoopId, string WindowKind, DateTime WindowStart, DateTime WindowEnd, string? HealthMode, bool Applied, string[] Changed,
     string[] Effects, string? WithDiagnosis, string? WithoutDiagnosis);
 
 /// <summary>The 2-week watch review: how many windows and loops health touched, and how often each effect occurred.</summary>
-public sealed record HealthEffectSummary(int Windows, int Loops, IReadOnlyDictionary<string, int> ByEffect);
+/// <remarks>CHG-375: LinkedLoops = loops of the same plant scope (site / area / unit) with a device link in force now - the
+/// denominator the Overview's device-health KPI names. It ignores the loop, period, applied and effect filters.</remarks>
+public sealed record HealthEffectSummary(int Windows, int Loops, IReadOnlyDictionary<string, int> ByEffect, int LinkedLoops = 0);
 
 public sealed record HealthEffectPage(int Total, IReadOnlyList<HealthEffectItem> Items, HealthEffectSummary Summary);
 
@@ -49,6 +54,9 @@ public static class HealthEffectSql
     private const string Where = """
         WHERE (@loopId::text IS NULL OR lower(e.loop_id) = lower(@loopId))
           AND (@unit::text IS NULL OR EXISTS (SELECT 1 FROM cpm.loop_registry r WHERE r.loop_id = e.loop_id AND lower(r.unit) = lower(@unit)))
+          AND (@site::text IS NULL OR EXISTS (SELECT 1 FROM cpm.loop_registry r WHERE r.loop_id = e.loop_id AND lower(r.site) = lower(@site)))
+          AND (@area::text IS NULL OR EXISTS (SELECT 1 FROM cpm.loop_registry r WHERE r.loop_id = e.loop_id AND lower(r.area) = lower(@area)))
+          AND (@effect::text IS NULL OR @effect = ANY(e.effects))
           AND (@from::timestamptz IS NULL OR e.window_end >= @from)
           AND (@to::timestamptz IS NULL OR e.window_end <= @to)
           AND (@applied::boolean IS NULL OR e.applied = @applied)
@@ -62,6 +70,7 @@ public static class HealthEffectSql
         var args = new
         {
             loopId = Blank(q.LoopId), unit = Blank(q.Unit), from = q.From, to = q.To, applied = q.Applied,
+            site = Blank(q.Site), area = Blank(q.Area), effect = Blank(q.Effect),
             limit = Math.Clamp(q.Limit, 1, 1000), offset = Math.Max(0, q.Offset),
         };
         var (total, loops) = await conn.QuerySingleAsync<(int, int)>(
@@ -80,7 +89,15 @@ public static class HealthEffectSql
             FROM cpm.instrument_health_effect e {Where}
             ORDER BY e.window_end DESC, e.loop_id, e.window_kind LIMIT @limit OFFSET @offset
             """, args)).Select(r => r.ToItem()).ToList();
-        return new HealthEffectPage(total, items, new HealthEffectSummary(total, loops, byEffect));
+        var linked = await conn.ExecuteScalarAsync<int>("""
+            SELECT count(DISTINCT l.loop_id)::int
+            FROM cpm.instrument_link l JOIN cpm.loop_registry r ON r.loop_id = l.loop_id
+            WHERE l.valid_from <= NOW() AND (l.valid_to IS NULL OR l.valid_to > NOW())
+              AND (@site::text IS NULL OR lower(r.site) = lower(@site))
+              AND (@area::text IS NULL OR lower(r.area) = lower(@area))
+              AND (@unit::text IS NULL OR lower(r.unit) = lower(@unit))
+            """, args);
+        return new HealthEffectPage(total, items, new HealthEffectSummary(total, loops, byEffect, linked));
     }
 
     private sealed class EffectRow

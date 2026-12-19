@@ -8,8 +8,9 @@ import type { CpmCascade, RoleDefaults } from '../../../../api/cpm/looptypes';
 import { plainNumber } from '../../evidence/format';
 import {
   CYCLES_WORD, FOLLOW_WORD, LINK_WORD, SHAPE_WORD, SPEED_BASIS_WORD, SPEED_RATIO_REASON, SPEED_RATIO_WORD, VP_WORD, WHO_LEADS_WORD,
-  cascadeStateTone, cascadeStateWord, pct, secs, wordOf, type LtTone,
+  cascadeStateWord, pct, secs, wordOf, type LtTone,
 } from '../../looptypes/cascadeWords';
+import { cascadeClosure } from '../../looptypes/cascadeClosure';
 
 export type PairMeasureId =
   | 'pair-closed' | 'pair-link' | 'pair-follow' | 'pair-speed' | 'pair-limit' | 'pair-cycles' | 'pair-leads' | 'pair-valve' | 'pair-shape';
@@ -18,7 +19,8 @@ export interface PairMeasureDef { id: PairMeasureId; name: string; /** what the 
 
 /** The pair measures in the engine's order (the cause rules read them in this order). */
 export const PAIR_MEASURES: PairMeasureDef[] = [
-  { id: 'pair-closed', name: 'Cascade closed', sub: 'Share of the window', help: 'How much of the window the slave took its set point from the master.' },
+  // CHG-376: the number is the closed share of the time the state was known (the Cascade open KPI's value), one rule everywhere
+  { id: 'pair-closed', name: 'Cascade closed', sub: 'Share of the known time', help: 'How much of the time the cascade state was known the slave took its set point from the master. Time with no data from one of the loops is left out.' },
   { id: 'pair-link', name: 'Link check', sub: 'Samples off the link', help: 'Whether the slave’s set point matches the master’s output, scaled to the slave’s range, while closed.' },
   { id: 'pair-follow', name: 'Slave follows', sub: 'Samples outside the band', help: 'Whether the slave’s PV stays close to its moving set point while closed, and how late it follows.' },
   { id: 'pair-speed', name: 'Speed ratio', sub: 'Master time / slave time', help: 'How much slower the master is than the slave. The master should be several times slower.' },
@@ -117,6 +119,7 @@ function speedInputs(c: CpmCascade): { inputs: PairInput[]; note?: string } {
 /** Every pair measure of the window, with its inputs and the limits it was compared with. */
 export function pairViews(c: CpmCascade, defaults?: RoleDefaults | null): PairMeasureView[] {
   const closed = c.closed_share ?? c.state_shares?.CLOSED ?? null;
+  const closure = cascadeClosure({ shares: c.state_shares, closedShare: closed, dominantState: c.dominant_state });
   const shares = Object.entries(c.state_shares ?? {})
     .filter((e): e is [string, number] => has(e[1]) && e[1] > 0)
     .sort((a, b) => b[1] - a[1])
@@ -129,8 +132,8 @@ export function pairViews(c: CpmCascade, defaults?: RoleDefaults | null): PairMe
       : c.slave_cycles_alone === 'FALSE' ? { word: 'Not on its own', tone: 'plain' as LtTone } : { word: wordOf(CYCLES_WORD, c.slave_cycles_alone), tone: 'muted' as LtTone };
   const views: Record<PairMeasureId, Omit<PairMeasureView, keyof PairMeasureDef>> = {
     'pair-closed': {
-      value: num(closed, pct),
-      result: c.dominant_state ? { word: cascadeStateWord(c.dominant_state), tone: cascadeStateTone(c.dominant_state) } : NOT_REPORTED,
+      value: num(closure.closedOfKnown, pct),
+      result: closure.closedOfKnown != null ? { word: closure.word, tone: closure.tone } : NOT_REPORTED,
       inputs: [...shares, ...(has(c.samples) ? [{ label: 'Samples', value: c.samples.toLocaleString('en-GB') }] : [])],
       limits: limitsOf(defaults, ['closed_target_share', 'cause_min_closed_share']),
     },

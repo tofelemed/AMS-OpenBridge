@@ -20,6 +20,7 @@ describe('CascadeShares', () => {
     const segs = bar.querySelectorAll<HTMLElement>('.lt6-band__seg');
     expect([segs[0].style.left, segs[0].style.width, segs[1].style.left, segs[1].style.width]).toEqual(['0%', '75%', '75%', '25%']);
     expect(segs[1].className).toContain('lt6-band__seg--warn');
+    expect(screen.getByTestId('cascade-shares').textContent).toBe('Of the window: Cascade closed 75 % · Slave in manual 25 %');
   });
   it('draws nothing without shares', () => {
     const { container } = render(<CascadeShares shares={null} />);

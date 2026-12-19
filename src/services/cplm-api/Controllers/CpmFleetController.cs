@@ -316,6 +316,11 @@ public sealed class CpmFleetController : ControllerBase
                     lastStored,
                     resultAt = RefillSql.Utc(lastStored ? (object?)r.v_window_end : (object?)r.window_end),
                     updatingSince = RefillSql.Utc((object?)r.updating_since),
+                    // CHG-377 (loop types Phase 6B round 2a): null for a loop outside a cascade / without a declared normal mode,
+                    // so those keys are not written (WhenWritingNull) and a standalone row keeps exactly its JSON
+                    cascade = HeatmapLoopTypes.Cascade(lastStored ? (string?)r.v_cascade : (string?)r.cascade),
+                    normalMode = HeatmapLoopTypes.Mode((string?)r.declared_normal_mode),
+                    normalModePct = HeatmapLoopTypes.Pct(lastStored ? (object?)r.v_normal_mode_pct : (object?)r.normal_mode_pct),
                 };
             }).ToList();
 

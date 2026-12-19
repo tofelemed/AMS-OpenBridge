@@ -112,6 +112,15 @@ public sealed partial class CplmEventFrameService
                     ADD COLUMN IF NOT EXISTS cause_loop_id     TEXT,
                     ADD COLUMN IF NOT EXISTS affected_loop_ids TEXT[],
                     ADD COLUMN IF NOT EXISTS partner_loop_id   TEXT;
+                -- CHG-375: an index left INVALID by a failed concurrent build (cpm-30 under lock_timeout) is dropped and rebuilt;
+                -- IF NOT EXISTS alone would keep the invalid one for good
+                DO $$
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+                               WHERE n.nspname = 'analytics' AND c.relname = 'idx_cplm_event_frames_affected' AND NOT i.indisvalid) THEN
+                        DROP INDEX analytics.idx_cplm_event_frames_affected;
+                    END IF;
+                END $$;
                 CREATE INDEX IF NOT EXISTS idx_cplm_event_frames_affected
                     ON analytics.cplm_event_frames USING gin (affected_loop_ids) WHERE affected_loop_ids IS NOT NULL;
                 """);

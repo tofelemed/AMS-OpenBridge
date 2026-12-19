@@ -12,7 +12,7 @@
 import type { CpmCascade, CpmCascadeCompact } from '../../../api/cpm/looptypes';
 import {
   CASCADE_STATE_WORD, HEALTH_EFFECT_WORD, NOT_APPLICABLE_FOR_ROLE, ROLE_MASK_WORD, cascadeStateTone, cascadeStateWord, causeWords,
-  exclusionWord, notApplicableHelp, pct, type LtTone,
+  NOT_CLOSED_CAUSE_HELP, exclusionWord, notApplicableHelp, pct, type LtTone,
 } from '../looptypes/cascadeWords';
 import { diagnosisLabel } from '../vocabulary';
 
@@ -99,7 +99,9 @@ export function pairCauseOf(c: CpmCascade | CpmCascadeCompact | null | undefined
   const exclusion = ex && ex !== 'COUNTED_ON_PARTNER' ? exclusionWord(ex) : null;
   if (!cause && !countedOn && !exclusion) return null;
   return {
-    cause, causeLoop, causeIsSelf: same(causeLoop, loopId), reason: cause ? full.cause_reason ?? null : null,
+    cause, causeLoop, causeIsSelf: same(causeLoop, loopId),
+    // CHG-376: "closed too little" names the 90 % rule, so it cannot be read against the closed share the header shows
+    reason: code === 'CASCADE_NOT_CLOSED' ? NOT_CLOSED_CAUSE_HELP : cause ? full.cause_reason ?? null : null,
     countedOn, ownFinding, exclusion,
   };
 }

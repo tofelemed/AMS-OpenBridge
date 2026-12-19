@@ -37,6 +37,7 @@ describe('vocabulary', () => {
     expect(diagnosisLabel('SUSPECTED_FINAL_ELEMENT_NONLINEARITY')).toBe('Valve nonlinearity (stiction) suspected');
     expect(diagnosisLabel('INSUFFICIENT_DATA')).toBe('Not evaluated: not enough data');
     expect(diagnosisLabel('EXCLUDED_MODE')).toBe('Excluded: loop not in automatic');
+    expect(diagnosisLabel('EXCLUDED_COUNTED_ON_PARTNER')).toBe('Counted on the partner loop'); // CHG-379
     expect(diagnosisLabel(null)).toBe('Not evaluated yet');
   });
 

@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   links: [] as Array<{ signalRole: string; validTo?: string | null }>,
   row: undefined as unknown,
   summaries: [] as unknown[],
+  cw: null as unknown,
 }));
 vi.mock('../../../hooks/useLoopRelations', () => ({
   useLoopMembership: () => ({ memberships: [], cascade: state.cascade, partnerId: state.cascade?.partners[0]?.loopId ?? null }),
@@ -23,6 +24,11 @@ vi.mock('../../../hooks/useLoopRelations', () => ({
 vi.mock('../../../hooks/useLoopTypes', () => ({ useLoopLinks: () => ({ data: state.links }) }));
 vi.mock('../evidence/useWindowAt', () => ({ useWindowAt: (loop?: string) => ({ row: loop ? state.row : undefined }) }));
 vi.mock('../../../api/cpm/gates', () => ({ getWindowSummaries: async () => ({ windows: state.summaries }) }));
+// CHG-379: the cascade window read; null = a cplm-api without it (404), which keeps round 1's reading
+vi.mock('../../../api/cpm/looptypes', async orig => ({
+  ...(await orig<typeof import('../../../api/cpm/looptypes')>()),
+  getCascadeWindow: async () => { if (!state.cw) throw Object.assign(new Error('not found'), { status: 404 }); return state.cw; },
+}));
 vi.mock('echarts-for-react', () => ({ default: () => null }));
 vi.mock('../../../hooks/useCpm', () => ({
   useCpmLoops: () => ({ data: { loops: [] } }),
@@ -31,7 +37,7 @@ vi.mock('../../../hooks/useCpm', () => ({
 import { WindowPairFacts } from './WindowPairFacts';
 import { ReplayPairLanes, partnerOption } from './ReplayPairLanes';
 
-afterEach(() => { cleanup(); state.cascade = null; state.links = []; state.row = undefined; state.summaries = []; });
+afterEach(() => { cleanup(); state.cascade = null; state.links = []; state.row = undefined; state.summaries = []; state.cw = null; });
 
 const wrap = (node: React.ReactNode) => render(
   <QueryClientProvider client={new QueryClient()}><MemoryRouter>{node}</MemoryRouter></QueryClientProvider>);
@@ -44,12 +50,12 @@ describe('WindowPairFacts', () => {
     expect(container.textContent).toBe('');
   });
 
-  it('shows the cascade state shares, the partner and the device states for a cascade member', () => {
+  it('shows the cascade state shares, the partner and the device states for a cascade member', async () => {
     state.cascade = { kind: 'CASCADE', role: 'MASTER', partners: [{ loopId: 'FIC2', role: 'SLAVE' }] };
     state.links = [{ signalRole: 'PV' }];
     state.row = { cascade: { state_shares: { CLOSED: 0.9, OPEN: 0.1 } } };
     wrap(<WindowPairFacts loopId="TIC1" kind="12h" windowStart={START} windowEnd={END} />);
-    expect(screen.getByTestId('window-cascade').textContent).toMatch(/Cascade closed 90 % · Cascade open 10 %/);
+    expect((await screen.findByTestId('window-cascade')).textContent).toMatch(/Cascade closed 90 % · Cascade open 10 %/);
     const partner = screen.getByText(/FIC2/).closest('a')!;
     expect(partner.getAttribute('href')).toMatch(/^\/trend\?loop=FIC2&from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-01T12%3A00%3A00.000Z$/);
     expect(screen.getByText('PV · FT-2')).toBeTruthy();
@@ -86,5 +92,33 @@ describe('ReplayPairLanes', () => {
   it('holds the partner chart to the window range', () => {
     const o = partnerOption([{ ts: 5, pv: 1 }], 5, '', 'UTC', { from: 0, to: 10 }) as { xAxis: { min: number; max: number } };
     expect([o.xAxis.min, o.xAxis.max]).toEqual([0, 10]);
+  });
+});
+
+describe('round 2a: the cascade window read (CHG-379)', () => {
+  const runs = [{ from_ms: Date.parse(START), to_ms: Date.parse('2026-12-01T09:00:00Z'), state: 'CLOSED' },
+    { from_ms: Date.parse('2026-12-01T09:00:00Z'), to_ms: Date.parse(END), state: 'OPEN_SLAVE_MANUAL' }];
+
+  it('Window Inspector: the closed-time words, the partner finding and the state runs of the window', async () => {
+    state.cascade = { kind: 'CASCADE', role: 'MASTER', partners: [{ loopId: 'FIC2', role: 'SLAVE' }] };
+    state.cw = {
+      loopId: 'TIC1', windowKind: '12h', cascade: { state_shares: { CLOSED: 0.75, OPEN_SLAVE_MANUAL: 0.25 } }, stateSegments: runs,
+      partner: { loopId: 'FIC2', diagnosis: 'INSUFFICIENT_DATA' },
+    };
+    wrap(<WindowPairFacts loopId="TIC1" kind="12h" windowStart={START} windowEnd={END} />);
+    expect((await screen.findByTestId('window-cascade')).textContent).toMatch(/Mostly closed \(75 %\)/);
+    expect(await screen.findByText('Slave in manual')).toBeTruthy();
+    expect(screen.getByText('States')).toBeTruthy();
+    expect(screen.getByTitle('FIC2: its result for the same window.').textContent).toMatch(/^ · .+/);
+  });
+
+  it('Replay: the band draws the runs, not one mark per window', async () => {
+    state.cascade = { kind: 'CASCADE', role: 'MASTER', partners: [{ loopId: 'FIC2', role: 'SLAVE' }] };
+    state.cw = { loopId: 'TIC1', windowKind: '12h', stateSegments: runs };
+    state.summaries = [{ windowEnd: END, cascade: { dominant_state: 'OPEN', closed_share: 0.1 } }];
+    wrap(<ReplayPairLanes loopId="TIC1" kind="12h" windowStart={START} windowEnd={END} cursorTs={null} timeZone="UTC" />);
+    expect(await screen.findByText('Slave in manual')).toBeTruthy();
+    expect(screen.getByText('Cascade closed')).toBeTruthy();
+    expect(screen.queryByText('Cascade open')).toBeNull();
   });
 });

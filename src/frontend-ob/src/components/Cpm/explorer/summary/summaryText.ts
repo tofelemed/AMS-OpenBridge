@@ -14,6 +14,7 @@ import { bandOf, codeLabel, diagnosisLabel, exclusionLabel } from '../../vocabul
 import { ageText as verdictAgeText } from '../../ageText';
 import { optionalInputLimitation, type InputContext } from '../../optionalInputs';
 import { flagsForLoop } from '../../optionalInputs';
+import { NOT_CLOSED_CAUSE_WORD } from '../../looptypes/cascadeWords';
 
 
 export type ConditionKind = 'finding' | 'no-fault' | 'healthy' | 'excluded' | 'insufficient' | 'not-evaluated';
@@ -52,6 +53,9 @@ const LIMITATION: Record<string, string> = {
   NO_STEP_TEST: 'No approved step test: no process model to compare against',
   INSUFFICIENT_SAMPLES: 'Too few samples in the window',
   QUALITY_UNKNOWN: 'Source quality unknown for the window',
+  // CHG-376: the cascade verdict flag in the same words as its cause (one rule for closed time; it read "Cascade not closed"
+  // beside a header that said "Mostly closed (94 %)")
+  CASCADE_NOT_CLOSED: `${NOT_CLOSED_CAUSE_WORD}: the cascade was closed less than 90 % of the window, so no pair cause is named`,
 };
 
 /** CHG-059: with the loop's optional-input context, NO_VP / NO_UPSTREAM_LINKS read as what is true for THIS loop. */

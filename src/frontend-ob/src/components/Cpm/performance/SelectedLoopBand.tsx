@@ -12,12 +12,16 @@ import { diagnosisLabel } from '../vocabulary';
 import { evidenceScoreText } from '../evidenceScore';
 import { hasVerdict } from '../metricAvailability';
 import type { CpmHeatmapLoop } from '../../../api/cpmApi';
+import type { PerfLoopType } from './perfLoopTypes';
+import { CountedResult } from './PerfLoopTypeParts';
 
 export const SelectedLoopBand: React.FC<{
   row: CpmHeatmapLoop;
   windowKind: string;
   onOpenLoop: (loopId: string) => void;
-}> = ({ row, windowKind, onOpenLoop }) => {
+  /** CHG-377: a loop whose problem is counted on its partner reads "Counted on <partner>", as in the list. */
+  loopType?: PerfLoopType;
+}> = ({ row, windowKind, onOpenLoop, loopType }) => {
   const navigate = useNavigate();
   // CHG-156: the same verdict is said once, with its age beside the score
   const same = isSameVerdict(row, row.lastVerdict);
@@ -27,7 +31,9 @@ export const SelectedLoopBand: React.FC<{
   return (
     <div className="cpm-selected-band" role="region" aria-label="Selected loop">
       <strong>{row.loopId}</strong>
-      <TonePill tone={toneFor(row.diagnosis)}>{diagnosisLabel(row.diagnosis)}</TonePill>
+      {loopType?.countedOn
+        ? <CountedResult t={loopType} windowKind={windowKind} />
+        : <TonePill tone={toneFor(row.diagnosis)}>{diagnosisLabel(row.diagnosis)}</TonePill>}
       {score && <span className="cpm-copy">{score}</span>}
       {older && <span className="cpm-event-row__sub">{older}</span>}
       <span className="cpm-selected-band__links">

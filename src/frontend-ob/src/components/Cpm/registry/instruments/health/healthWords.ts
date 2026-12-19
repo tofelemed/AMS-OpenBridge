@@ -57,7 +57,8 @@ export function periodFrom(p: Period, now = Date.now()): string {
 }
 
 /** The effects sub-page's own filters, in the address. */
-export const EFFECT_DEFAULTS = { hunit: '', hloop: '', happlied: '', hperiod: '7d', heffect: '', hpage: '1' };
+// CHG-379: hsite / harea carry the Overview's plant scope when its device-health KPI opens this list (same rows as its count)
+export const EFFECT_DEFAULTS = { hunit: '', hloop: '', happlied: '', hperiod: '7d', heffect: '', hpage: '1', hsite: '', harea: '' };
 export type EffectParams = typeof EFFECT_DEFAULTS;
 const OWN_KEYS = Object.keys(EFFECT_DEFAULTS);
 
@@ -70,6 +71,8 @@ export function effectQuery(p: EffectParams, from: string): HealthEffectQuery {
   const page = Math.max(1, Number(p.hpage) || 1);
   return {
     unit: p.hunit || undefined,
+    site: p.hsite || undefined,
+    area: p.harea || undefined,
     loopId: p.hloop.trim() || undefined,
     applied: p.happlied === 'yes' ? true : p.happlied === 'no' ? false : undefined,
     from,

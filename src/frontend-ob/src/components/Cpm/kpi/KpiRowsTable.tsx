@@ -9,6 +9,7 @@
  * goes for a KPI whose rule fixes it (Stale, Never evaluated); "Also check" goes when no row has anything; times are short.
  * CHG-226: a loop kept at its last stored result says so in its Window cell, "Last stored result · 23 Nov · 10:15"; when the
  * window time is the same minute, the label takes its place, so the time is said once.
+ * CHG-379 (loop types Phase 6B round 2a): a "Cascade" column after Loop, only when a row is a cascade member (KpiPairCell).
  */
 import React from 'react';
 import { Link as RouterLink } from 'react-router-dom';
@@ -17,6 +18,7 @@ import { TonePill, type CpmTone } from '../shared';
 import { fmtWhen } from '../blocks/whenText';
 import { ageText } from '../verdictAge';
 import { lastStoredText, storedAtShownTime } from '../storedResult';
+import { KpiPairCell, hasPairRows } from './KpiPairCell';
 import { commonLimit, commonMeasure, contextText, decidingNumber, decidingText, decidingValue, proofLinks, verdictText } from './kpiProof';
 
 /** KPIs whose rule fixes every row's verdict: the KPI's own name already says it. */
@@ -66,12 +68,14 @@ export const KpiRowsTable: React.FC<{ rows: FleetKpiRow[]; kpi: FleetKpiKey }> =
   const showVerdict = !SAME_VERDICT.has(kpi);
   const context = rows.map(r => contextText(r, r.rowKey ?? kpi));
   const showContext = context.some(Boolean);
+  const showPair = hasPairRows(rows);
   const measured = (r: FleetKpiRow) => (!measure ? decidingText(r) : limit ? decidingNumber(r) ?? decidingValue(r) : decidingValue(r));
   return (
     <table className="cpm-table cpm-kpi-table" aria-label="Loops behind this KPI">
       <thead>
         <tr>
           <th scope="col">Loop</th>
+          {showPair && <th scope="col">Cascade</th>}
           {showMeasured && <th scope="col">{measuredHead}</th>}
           {showVerdict && <th scope="col">Verdict</th>}
           <th scope="col">Window</th>
@@ -83,6 +87,7 @@ export const KpiRowsTable: React.FC<{ rows: FleetKpiRow[]; kpi: FleetKpiKey }> =
         {rows.map((r, i) => (
           <tr key={r.loopId}>
             <td data-label="Loop"><strong>{r.loopId}</strong></td>
+            {showPair && <td data-label="Cascade"><KpiPairCell pair={r.pair} closure={kpi !== 'cascade-open'} /></td>}
             {showMeasured && (
               <td data-label={measuredHead}>
                 <span className={`cpm-kpi-table__measured${measure ? ' cpm-kpi-table__when' : ''}`}>{measured(r)}</span>

@@ -42,8 +42,10 @@ public static class FleetKpiSql
                {a}.payload->>'normal_mode'                   AS {a}_normal_mode,
                ({a}.payload->>'normal_mode_pct')::float8     AS {a}_normal_mode_pct,
                -- CHG-341 / CHG-342: the cascade object of a cascade member, without its state timeline (not needed by a KPI)
+               -- CHG-375: (payload->'cascade') in brackets - '-' binds tighter than '->', so without them Postgres read
+               -- payload -> ('cascade' - 'state_segments') and every fleet KPI read failed with 42725 (unknown - unknown)
                CASE WHEN jsonb_typeof({a}.payload->'cascade') = 'object'
-                    THEN ({a}.payload->'cascade' - 'state_segments')::text END AS {a}_cascade
+                    THEN (({a}.payload->'cascade') - 'state_segments')::text END AS {a}_cascade
         """;
 
     public static readonly string Rows = $"""

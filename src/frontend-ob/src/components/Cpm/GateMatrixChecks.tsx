@@ -8,6 +8,8 @@
  * a native button that opens the gate's dialog. The row set, paging and filters are the matrix's (GateMatrix owns
  * them), so switching views never changes which loops are shown.
  * CHG-226: a loop kept at its last stored result says so under its result, once per row ("Last stored result · 23 Nov · 10:15").
+ * CHG-377 (loop types): the role / normal-mode line under the loop, and "Counted on <partner>" as the result of a loop whose
+ * problem is counted on its partner.
  */
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -21,6 +23,8 @@ import { evidenceScore } from './evidenceScore';
 import { hasVerdict } from './metricAvailability';
 import { investigationHref } from './cpaHref';
 import { lastStoredText } from './storedResult';
+import type { PerfLoopType } from './performance/perfLoopTypes';
+import { CountedResult, LoopTypeSub } from './performance/PerfLoopTypeParts';
 
 /** The verdict: the diagnosis pill. An older verdict is named in the band and the dialog, not per row; a stored result is named here. */
 export const ResultCell: React.FC<{ row: CpmHeatmapLoop }> = ({ row }) => {
@@ -42,10 +46,12 @@ export interface GateMatrixChecksProps {
   onOpenLoop: (loopId: string) => void;
   onOpenGate: (loopId: string, gate: string) => void;
   inputFlagsOf?: (loopId: string) => string[];
+  /** CHG-377: role / normal-mode line and "Counted on <partner>" (absent: a single loop). */
+  loopTypeOf?: (loopId: string) => PerfLoopType | undefined;
 }
 
 export const GateMatrixChecks: React.FC<GateMatrixChecksProps> = ({
-  rows, orderedGateKeys, selectedLoopId, windowKind, onSelectLoop, onOpenLoop, onOpenGate, inputFlagsOf,
+  rows, orderedGateKeys, selectedLoopId, windowKind, onSelectLoop, onOpenLoop, onOpenGate, inputFlagsOf, loopTypeOf,
 }) => {
   const navigate = useNavigate();
   return (
@@ -67,6 +73,7 @@ export const GateMatrixChecks: React.FC<GateMatrixChecksProps> = ({
             // G15 is the verdict itself, and the Result column already says it
             const gates = resultGates(row, orderedGateKeys, flags).filter(k => k !== 'G15');
             const score = hasVerdict(row.diagnosis) ? evidenceScore(row.confidence) : null;
+            const lt = loopTypeOf?.(row.loopId);
             return (
               <tr key={row.loopId} className={selected ? 'cpm-matrix__row--selected' : undefined}>
                 <th scope="row" className="cpm-matrix__loop">
@@ -74,9 +81,12 @@ export const GateMatrixChecks: React.FC<GateMatrixChecksProps> = ({
                     onClick={() => onOpenLoop(row.loopId)}>
                     <strong>{row.loopId}</strong>
                     <span className="cpm-event-row__sub">{serviceName(row)}</span>
+                    <LoopTypeSub t={lt} />
                   </button>
                 </th>
-                <td className="cpm-matrix__result" data-label="Result"><ResultCell row={row} /></td>
+                <td className="cpm-matrix__result" data-label="Result">
+                  {lt?.countedOn ? <CountedResult t={lt} windowKind={windowKind} /> : <ResultCell row={row} />}
+                </td>
                 <td className="cpm-checks__cell" data-label="Checks behind the result">
                   <div className="cpm-checks__list">
                     {gates.map(k => {

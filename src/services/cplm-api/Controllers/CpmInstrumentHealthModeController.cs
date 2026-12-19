@@ -94,11 +94,13 @@ public sealed class CpmInstrumentHealthModeController : ControllerBase
     [HttpGet("health-effects")]
     [Authorize(Policy = "analytics.view")]
     public Task<IActionResult> Effects([FromQuery] string? loopId, [FromQuery] string? unit, [FromQuery] DateTime? from, [FromQuery] DateTime? to,
-        [FromQuery] bool? applied, [FromQuery] int limit = 100, [FromQuery] int offset = 0, CancellationToken ct = default) =>
+        [FromQuery] bool? applied, [FromQuery] int limit = 100, [FromQuery] int offset = 0,
+        [FromQuery] string? site = null, [FromQuery] string? area = null, [FromQuery] string? effect = null,   // CHG-375
+        CancellationToken ct = default) =>
         Run(async () =>
         {
             var page = await HealthEffectSql.QueryAsync(_db, new HealthEffectQuery(loopId, unit, from?.ToUniversalTime(), to?.ToUniversalTime(),
-                applied, limit, offset), ct);
+                applied, limit, offset, site, area, effect), ct);
             return Ok(new { total = page.Total, items = page.Items, summary = page.Summary });
         });
 
