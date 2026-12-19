@@ -103,12 +103,24 @@ public final class RecalcResponse {
      */
     public static Counts replay(RecalcPlan plan, String loopId, List<CplmNormalizedSample> warmup, List<CplmNormalizedSample> samples,
                                 CplmLoopDynamicsProfile profile, Consumer<String> sink, Seen seen) {
+        return replay(plan, loopId, warmup, samples, java.util.Collections.<CplmNormalizedSample>emptyList(), profile, sink, seen);
+    }
+
+    /**
+     * CHG-346 (loop types Phase 4, item 4.3): the same with the cascade partner's samples (time order; only those the live
+     * partner fan-out would have copied to this loop) - each delivered before the own samples at or after its time, so a
+     * master captures its outer events and a slave's events carry the partner's mode, as live. None = exactly as before.
+     */
+    public static Counts replay(RecalcPlan plan, String loopId, List<CplmNormalizedSample> warmup, List<CplmNormalizedSample> samples,
+                                List<CplmNormalizedSample> partner, CplmLoopDynamicsProfile profile, Consumer<String> sink, Seen seen) {
+        int p = 0;
         BoundedResponseReplay replay = new BoundedResponseReplay(plan.responseConfig, CplmBackfillRecalcJob.PURPOSE, plan.analysisRunId);
         if (plan.gapGiven) replay.evaluateOnly(new Selection(plan));         // an event it leaves out is captured, never fitted
         int sent = 0, closed = 0;
         for (List<CplmNormalizedSample> part : java.util.Arrays.asList(warmup, samples)) {
             for (CplmNormalizedSample s : part) {
                 s.resolvedProfile = profile;                 // as the live profile join stamps each sample (the walk is done)
+                while (p < partner.size() && partner.get(p).eventTsMs <= s.eventTsMs) replay.onPartner(partner.get(p++));   // CHG-346
                 for (BoundedResponseReplay.Event e : replay.onSample(s)) {
                     closed++;
                     boolean emitted = plan.gapGiven ? e.result != null : emits(plan, e.event.t0Ms);   // with the gap: sent = evaluated

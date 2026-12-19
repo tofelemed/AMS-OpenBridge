@@ -36,6 +36,21 @@ public final class EvaluationRequest implements Serializable {
     public String bundleHash;
     public String bundlePropertiesB64;
     public long requestedAtMs;
+    /**
+     * CHG-347 (loop types Phase 4, item 4.4), optional: the structures in force over the support ({@code structures}, the
+     * --structures-b64 segment list as JSON) and the partners outside the registry root ({@code context_loops}:
+     * [{loop_id, loop_type, iotdb_device, site, asset_uuid, grid_seconds}]). cplm-api sends them only for a loop that is,
+     * or was, a cascade member then; without them the evaluation is exactly as before.
+     */
+    public com.ams.flink.cplm.structure.StructureTimeline structures = com.ams.flink.cplm.structure.StructureTimeline.EMPTY;
+    public java.util.Map<String, ContextLoop> contextLoops = new java.util.HashMap<>();
+
+    /** CHG-347: a partner loop the request names (device, type and what its live tuples carry). */
+    public static final class ContextLoop implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String loopId, loopType, iotdbDevice, site, assetUuid;
+        public int gridSeconds;
+    }
     /** Null = valid; else "INVALID_REQUEST: ..." or "UNSUPPORTED_MODE: ..." (the FAILED status's error). */
     public String rejection;
 
@@ -78,6 +93,22 @@ public final class EvaluationRequest implements Serializable {
         r.bundleHash = text(root, "bundle_hash");
         r.bundlePropertiesB64 = text(root, "bundle_properties_b64");
         r.requestedAtMs = root.path("requested_at_ms").asLong(0L);
+        try {                                                               // CHG-347
+            r.structures = com.ams.flink.cplm.structure.StructureTimeline.parse(root.get("structures"));
+            for (JsonNode c : root.path("context_loops")) {
+                ContextLoop l = new ContextLoop();
+                l.loopId = text(c, "loop_id");
+                l.loopType = text(c, "loop_type");
+                l.iotdbDevice = text(c, "iotdb_device");
+                l.site = text(c, "site");
+                l.assetUuid = text(c, "asset_uuid");
+                l.gridSeconds = c.path("grid_seconds").asInt(0);
+                if (l.loopId != null) r.contextLoops.put(l.loopId, l);
+            }
+        } catch (IllegalArgumentException e) {
+            r.rejection = "INVALID_REQUEST: " + e.getMessage();
+            return r;
+        }
         r.rejection = validate(r, text(root, "schema"));
         return r;
     }

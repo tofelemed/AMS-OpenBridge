@@ -80,6 +80,11 @@ public class PairAssessment implements Serializable {
     /** Set by the counting step on an affected loop: the diagnosis its own window gave. */
     public String ownDiagnosis;
 
+    // ── CHG-348 (Phase 4, item 4.4): the state as runs, for Replay / Window Inspector (null on a pre-Phase-4 record) ──
+    public long[] stateSegFrom, stateSegTo;
+    public String[] stateSegState;
+    public boolean stateSegTruncated;
+
     public PairAssessment() {
     }
 
@@ -143,6 +148,7 @@ public class PairAssessment implements Serializable {
         num(o, "own_masked_good_error_pct", ownMaskedGoodErrorPct);
         num(o, "own_masked_mae", ownMaskedMae);
         if (ownDiagnosis != null) o.put("own_diagnosis", ownDiagnosis);
+        PairStateSegments.write(this, o);                        // CHG-348
     }
 
     /** The JSON of {@link #write}; null when the node is absent (a record from a jar without Phase 2). */
@@ -204,6 +210,7 @@ public class PairAssessment implements Serializable {
         p.ownMaskedGoodErrorPct = num(n, "own_masked_good_error_pct");
         p.ownMaskedMae = num(n, "own_masked_mae");
         p.ownDiagnosis = text(n, "own_diagnosis");
+        PairStateSegments.read(n, p);                            // CHG-348
         return p;
     }
 

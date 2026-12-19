@@ -3,21 +3,42 @@ using System.Text.Json;
 namespace Traverse.CplmApi.Data;
 
 /// <summary>
-/// CHG-330 (loop types Phase 6B): the loop-type fields of a stored gate row, for the screens. The engine (Phase 2, CHG-264..270)
-/// writes a <c>cascade</c> object on the long result and the fused verdict of a confirmed cascade member only, and
-/// <c>normal_mode</c> on a loop with a declared normal mode; both are absent on every other loop (the parity rule), so both
-/// are served as null there. The full matrix carries the cascade object as stored (the Window Inspector, the Workbench and
-/// Calculations show its measures and their inputs); the window summary carries a compact copy - the state, the closed
-/// share, the role, the partner and the cause - so a list of windows (Historical's cascade band) stays small. Pure.
+/// Loop types: the cascade and normal-mode fields of a stored gate row.
+/// CHG-330 (Phase 6B) - the screens read the engine's <c>cascade</c> object as stored (the Window Inspector, the Workbench
+/// and Calculations show its measures and their inputs) and a compact copy on the window summary (state, closed share,
+/// role, partner, cause) so a list of windows stays small.
+/// CHG-350 (Phase 4) - the keys are added ONLY when the payload carries them (<c>cascade</c> on a confirmed cascade member,
+/// <c>normal_mode</c> / <c>normal_mode_pct</c> on a loop that declares a normal mode), so every other loop's matrix, summary
+/// and export keep exactly their keys (the parity rule). Pure.
 /// </summary>
 public static class GateMatrixCascade
 {
+    public static readonly string[] Keys = { "cascade", "normalMode", "normalModePct" };
+
     /// <summary>The fields a window list needs; everything else stays on the full matrix.</summary>
     private static readonly string[] CompactFields =
     {
         "structure_id", "role", "partner_loop_id", "master_loop_id", "slave_loop_id", "dominant_state",
         "problem_exists", "cause", "cause_loop_id", "affected_loop_id", "counted_on_loop_id", "own_exclusion",
     };
+
+    /// <summary>Adds the stored cascade object, <c>normalMode</c> and <c>normalModePct</c> when the payload has them.</summary>
+    public static void AddTo(Dictionary<string, object?> matrix, JsonElement payload)
+    {
+        if (payload.ValueKind != JsonValueKind.Object) return;
+        if (Full(payload) is { } cascade) matrix["cascade"] = cascade;
+        if (NormalMode(payload) is { } mode) matrix["normalMode"] = mode;
+        if (payload.TryGetProperty("normal_mode_pct", out _)) matrix["normalModePct"] = Num(payload, "normal_mode_pct");
+    }
+
+    /// <summary>The summary carries the compact cascade copy and the normal-mode keys, only when the full matrix has them.</summary>
+    public static Dictionary<string, object?> WithCascadeOf(this Dictionary<string, object?> summary, Dictionary<string, object?> full)
+    {
+        if (full.TryGetValue("cascade", out var c) && c is JsonElement cascade) summary["cascade"] = Compact(cascade);
+        foreach (var key in new[] { "normalMode", "normalModePct" })
+            if (full.TryGetValue(key, out var v)) summary[key] = v;
+        return summary;
+    }
 
     /// <summary>The stored cascade object, or null when the row has none.</summary>
     public static JsonElement? Full(JsonElement payload) =>
@@ -40,9 +61,8 @@ public static class GateMatrixCascade
                 _ => null,
             };
         }
-        o["closed_share"] = c.TryGetProperty("state_shares", out var s) && s.ValueKind == JsonValueKind.Object
-            && s.TryGetProperty("CLOSED", out var cl) && cl.ValueKind == JsonValueKind.Number && cl.TryGetDouble(out var d)
-            && !double.IsNaN(d) && !double.IsInfinity(d) ? d : null;
+        var shares = c.TryGetProperty("state_shares", out var s) && s.ValueKind == JsonValueKind.Object ? s : default;
+        o["closed_share"] = Num(shares, "CLOSED");
         return o;
     }
 
@@ -50,4 +70,8 @@ public static class GateMatrixCascade
     public static string? NormalMode(JsonElement payload) =>
         payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("normal_mode", out var p) && p.ValueKind == JsonValueKind.String
             ? p.GetString() : null;
+
+    private static double? Num(JsonElement e, string n) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.Number
+        && p.TryGetDouble(out var v) && double.IsFinite(v) ? v : null;
 }

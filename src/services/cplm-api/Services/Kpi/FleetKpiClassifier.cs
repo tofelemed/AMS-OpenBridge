@@ -8,8 +8,12 @@ public static class FleetKpiClassifier
     /// whenever Classify / PerformanceLimits / DataReason / Matches change what a loop counts as: the daily job then
     /// recomputes the days whose gate results are still kept (older days stay as their own rule version decided them).
     /// v2 (CHG-226): while the engine refills after a Flink restart a loop is classified from its last real verdict in reach
-    /// (FleetKpiSql / Data/RefillSql), freshness still from the newest row.</summary>
-    public const int RuleVersion = 2;
+    /// (FleetKpiSql / Data/RefillSql), freshness still from the newest row.
+    /// v3 (CHG-340..342, loop types Phase 4): a loop with a declared normal mode is "in normal mode" by its share in that mode
+    /// (normal_mode_pct); the role exclusions get their own reasons; EXCLUDED_COUNTED_ON_PARTNER is assessed and counted on the
+    /// partner (CountedOnPartner); the new Cascade open KPI. A loop outside a cascade without a declared normal mode is
+    /// classified exactly as by v2 - the bump only re-stores the kept days once, so stored cascade days count the new rules.</summary>
+    public const int RuleVersion = 3;
 
     /// <summary>Drill-down keys, in tile order. "all" lists every monitored loop.</summary>
     public static readonly string[] Keys =
@@ -17,6 +21,7 @@ public static class FleetKpiClassifier
         "all", "acceptable", "finding", "symptom", "no-fault-limited", "oscillating", "valve", "effort",
         "normal-mode", "out-of-mode", "manual-mode", "saturated", "not-assessable", "stale", "never-evaluated", "assessed",
         "periodic", "capability",   // Task 7: the Performance tiles
+        FleetKpiCascade.CountedKey, FleetKpiCascade.OpenKey,   // CHG-342 / CHG-341 (loop types Phase 4)
     };
 
     private static readonly Dictionary<string, string> ExcludedReason = new(StringComparer.OrdinalIgnoreCase)
@@ -26,23 +31,37 @@ public static class FleetKpiClassifier
         ["EXCLUDED_INSTRUMENT_HEALTH"] = "INSTRUMENT_HEALTH",
         ["EXCLUDED_DATA_QUALITY"] = "BAD_QUALITY",
         ["EXCLUDED_SENSOR"] = "SENSOR_FAULT",
+        // CHG-340: the role exclusions of a cascade member (the engine's Phase 2 verdicts), each with its own reason
+        ["EXCLUDED_WAITING_FOR_SLAVE"] = "WAITING_FOR_SLAVE",
+        ["EXCLUDED_BYPASSED"] = "BYPASSED",
+        ["EXCLUDED_NOT_CONTROLLING"] = "NOT_CONTROLLING",
     };
+
+    /// <summary>CHG-340: whether the loop declares its own normal mode (the window then carries normal_mode).</summary>
+    public static bool DeclaresNormalMode(KpiLoopRow r) => !string.IsNullOrWhiteSpace(r.NormalMode);
+
+    /// <summary>CHG-340: the share a loop's "in normal mode" is judged by - the declared mode's share for a loop that declares
+    /// one (null = not measured), else AUTO / CASCADE as before.</summary>
+    public static double? ModePct(KpiLoopRow r) => DeclaresNormalMode(r) ? r.NormalModePct : r.AutoPct;
 
     public static KpiLoop Classify(KpiLoopRow r, KpiThresholds t, DateTimeOffset now)
     {
         var age = r.WindowEnd is { } we ? (now - we).TotalSeconds : (double?)null;
         var fresh = age is not null && age <= t.FreshSeconds;
         // Mode and saturation are read from the loop's CURRENT window only (fresh) — a week-old AUTO % is not today's.
-        var modeMeasured = fresh && r.AutoPct is not null;
+        var modePct = ModePct(r);                                                                // CHG-340
+        var modeMeasured = fresh && modePct is not null;
         var satMeasured = fresh && r.SaturationPct is not null;
-        var inMode = modeMeasured && r.AutoPct!.Value >= t.NormalModeMin;
+        var inMode = modeMeasured && modePct!.Value >= t.NormalModeMin;
         var saturated = satMeasured && r.SaturationPct!.Value > t.SaturationMax;
         var manualMeasured = fresh && r.ManualPct is not null;                                  // CHG-089
         var inManual = manualMeasured && r.ManualPct!.Value >= t.ManualModeMin;
+        var (cascadeMeasured, cascadeOpen) = FleetKpiCascade.Measure(r, fresh, t);              // CHG-341
 
         KpiLoop Make(KpiState s, string? reason = null, KpiOutcome o = KpiOutcome.None, string? band = null, string? family = null,
             IReadOnlyList<string>? limitedBy = null) =>
-            new(r, s, reason, o, band, family, fresh, modeMeasured, inMode, satMeasured, saturated, age, manualMeasured, inManual, limitedBy);
+            new(r, s, reason, o, band, family, fresh, modeMeasured, inMode, satMeasured, saturated, age, manualMeasured, inManual, limitedBy,
+                cascadeMeasured, cascadeOpen);
 
         if (r.WindowEnd is null) return Make(KpiState.NeverEvaluated);
         if (!fresh) return Make(KpiState.Stale);
@@ -50,6 +69,8 @@ public static class FleetKpiClassifier
         var d = (r.Diagnosis ?? "").Trim().ToUpperInvariant();
         if (d is "" or "PENDING") return Make(KpiState.NotAssessable, "NOT_YET_JUDGED");
         if (d == "INSUFFICIENT_DATA") return Make(KpiState.NotAssessable, DataReason(r, t));
+        // CHG-342: the affected loop of a pair problem - judged, and its problem counted once, on the partner loop
+        if (d == FleetKpiCascade.CountedDiagnosis) return Make(KpiState.Assessed, FleetKpiCascade.CountedReason, KpiOutcome.CountedOnPartner);
         if (d.StartsWith("EXCLUDED", StringComparison.Ordinal))
             return Make(KpiState.NotAssessable, ExcludedReason.GetValueOrDefault(d, "EXCLUDED_OTHER"));
 
@@ -121,6 +142,8 @@ public static class FleetKpiClassifier
         "not-assessable" => l.State == KpiState.NotAssessable && (reason is null || string.Equals(l.Reason, reason, StringComparison.OrdinalIgnoreCase)),
         "stale" => l.State == KpiState.Stale,
         "never-evaluated" => l.State == KpiState.NeverEvaluated,
+        FleetKpiCascade.CountedKey => l.Outcome == KpiOutcome.CountedOnPartner,         // CHG-342
+        FleetKpiCascade.OpenKey => l.CascadeCounted && l.CascadeOpen,                    // CHG-341: once per cascade
         _ when key.StartsWith("bar-", StringComparison.Ordinal) => FleetKpiBar.StateOf(l) == key,   // CHG-127
         _ => false,
     };
@@ -133,6 +156,23 @@ public static class FleetKpiClassifier
     /// <summary>The Overview figures, each counted with Matches() over the same classified loops.</summary>
     public static IReadOnlyList<KpiFigure> Figures(IReadOnlyList<KpiLoop> loops, KpiThresholds t)
     {
+        var figures = BaseFigures(loops, t);
+        // CHG-341 / CHG-342: shown only where the scope has a measured cascade / a loop counted on its partner
+        var cascades = loops.Count(l => l.CascadeCounted && l.CascadeMeasured);
+        var fresh = $"newest {t.WindowKind} result ≤ {t.FreshSeconds / 60} min old";
+        if (cascades > 0)
+            figures.Add(new KpiFigure(FleetKpiCascade.OpenKey, "Cascade open", loops.Count(l => Matches(l, FleetKpiCascade.OpenKey)), cascades,
+                "measured cascades", $"A cascade that should be closed was closed < {t.CascadeClosedMin:P0} of the time its state was known " +
+                $"in the {t.WindowKind} window (counted once per cascade, on its slave loop), {fresh}"));
+        var counted = loops.Count(l => Matches(l, FleetKpiCascade.CountedKey));
+        if (counted > 0)
+            figures.Add(new KpiFigure(FleetKpiCascade.CountedKey, "Counted on partner loop", counted, loops.Count(l => l.State == KpiState.Assessed),
+                "assessed loops", $"The problem this cascade member shows is counted once, on its partner loop (one problem per pair), {fresh}"));
+        return figures;
+    }
+
+    private static List<KpiFigure> BaseFigures(IReadOnlyList<KpiLoop> loops, KpiThresholds t)
+    {
         int Count(string key) => loops.Count(l => Matches(l, key));
         var monitored = loops.Count;
         var assessed = Count("assessed");
@@ -140,14 +180,17 @@ public static class FleetKpiClassifier
         var satMeasured = loops.Count(l => l.SaturationMeasured);
         var manualMeasured = loops.Count(l => l.ManualModeMeasured);
         var fresh = $"newest {t.WindowKind} result ≤ {t.FreshSeconds / 60} min old";
-        return new[]
+        // CHG-340: said only where a loop in the scope is judged by its own declared normal mode
+        var declared = loops.Any(l => l.NormalModeMeasured && DeclaresNormalMode(l.Row))
+            ? "; a loop with a declared normal mode: time in that mode" : "";
+        return new List<KpiFigure>
         {
             new KpiFigure("acceptable", "Performing acceptably", Count("acceptable"), monitored, "monitored loops",
                 $"No fault identified (NO_CALL / INSUFFICIENT_EVIDENCE), in normal mode ≥ {t.NormalModeMin:P0}, not at an OP limit > {t.SaturationMax:P0}, " +
                 $"good-error share at or above the profile floor (G3 pass), actuator activity not strong (G4), {fresh}"),
             // CHG-089: the normal-mode KPI is shown as "In auto mode" (same key and rule); "In manual mode" is new
             new KpiFigure("normal-mode", "In auto mode", Count("normal-mode"), modeMeasured, "loops with a measured mode",
-                $"AUTO / CASCADE ≥ {t.NormalModeMin:P0} of the {t.WindowKind} window (> {1 - t.NormalModeMin:P0} out of design mode = out of mode), {fresh}"),
+                $"AUTO / CASCADE ≥ {t.NormalModeMin:P0} of the {t.WindowKind} window (> {1 - t.NormalModeMin:P0} out of design mode = out of mode){declared}, {fresh}"),
             new KpiFigure("manual-mode", "In manual mode", Count("manual-mode"), manualMeasured, "loops with a measured manual share",
                 $"MANUAL ≥ {t.ManualModeMin:P0} of the {t.WindowKind} window (operated by hand most of the time), {fresh}"),
             new KpiFigure("oscillating", "Oscillating", Count("oscillating"), assessed, "assessed loops",

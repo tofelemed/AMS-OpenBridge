@@ -46,6 +46,21 @@ public final class WindowEvaluation {
                                             CplmDynamicsParameterSetSupport.Lookup lookup,
                                             com.ams.flink.cplm.replay.BoundedBundle bundle,
                                             com.ams.flink.cplm.health.HealthTimeline health) {
+        return evaluate(samples, windowStart, windowEnd, windowKind, hasStepTest, hasPeerLinks, lookup, bundle, health, null);
+    }
+
+    /**
+     * CHG-347 (loop types Phase 4, item 4.4): with the cascade context ({@link com.ams.flink.cplm.structure.PairContext}):
+     * the samples carry the structure valid at their time (normal mode, role) and the window gets the pair record from the
+     * loop's and the partner's samples, so the role rules and the one-problem-per-pair counting apply as live. Null = no
+     * context: exactly as before.
+     */
+    public static WindowEvaluation evaluate(List<CplmNormalizedSample> samples, long windowStart, long windowEnd, String windowKind,
+                                            boolean hasStepTest, boolean hasPeerLinks,
+                                            CplmDynamicsParameterSetSupport.Lookup lookup,
+                                            com.ams.flink.cplm.replay.BoundedBundle bundle,
+                                            com.ams.flink.cplm.health.HealthTimeline health,
+                                            com.ams.flink.cplm.structure.PairContext pair) {
         // audit-jobs.md C-F7: the window's own median inter-sample period, clamped, design default as fallback
         long periodMs = CplmHistoricalReplayJob.medianPeriodMs(samples, CplmHistoricalReplayJob.EVALUATION_PERIOD_MS);
         List<CplmNormalizedSample> evaluationSamples = CplmHistoricalReplayJob.materializeEvaluationSamples(
@@ -58,11 +73,15 @@ public final class WindowEvaluation {
                 lookup);
         if (bundle != null) profile = bundle.apply(profile);
         for (CplmNormalizedSample s : evaluationSamples) s.resolvedProfile = profile;
+        if (pair != null && first != null) pair.stamp(first.loopId, evaluationSamples);     // CHG-347
         // exactly CplmGateFusionEngine.fuseFromSamples with a resolved profile: both stages computed unconditionally (P2-5)
         CplmShortFeatureResult shortF = CplmGateEngine.computeShortFeatures(
                 evaluationSamples, windowStart, windowEnd, windowKind, profile);
         CplmLongDiagnosticsResult longD = CplmGateEngine.computeLongDiagnostics(
                 evaluationSamples, windowStart, windowEnd, windowKind, profile);
+        if (pair != null && first != null) {                                  // CHG-347: the pair record, as the Long job adds it
+            longD.cascade = pair.evaluate(first.loopId, evaluationSamples, windowStart, windowEnd, windowKind, profile);
+        }
         com.ams.flink.cplm.fusion.HealthLanes lanes = com.ams.flink.cplm.fusion.HealthFusion.choose(health, windowStart, windowEnd).applied;
         com.ams.flink.cplm.fusion.HealthVerdict.applyToPair(longD.cascade, lanes, longD.loopId, windowStart, windowEnd);
         CplmGateResult result = CplmGateFusionEngine.fuse(shortF, longD, hasStepTest, hasPeerLinks, profile, null, lanes);

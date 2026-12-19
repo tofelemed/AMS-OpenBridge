@@ -75,6 +75,8 @@ public sealed class CpmFleetKpiController : ControllerBase
             {
                 acceptable = Count("acceptable"), noFaultLimited = Count("no-fault-limited"), finding = Count("finding"),
                 symptomOnly = Count("symptom"), unrecognised = loops.Count(l => l.Outcome == KpiOutcome.Unrecognised),
+                // CHG-342: only when a loop in scope is counted on its partner (null is left out of the JSON)
+                countedOnPartner = Count(FleetKpiCascade.CountedKey) is > 0 and var counted ? counted : (int?)null,
             },
             kpis = FleetKpiClassifier.Figures(loops, t),
             // CHG-127: every monitored loop in one state, for the Overview bar (they sum to monitored)

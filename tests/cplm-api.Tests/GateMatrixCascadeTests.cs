@@ -1,6 +1,6 @@
 // CHG-330 (loop types Phase 6B): the gate matrix serves the engine's cascade object and normal mode. A confirmed cascade
-// member's row carries both (full object on the matrix, compact copy on the window summary); every other row serves null,
-// so a standalone loop's answer only gains two null fields.
+// member's row carries both (full object on the matrix, compact copy on the window summary); every other row has neither
+// key (CHG-350 parity), so a standalone loop's answer is unchanged.
 using System.Dynamic;
 using System.Text.Json;
 using FluentAssertions;
@@ -73,12 +73,12 @@ public sealed class GateMatrixCascadeTests
     }
 
     [Fact]
-    public void A_loop_outside_a_cascade_serves_null()
+    public void A_loop_outside_a_cascade_has_no_cascade_or_normal_mode_key()
     {
         const string plain = """{ "gates": { "G0": "PASS" }, "good_error_pct": 0.9 }""";
-        Full(plain).GetProperty("cascade").ValueKind.Should().Be(JsonValueKind.Null);
-        Full(plain).GetProperty("normalMode").ValueKind.Should().Be(JsonValueKind.Null);
-        Summary(plain).GetProperty("cascade").ValueKind.Should().Be(JsonValueKind.Null);
+        Full(plain).TryGetProperty("cascade", out _).Should().BeFalse(because: "CHG-350 parity: a standalone row keeps exactly its keys");
+        Full(plain).TryGetProperty("normalMode", out _).Should().BeFalse();
+        Summary(plain).TryGetProperty("cascade", out _).Should().BeFalse();
     }
 
     [Fact]

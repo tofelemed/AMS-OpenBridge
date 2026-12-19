@@ -1527,3 +1527,26 @@ ALTER TABLE cpm.loop_health_context
     ADD COLUMN IF NOT EXISTS link_kind text,
     ADD COLUMN IF NOT EXISTS partner_loop_id text,
     ADD COLUMN IF NOT EXISTS no_comm boolean NOT NULL DEFAULT false;
+
+-- Loop types Phase 4 (78_cplm_loop_types_phase4.sql, CHG-341/343): the KPI daily cascade columns and the event-frame pair
+-- columns + index. The event-frame part is also cplm-api's start-up schema (BackgroundServices/CplmEventFrameService.Schema.cs);
+-- live plant: scripts/cpm-30-loop-types-phase4.sql.
+ALTER TABLE analytics.cplm_kpi_daily
+    ADD COLUMN IF NOT EXISTS cascade_measured     boolean,   -- CHG-341: the loop's own window measured its cascade (NULL = not a member)
+    ADD COLUMN IF NOT EXISTS cascade_open         boolean,   -- closed < Cpm:Kpi:CascadeClosedMin of the known time
+    ADD COLUMN IF NOT EXISTS cascade_structure_id uuid,      -- the structure it was measured for
+    ADD COLUMN IF NOT EXISTS cascade_role         text;      -- MASTER / SLAVE: the slave's row counts the cascade (per scope, on read)
+ALTER TABLE analytics.cplm_event_frames
+    ADD COLUMN IF NOT EXISTS structure_id      uuid,         -- CHG-343: the cascade pair problem the episode is counted for
+    ADD COLUMN IF NOT EXISTS pair_cause        text,         -- cascade.cause (SLAVE_VALVE, TOO_CLOSE_IN_SPEED, ...)
+    ADD COLUMN IF NOT EXISTS cause_loop_id     text,
+    ADD COLUMN IF NOT EXISTS affected_loop_ids text[],       -- [cascade.affected_loop_id]: the loop's list also shows the episode
+    ADD COLUMN IF NOT EXISTS partner_loop_id   text;
+CREATE INDEX IF NOT EXISTS idx_cplm_event_frames_affected
+    ON analytics.cplm_event_frames USING gin (affected_loop_ids) WHERE affected_loop_ids IS NOT NULL;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ams_user') THEN
+        GRANT ALL ON analytics.cplm_kpi_daily, analytics.cplm_event_frames TO ams_user;
+    END IF;
+END $$;

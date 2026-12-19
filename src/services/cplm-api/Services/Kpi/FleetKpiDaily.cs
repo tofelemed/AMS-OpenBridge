@@ -66,7 +66,9 @@ public static class FleetKpiDaily
         var key = new { day = D(day), windowKind = t.WindowKind };
         await conn.ExecuteAsync(new CommandDefinition(FleetKpiDailySql.DeleteDay, key, tx, cancellationToken: ct));
         var at = computedAt.ToUniversalTime();
-        await conn.ExecuteAsync(new CommandDefinition(FleetKpiDailySql.InsertRow, loops.Select(l => new
+        // CHG-341: the cascade columns once 78_ / cpm-30 added them (NULL for a loop outside a cascade); else the row as before
+        var cascade = await HasCascadeColumnsAsync(conn, tx, ct);
+        await conn.ExecuteAsync(new CommandDefinition(cascade ? FleetKpiDailySql.InsertRowCascade : FleetKpiDailySql.InsertRow, loops.Select(l => new
         {
             day = D(day), windowKind = t.WindowKind, loopId = l.Row.LoopId, asOf, l.Row.Site, l.Row.Area, l.Row.Unit,
             state = l.State.ToString(), l.Reason, outcome = l.Outcome.ToString(), l.Band, l.Family, l.Row.Diagnosis,
@@ -74,6 +76,10 @@ public static class FleetKpiDaily
             l.SaturationMeasured, l.Saturated, l.ManualModeMeasured, l.InManualMode,
             limitedBy = (l.LimitedBy ?? Array.Empty<string>()).ToArray(),
             inputs = JsonSerializer.Serialize(l.Row, Json), ruleVersion = FleetKpiClassifier.RuleVersion, computedAt = at,
+            cascadeMeasured = l.Row.Cascade is null ? (bool?)null : l.CascadeMeasured,
+            cascadeOpen = l.Row.Cascade is null ? (bool?)null : l.CascadeOpen,
+            cascadeStructureId = Guid.TryParse(l.Row.Cascade?.StructureId, out var sid) ? sid.ToString() : null,
+            cascadeRole = l.Row.Cascade?.Role,
         }), tx, cancellationToken: ct));
         await conn.ExecuteAsync(new CommandDefinition(FleetKpiDailySql.UpsertRun, new
         {
@@ -103,16 +109,28 @@ public static class FleetKpiDaily
         public bool InManualMode { get; set; }
         public string[]? LimitedBy { get; set; }
         public string? Inputs { get; set; }
+        // CHG-341: NULL / absent = outside a cascade, or stored before 78_ / cpm-30
+        public bool? CascadeMeasured { get; set; }
+        public bool? CascadeOpen { get; set; }
+        public string? CascadeStructureId { get; set; }
+        public string? CascadeRole { get; set; }
 
         public KpiLoop ToLoop()
         {
             var row = Inputs is null ? new KpiLoopRow { LoopId = LoopId }
                 : JsonSerializer.Deserialize<KpiLoopRow>(Inputs, Json) ?? new KpiLoopRow { LoopId = LoopId };
+            // the flags read has no inputs: the structure and role from their columns, for FleetKpiCascade.Mark
+            if (CascadeStructureId is not null)
+                row = row with { Cascade = (row.Cascade ?? new KpiCascade()) with { StructureId = CascadeStructureId, Role = CascadeRole } };
             return new KpiLoop(row, Enum.Parse<KpiState>(State), Reason, Enum.Parse<KpiOutcome>(Outcome), Band, Family, Fresh,
                 NormalModeMeasured, InNormalMode, SaturationMeasured, Saturated, AgeSeconds, ManualModeMeasured, InManualMode,
-                LimitedBy ?? Array.Empty<string>());
+                LimitedBy ?? Array.Empty<string>(), CascadeMeasured ?? false, CascadeOpen ?? false);
         }
     }
+
+    /// <summary>CHG-341: whether 78_ / cpm-30 added the cascade columns (checked per store / read: a cheap catalogue query).</summary>
+    private static async Task<bool> HasCascadeColumnsAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, CancellationToken ct) =>
+        await conn.ExecuteScalarAsync<int>(new CommandDefinition(FleetKpiDailySql.CascadeColumns, transaction: tx, cancellationToken: ct)) == 4;
 
     /// <summary>The stored day classified as of exactly <paramref name="asOf"/> (its day end under the zone it was stored
     /// with), in scope and in full (the drill-down), or null when no stored day ends there.</summary>
@@ -126,10 +144,13 @@ public static class FleetKpiDaily
                 new { asOf = asOf.ToUniversalTime(), windowKind }, cancellationToken: ct));
             if (r is null) return null;
             var day = P(r.Day);
-            var rows = await conn.QueryAsync<FlagRow>(new CommandDefinition(FleetKpiDailySql.Day,
+            var sql = await HasCascadeColumnsAsync(conn, null, ct) ? FleetKpiDailySql.DayWithCascade : FleetKpiDailySql.Day;
+            var rows = await conn.QueryAsync<FlagRow>(new CommandDefinition(sql,
                 new { day = D(day), windowKind, site, area, unit }, cancellationToken: ct));
             var t = (r.Thresholds is null ? null : JsonSerializer.Deserialize<KpiThresholds>(r.Thresholds, Json)) ?? new KpiThresholds();
-            return new StoredDay(day, Utc(r.AsOf), r.RuleVersion, t with { WindowKind = windowKind }, rows.Select(x => x.ToLoop()).ToList());
+            // CHG-341: each cascade counted once in this scope, as live (FleetKpiSnapshot)
+            return new StoredDay(day, Utc(r.AsOf), r.RuleVersion, t with { WindowKind = windowKind },
+                FleetKpiCascade.Mark(rows.Select(x => x.ToLoop()).ToList()));
         }
         catch (PostgresException e) when (Missing(e)) { return null; }
     }
@@ -141,9 +162,11 @@ public static class FleetKpiDaily
         try
         {
             await using var conn = await db.OpenConnectionAsync(ct);
-            var rows = await conn.QueryAsync<FlagRow>(new CommandDefinition(FleetKpiDailySql.Flags,
+            var sql = await HasCascadeColumnsAsync(conn, null, ct) ? FleetKpiDailySql.FlagsWithCascade : FleetKpiDailySql.Flags;
+            var rows = await conn.QueryAsync<FlagRow>(new CommandDefinition(sql,
                 new { windowKind, from = D(from), to = D(to), site, area, unit }, cancellationToken: ct));
-            return rows.GroupBy(x => P(x.Day)).ToDictionary(g => g.Key, g => g.Select(x => x.ToLoop()).ToList());
+            // CHG-341: each cascade counted once per day in this scope, as live
+            return rows.GroupBy(x => P(x.Day)).ToDictionary(g => g.Key, g => FleetKpiCascade.Mark(g.Select(x => x.ToLoop()).ToList()).ToList());
         }
         catch (PostgresException e) when (Missing(e)) { return new(); }
     }

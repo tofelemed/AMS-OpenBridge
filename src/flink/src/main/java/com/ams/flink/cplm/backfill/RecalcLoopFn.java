@@ -149,8 +149,12 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
         long w0 = System.nanoTime();
         List<CplmNormalizedSample> warmup = responsePrefix(plan, historian, loopId, in.gridSeconds);
         readNs += System.nanoTime() - w0;                               // the response warm-up read is a read
-        long r0 = System.nanoTime();
-        RecalcResponse.Counts responded = RecalcResponse.replay(plan, loopId, warmup, replayed, in.profile.get(), responses,
+        w0 = System.nanoTime();
+        long r0;
+        List<CplmNormalizedSample> partnerFeed = RecalcPartnerFeed.of(plan, historian, loopId, in, warmup, lookup);   // CHG-346
+        readNs += System.nanoTime() - w0;
+        r0 = System.nanoTime();
+        RecalcResponse.Counts responded = RecalcResponse.replay(plan, loopId, warmup, replayed, partnerFeed, in.profile.get(), responses,
                 (event, result, emit) -> { });
         long responseNs = System.nanoTime() - r0;                        // response_ms: the whole replay (capture and fits)
         System.out.println("CPLM_BACKFILL_RECALC_LOOP run=" + plan.analysisRunId + " loop=" + loopId + " samples=" + in.own.size()
@@ -198,9 +202,32 @@ public final class RecalcLoopFn extends ProcessFunction<String, String> {
             peerSamples.put(peer, cache.get(peer, () -> read(historian, plan, peer)));
         }
         String evidence = lookup.get(loopId + ":" + CplmParameterSetBroadcastSupport.ATTR_LOOP_EVIDENCE);
-        return new RecalcWalk.Inputs(loopId, own, peerSamples, peers, revision, loop.site, loop.assetUuid, loop.gridSeconds,
+        RecalcWalk.Inputs in = new RecalcWalk.Inputs(loopId, own, peerSamples, peers, revision, loop.site, loop.assetUuid, loop.gridSeconds,
                 () -> profileFor(loop, lookup, plan.bundle), evidence)
                 .withLoopStructures(id -> CplmLoopStructureParser.of(id, lookup));    // CHG-261: as the live profile join
+        // CHG-344 (Phase 4, 4.3): a loop that is, or was, a cascade member in the range: the structure valid at each instant
+        // and the partner's samples, as live had them; every other loop walks exactly as before
+        java.util.Set<String> partners = plan.structures.partners(loopId, plan.readFromMs, plan.lastMarkMs, lookup);
+        if (partners.isEmpty() && !plan.structures.lists(loopId)) return in;
+        Map<String, List<CplmNormalizedSample>> partnerSamples = new LinkedHashMap<>();
+        for (String partner : partners) partnerSamples.put(partner, stampPartner(plan, partner, cache.get(partner, () -> read(historian, plan, partner))));
+        return in.withPartners((id, t) -> plan.structures.at(id, t, lookup), partnerSamples);
+    }
+
+    /**
+     * CHG-344: what the live tuples of a partner carry and the historian does not store - its site, asset id and declared
+     * grid (a run loop's or a {@code --context-loops-b64} entry's; the loop type comes with the read).
+     */
+    static List<CplmNormalizedSample> stampPartner(RecalcPlan plan, String partner, List<CplmNormalizedSample> samples) {
+        RecalcPlan.Loop l = plan.loop(partner);
+        if (l == null) l = plan.contextLoop(partner);
+        if (l == null) return samples;
+        for (CplmNormalizedSample s : samples) {
+            if (s.site == null || s.site.trim().isEmpty()) s.site = l.site;
+            if (s.assetUuid == null || s.assetUuid.trim().isEmpty()) s.assetUuid = l.assetUuid;
+            if (s.gridSeconds <= 0 && l.gridSeconds > 0) s.gridSeconds = l.gridSeconds;
+        }
+        return samples;
     }
 
     /** A loop's (or peer's) historian samples in [read-from, last mark); more than {@link RecalcPlan#rowLimit()} rows fails the run. */

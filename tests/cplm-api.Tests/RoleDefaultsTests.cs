@@ -142,6 +142,8 @@ public sealed class RoleDefaultsTests
         builder.Services.AddSingleton(new ControlStructureStore(
             NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Database=unused"), registry, NullLogger<ControlStructureStore>.Instance));
         builder.Services.AddSingleton<ICplmAuditEmitter, NoAudit>();
+        // Phase 3 (CHG-293): the controller also serves GET structures/{id}/response; never opened here
+        builder.Services.AddSingleton(new CascadePairStore(NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Database=unused")));
         var app = builder.Build();
         app.UseTraverseAuth();
         app.MapControllers();

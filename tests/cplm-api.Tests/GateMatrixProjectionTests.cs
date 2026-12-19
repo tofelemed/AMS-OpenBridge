@@ -173,7 +173,6 @@ public sealed class GateMatrixProjectionTests
             "gates", "methodRunIds", "bundleHash", "resultRevision", "observabilityFlags", "familyDisqualifiers",
             "insufficientEvidenceReason", "methodEligibility", "metrics", "computedAt", "jarSha256",
             "recalculatedAt",   // CHG-233: null unless the window was calculated again after a backfill
-            "cascade",          // CHG-330: the compact cascade copy; null outside a confirmed cascade
         });
         foreach (var name in new[] { "loopId", "windowKind", "windowEnd", "diagnosis", "methodRunIds", "observabilityFlags", "bundleHash" })
             summary.GetProperty(name).GetRawText().Should().Be(full.GetProperty(name).GetRawText(), name);

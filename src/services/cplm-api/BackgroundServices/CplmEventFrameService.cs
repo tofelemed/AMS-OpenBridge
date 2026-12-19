@@ -39,7 +39,7 @@ namespace Traverse.CplmApi.BackgroundServices;
 /// would leave no record whatsoever — which is precisely the history an event
 /// frame exists to preserve.
 /// </summary>
-public sealed class CplmEventFrameService : BackgroundService
+public sealed partial class CplmEventFrameService : BackgroundService
 {
     private readonly ILogger<CplmEventFrameService> _logger;
     private readonly NpgsqlDataSource _dataSource;
@@ -148,6 +148,7 @@ public sealed class CplmEventFrameService : BackgroundService
         "windowStartMs", "windowEndMs", "qualified_support_ms", "sample_count", "sample_period_sec", "recovery_support_s",
         "result_revision", "calculation_version", "calculationVersion", "dynamics_profile_version", "dynamicsProfileVersion",
         "method_run_ids",
+        "cascade",   // CHG-343: the pair stamp (PairStamp.FromCascade); the rebuild projects it without its state timeline
     };
 
     /// <summary>Parses one fused verdict into what the lifecycle needs; null when it is not ours to apply.</summary>
@@ -192,6 +193,8 @@ public sealed class CplmEventFrameService : BackgroundService
                 if (kv.Value.ValueKind == JsonValueKind.String && Guid.TryParse(kv.Value.GetString(), out var g) && !list.Contains(g)) list.Add(g);
             runIds = list;
         }
+        // CHG-343: a cascade member's pair problem counted on this loop stamps its episode (no cascade object = no stamp)
+        var pair = root.TryGetProperty("cascade", out var cascade) ? PairStamp.FromCascade(cascade, loopId) : null;
         return new GateVerdict(
             loopId,
             GetString(root, "window_kind") ?? "24h",
@@ -203,7 +206,7 @@ public sealed class CplmEventFrameService : BackgroundService
             (int)Math.Max(1, GetLong(root, "result_revision")),
             GetString(root, "calculation_version") ?? GetString(root, "calculationVersion"),
             GetString(root, "dynamics_profile_version") ?? GetString(root, "dynamicsProfileVersion"),
-            runIds);
+            runIds, pair);
     }
 
     /// <summary>False: not JSON (skipped and counted by the retry). A verdict that is not ours to apply is handled (true).</summary>
@@ -270,7 +273,8 @@ public sealed class CplmEventFrameService : BackgroundService
         var r = await conn.QueryFirstOrDefaultAsync("""
             SELECT id, family, opened_at, closed_at, peak_diagnosis, peak_confidence, last_diagnosis, last_confidence,
                    severity, window_count, availability_state, condition_state, qualified_support_ms, support_until,
-                   result_revision, close_reason, candidate_family, candidate_windows
+                   result_revision, close_reason, candidate_family, candidate_windows,
+                   structure_id, pair_cause, cause_loop_id, affected_loop_ids, partner_loop_id
             FROM analytics.cplm_event_frames
             WHERE loop_id = @loopId AND window_kind = @windowKind AND closed_at IS NULL
             ORDER BY opened_at DESC LIMIT 1
@@ -281,7 +285,9 @@ public sealed class CplmEventFrameService : BackgroundService
             (string?)r.last_diagnosis, (double?)r.last_confidence, (string?)r.severity, (int)r.window_count,
             (string?)r.availability_state ?? "OBSERVED", (string?)r.condition_state ?? "OPEN",
             (long?)r.qualified_support_ms ?? 0, (DateTime?)r.support_until, (int?)r.result_revision ?? 1, (string?)r.close_reason,
-            (string?)r.candidate_family, (int?)r.candidate_windows ?? 0));
+            (string?)r.candidate_family, (int?)r.candidate_windows ?? 0,
+            PairStamp.FromColumns((Guid?)r.structure_id, (string?)r.pair_cause, (string?)r.cause_loop_id, (string[]?)r.affected_loop_ids,
+                (string?)r.partner_loop_id)));
     }
 
     private static Task<long> InsertAsync(NpgsqlConnection conn, NpgsqlTransaction tx, GateVerdict v, FrameState f) => conn.ExecuteScalarAsync<long>("""
@@ -289,12 +295,14 @@ public sealed class CplmEventFrameService : BackgroundService
             (loop_id, window_kind, family, opened_at, peak_diagnosis, peak_confidence,
              last_diagnosis, last_confidence, severity, window_count,
              availability_state, condition_state, qualified_support_ms, support_until, result_revision,
-             calculation_version, dynamics_profile_version)
+             calculation_version, dynamics_profile_version,
+             structure_id, pair_cause, cause_loop_id, affected_loop_ids, partner_loop_id)
         VALUES
             (@loopId, @windowKind, @family, @openedAt, @peak, @peakConfidence,
              @last, @lastConfidence, @severity, @windowCount,
              @availability, @condition, @supportMs, @supportUntil, @revision,
-             @calcVersion, @profileVersion)
+             @calcVersion, @profileVersion,
+             @structureId, @pairCause, @causeLoopId, @affectedLoopIds, @partnerLoopId)
         ON CONFLICT (loop_id, window_kind, family) WHERE closed_at IS NULL
         DO UPDATE SET
             peak_diagnosis = CASE WHEN EXCLUDED.peak_confidence > analytics.cplm_event_frames.peak_confidence
@@ -302,7 +310,12 @@ public sealed class CplmEventFrameService : BackgroundService
             peak_confidence = GREATEST(analytics.cplm_event_frames.peak_confidence, EXCLUDED.peak_confidence),
             last_diagnosis = EXCLUDED.last_diagnosis, last_confidence = EXCLUDED.last_confidence,
             severity = COALESCE(EXCLUDED.severity, analytics.cplm_event_frames.severity),
-            availability_state = 'OBSERVED', result_revision = EXCLUDED.result_revision, updated_at = NOW()
+            availability_state = 'OBSERVED', result_revision = EXCLUDED.result_revision, updated_at = NOW(),
+            structure_id = COALESCE(EXCLUDED.structure_id, analytics.cplm_event_frames.structure_id),
+            pair_cause = COALESCE(EXCLUDED.pair_cause, analytics.cplm_event_frames.pair_cause),
+            cause_loop_id = COALESCE(EXCLUDED.cause_loop_id, analytics.cplm_event_frames.cause_loop_id),
+            affected_loop_ids = COALESCE(EXCLUDED.affected_loop_ids, analytics.cplm_event_frames.affected_loop_ids),
+            partner_loop_id = COALESCE(EXCLUDED.partner_loop_id, analytics.cplm_event_frames.partner_loop_id)
         RETURNING id
         """, new
         {
@@ -310,7 +323,9 @@ public sealed class CplmEventFrameService : BackgroundService
             peak = f.PeakDiagnosis, peakConfidence = f.PeakConfidence, last = f.LastDiagnosis, lastConfidence = f.LastConfidence,
             severity = f.Severity, windowCount = f.WindowCount, availability = f.AvailabilityState, condition = f.ConditionState,
             supportMs = f.QualifiedSupportMs, supportUntil = f.SupportUntil, revision = f.ResultRevision,
-            calcVersion = v.CalculationVersion, profileVersion = v.DynamicsProfileVersion
+            calcVersion = v.CalculationVersion, profileVersion = v.DynamicsProfileVersion,
+            structureId = f.Pair?.StructureId, pairCause = f.Pair?.Cause, causeLoopId = f.Pair?.CauseLoopId,
+            affectedLoopIds = f.Pair?.AffectedLoopIds, partnerLoopId = f.Pair?.PartnerLoopId,
         }, tx);
 
     private static Task<int> UpdateAsync(NpgsqlConnection conn, NpgsqlTransaction tx, long id, FrameState f) => conn.ExecuteAsync("""
@@ -319,7 +334,9 @@ public sealed class CplmEventFrameService : BackgroundService
             last_diagnosis = @last, last_confidence = @lastConfidence, severity = @severity,
             window_count = @windowCount, availability_state = @availability, condition_state = @condition,
             qualified_support_ms = @supportMs, support_until = @supportUntil, result_revision = @revision,
-            close_reason = @closeReason, candidate_family = @candidateFamily, candidate_windows = @candidateWindows, updated_at = NOW()
+            close_reason = @closeReason, candidate_family = @candidateFamily, candidate_windows = @candidateWindows, updated_at = NOW(),
+            structure_id = @structureId, pair_cause = @pairCause, cause_loop_id = @causeLoopId,
+            affected_loop_ids = @affectedLoopIds, partner_loop_id = @partnerLoopId
         WHERE id = @id
         """, new
         {
@@ -327,116 +344,13 @@ public sealed class CplmEventFrameService : BackgroundService
             last = f.LastDiagnosis, lastConfidence = f.LastConfidence, severity = f.Severity, windowCount = f.WindowCount,
             availability = f.AvailabilityState, condition = f.ConditionState, supportMs = f.QualifiedSupportMs,
             supportUntil = f.SupportUntil, revision = f.ResultRevision, closeReason = f.CloseReason,
-            candidateFamily = f.CandidateFamily, candidateWindows = f.CandidateWindows
+            candidateFamily = f.CandidateFamily, candidateWindows = f.CandidateWindows,
+            structureId = f.Pair?.StructureId, pairCause = f.Pair?.Cause, causeLoopId = f.Pair?.CauseLoopId,
+            affectedLoopIds = f.Pair?.AffectedLoopIds, partnerLoopId = f.Pair?.PartnerLoopId,
         }, tx);
 
     /// <summary>Kept for callers that only need the family (CpmEventsController).</summary>
     internal static string FamilyOf(string diagnosis) => EventFrameLifecycle.FamilyOf(diagnosis);
-
-    private async Task EnsureSchemaAsync(CancellationToken ct)
-    {
-        if (Interlocked.CompareExchange(ref _schemaEnsured, 1, 0) != 0) return;
-        try
-        {
-            await using var conn = await _dataSource.OpenConnectionAsync(ct);
-            await conn.ExecuteAsync("""
-                CREATE SCHEMA IF NOT EXISTS analytics;
-                CREATE TABLE IF NOT EXISTS analytics.cplm_event_frames (
-                    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                    loop_id VARCHAR(256) NOT NULL,
-                    window_kind VARCHAR(16) NOT NULL,
-                    family VARCHAR(64) NOT NULL,
-                    opened_at TIMESTAMPTZ NOT NULL,
-                    closed_at TIMESTAMPTZ,
-                    peak_diagnosis VARCHAR(128) NOT NULL,
-                    peak_confidence DOUBLE PRECISION NOT NULL DEFAULT 0,
-                    last_diagnosis VARCHAR(128),
-                    last_confidence DOUBLE PRECISION,
-                    severity VARCHAR(32),
-                    window_count INT NOT NULL DEFAULT 1,
-                    ack_state VARCHAR(24) NOT NULL DEFAULT 'UNACKNOWLEDGED',
-                    acked_by VARCHAR(128),
-                    acked_at TIMESTAMPTZ,
-                    shelve_until TIMESTAMPTZ,
-                    note TEXT,
-                    calculation_version VARCHAR(32),
-                    dynamics_profile_version VARCHAR(32),
-                    mirrored_alarm_id VARCHAR(128),
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
-                -- v2.5 (1F.1): availability vs condition, support union, revision (53_cplm_v25 parity).
-                ALTER TABLE analytics.cplm_event_frames
-                    ADD COLUMN IF NOT EXISTS availability_state VARCHAR(16) NOT NULL DEFAULT 'OBSERVED',
-                    ADD COLUMN IF NOT EXISTS condition_state VARCHAR(16) NOT NULL DEFAULT 'OPEN',
-                    ADD COLUMN IF NOT EXISTS result_revision INT NOT NULL DEFAULT 1,
-                    ADD COLUMN IF NOT EXISTS qualified_support_ms BIGINT NOT NULL DEFAULT 0,
-                    ADD COLUMN IF NOT EXISTS support_until TIMESTAMPTZ,
-                    ADD COLUMN IF NOT EXISTS close_reason VARCHAR(32);
-                UPDATE analytics.cplm_event_frames SET condition_state = 'CLOSED'
-                    WHERE closed_at IS NOT NULL AND condition_state = 'OPEN';
-                CREATE UNIQUE INDEX IF NOT EXISTS uq_cplm_event_frames_open
-                    ON analytics.cplm_event_frames (loop_id, window_kind, family) WHERE closed_at IS NULL;
-                CREATE INDEX IF NOT EXISTS idx_cplm_event_frames_loop_time
-                    ON analytics.cplm_event_frames (loop_id, opened_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_cplm_event_frames_open
-                    ON analytics.cplm_event_frames (closed_at, ack_state) WHERE closed_at IS NULL;
-                -- 42_cplm_event_frames_indexes.sql parity: every CPM read is
-                -- lower(loop_id) = lower($1), which none of the above can serve —
-                -- without these, a service-healed database seq-scans the events
-                -- list on every 30s poll (the exact defect the script fixed).
-                CREATE INDEX IF NOT EXISTS idx_cplm_event_frames_loop_lower
-                    ON analytics.cplm_event_frames (lower(loop_id));
-                CREATE INDEX IF NOT EXISTS idx_cplm_event_frames_loop_lower_opened
-                    ON analytics.cplm_event_frames (lower(loop_id), opened_at DESC);
-                -- CHG-032 (60_cplm_event_shelving.sql parity): the shelf's own lifecycle + action history.
-                ALTER TABLE analytics.cplm_event_frames
-                    ADD COLUMN IF NOT EXISTS shelf_state   VARCHAR(16) NOT NULL DEFAULT 'NONE',
-                    ADD COLUMN IF NOT EXISTS shelved_by    VARCHAR(128),
-                    ADD COLUMN IF NOT EXISTS shelved_at    TIMESTAMPTZ,
-                    ADD COLUMN IF NOT EXISTS shelve_reason TEXT;
-                CREATE INDEX IF NOT EXISTS idx_cplm_event_frames_shelved
-                    ON analytics.cplm_event_frames (shelve_until) WHERE shelf_state = 'SHELVED';
-                CREATE TABLE IF NOT EXISTS analytics.cplm_event_actions (
-                    id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                    event_id  BIGINT      NOT NULL REFERENCES analytics.cplm_event_frames (id) ON DELETE CASCADE,
-                    action    VARCHAR(24) NOT NULL
-                              CHECK (action IN ('ACKNOWLEDGED', 'SHELVED', 'SHELVE_UPDATED', 'UNSHELVED', 'SHELVE_EXPIRED')),
-                    actor     VARCHAR(128) NOT NULL,
-                    at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    until     TIMESTAMPTZ,
-                    reason    TEXT);
-                CREATE INDEX IF NOT EXISTS idx_cplm_event_actions_event
-                    ON analytics.cplm_event_actions (event_id, at DESC);
-                -- legacy shelves (ack_state = 'SHELVED') move to the shelf columns, history row included
-                INSERT INTO analytics.cplm_event_actions (event_id, action, actor, at, until, reason)
-                SELECT id, 'SHELVED', COALESCE(acked_by, 'unknown'), COALESCE(acked_at, updated_at), shelve_until, note
-                FROM analytics.cplm_event_frames WHERE ack_state = 'SHELVED';
-                UPDATE analytics.cplm_event_frames
-                SET shelf_state = CASE WHEN shelve_until IS NOT NULL AND shelve_until > NOW() THEN 'SHELVED' ELSE 'EXPIRED' END,
-                    shelved_by = acked_by, shelved_at = acked_at, shelve_reason = note, note = NULL,
-                    ack_state = 'UNACKNOWLEDGED', acked_by = NULL, acked_at = NULL, updated_at = NOW()
-                WHERE ack_state = 'SHELVED';
-                -- CHG-033 (61_cplm_episode_capture.sql parity): captures at episode transitions. The
-                -- EPISODE retention row is ops SQL (cpm-10a); the sweeper falls back to 90 days without it.
-                ALTER TABLE analytics.cplm_event_frames
-                    ADD COLUMN IF NOT EXISTS capture_count INT NOT NULL DEFAULT 0;
-                CREATE TABLE IF NOT EXISTS analytics.cplm_episode_capture (
-                    episode_id    BIGINT      NOT NULL REFERENCES analytics.cplm_event_frames (id) ON DELETE CASCADE,
-                    method_run_id UUID        NOT NULL,
-                    kind          VARCHAR(16) NOT NULL CHECK (kind IN ('OPEN', 'ESCALATE', 'CLOSE')),
-                    captured_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    PRIMARY KEY (episode_id, method_run_id));
-                CREATE INDEX IF NOT EXISTS ix_cplm_episode_capture_run ON analytics.cplm_episode_capture (method_run_id);
-                CREATE INDEX IF NOT EXISTS ix_cplm_episode_capture_at  ON analytics.cplm_episode_capture (captured_at);
-                -- CHG-034 (62_cplm_episode_debounce.sql parity): a different family is a candidate until it has held.
-                ALTER TABLE analytics.cplm_event_frames
-                    ADD COLUMN IF NOT EXISTS candidate_family  VARCHAR(64),
-                    ADD COLUMN IF NOT EXISTS candidate_windows INT NOT NULL DEFAULT 0;
-                """);
-            _logger.LogInformation("CPLM event-frame schema ensured");
-        }
-        catch { Interlocked.Exchange(ref _schemaEnsured, 0); throw; }
-    }
 
     private static string? GetString(JsonElement r, string n) =>
         r.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;

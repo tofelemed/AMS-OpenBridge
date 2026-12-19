@@ -193,6 +193,8 @@ public sealed partial class CplmRecomputeService : ICplmRecomputeService
             var existing = await _runs.FindByIdempotencyKeyAsync(idempotencyKey, ct);
             if (existing is not null) return existing;
         }
+        // CHG-345: read before the run is registered, so a failed read starts nothing (no structure = nothing added)
+        var structures = await StructureInputsAsync(loopId, support, backfill, ct);
         var analysisRunId = Guid.NewGuid();
         var replayId = analysisRunId.ToString("N")[..12];
         await _runs.InsertAsync(analysisRunId, loopId, purpose, createdBy, idempotencyKey, reconstruct, ct, support.Source,
@@ -219,7 +221,7 @@ public sealed partial class CplmRecomputeService : ICplmRecomputeService
             ? BackfillArgs(backfill.Segment, analysisRunId, _brokers, _historianPrefix, backfill.Parallelism, EvidenceClock(_config),
                 backfill.Plan.WindowKinds, backfill.Plan.EvidenceEnabled,
                 int.TryParse(_config["Cplm:Backfill:SeriesCache"], out var cache) ? cache : BackfillRecalcOptions.DefaultSeriesCache,
-                backfill.Plan.GapFromMs, backfill.Plan.GapToMs)
+                backfill.Plan.GapFromMs, backfill.Plan.GapToMs, structures)
             : string.Join(' ',
             "--input-topic", _options.SamplesTopic,
             "--output-topic", _options.GateResultsTopic,
@@ -247,6 +249,8 @@ public sealed partial class CplmRecomputeService : ICplmRecomputeService
             shadow is null ? "" : string.Join(' ', "--bundle-hash", shadow.Hash, "--bundle-properties-b64", shadow.PropertiesB64),
             shadow is null && reconstruct?.BundleHash is { } rh && await GovernedBundleAsync(rh, ct) is { } rb
                 ? string.Join(' ', "--bundle-hash", rb.Hash, "--bundle-properties-b64", rb.PropertiesB64) : "");
+        // CHG-345: appended only for a cascade member, so a standalone loop's replay arguments stay byte-identical
+        if (backfill is null && StructureArgs(structures) is { Count: > 0 } structureArgs) args += " " + string.Join(' ', structureArgs);
 
         var client = CreateClient();
         // /jars/:id/run blocks while the JobManager builds the job graph; on a busy cluster that is

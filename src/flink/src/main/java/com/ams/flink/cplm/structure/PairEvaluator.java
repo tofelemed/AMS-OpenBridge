@@ -74,6 +74,7 @@ public final class PairEvaluator {
         CplmLoopDynamicsProfile sd = classDefault(a.slaveLoopId, t.slave);
         PairMeasures.measure(a, t, sc, md, sd, start, end, kind);
         if (t.size() == 0) a.unknownShare = 1.0;                  // no slave samples in reach: the state is unknown
+        PairStateSegments.fill(a, t);                             // CHG-348: the state as runs (Replay, Window Inspector)
         CauseRules.decide(a, health, start, end, () -> PairMeasures.slaveShape(a, t, sd, start, end, kind));
         own(a, t, isMaster, own, start, end, ownProfile);
         return a;

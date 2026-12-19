@@ -21,7 +21,8 @@ public static class FleetKpiSnapshot
             config.GetValue("Cpm:Kpi:G0CompletenessMin", d.G0CompletenessMin),
             config.GetValue("Cpm:Kpi:G0BadQualityMax", d.G0BadQualityMax),
             config.GetValue("Cpm:Kpi:WindowKind", d.WindowKind) ?? d.WindowKind,
-            config.GetValue("Cpm:Kpi:ManualModeMin", d.ManualModeMin));
+            config.GetValue("Cpm:Kpi:ManualModeMin", d.ManualModeMin),
+            config.GetValue("Cpm:Kpi:CascadeClosedMin", d.CascadeClosedMin));   // CHG-341
     }
 
     /// <summary>Every monitored loop in scope, classified with the rows that existed at <paramref name="asOf"/>.</summary>
@@ -33,6 +34,7 @@ public static class FleetKpiSnapshot
         var raw = await conn.QueryAsync(new CommandDefinition(FleetKpiSql.Rows,
             // CHG-226: freshSeconds - a refill counts only while its newest row is fresh (the same rule as the Stale KPI)
             new { site, area, unit, windowKind = t.WindowKind, asOf = at, freshSeconds = t.FreshSeconds }, cancellationToken: ct));
-        return raw.Select(r => FleetKpiClassifier.Classify((KpiLoopRow)FleetKpiRows.FromDb(r), t, at)).ToList();
+        // CHG-341: each cascade counted once, on its representative row in this scope (no cascade member = the list as is)
+        return FleetKpiCascade.Mark(raw.Select(r => FleetKpiClassifier.Classify((KpiLoopRow)FleetKpiRows.FromDb(r), t, at)).ToList());
     }
 }
