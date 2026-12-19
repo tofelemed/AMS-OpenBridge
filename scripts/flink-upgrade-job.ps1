@@ -53,7 +53,9 @@ function Invoke-Flink {
     param([string[]] $FlinkArgs)
     # MSYS_NO_PATHCONV stops Git Bash rewriting /opt/... into a Windows path.
     $env:MSYS_NO_PATHCONV = '1'
-    & docker exec $JobManagerContainer $flink @FlinkArgs 2>&1
+    # JVM warnings on stderr must not become a terminating NativeCommandError under 'Stop' (Windows PowerShell 5.1)
+    $ErrorActionPreference = 'Continue'
+    & docker exec $JobManagerContainer $flink @FlinkArgs 2>&1 | ForEach-Object { "$_" }
 }
 
 Write-Host "== Flink savepoint upgrade: $JobName ==" -ForegroundColor Cyan

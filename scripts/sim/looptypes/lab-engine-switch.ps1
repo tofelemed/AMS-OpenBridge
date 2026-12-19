@@ -31,7 +31,12 @@ $upgrade = Join-Path $root 'scripts\flink-upgrade-job.ps1'
 $jarIn = '/opt/flink/usrlib/ams-flink-1.0-SNAPSHOT.jar'
 $env:MSYS_NO_PATHCONV = '1'
 
-function Invoke-Flink([string[]] $FlinkArgs) { & docker exec $JobManager /opt/flink/bin/flink @FlinkArgs 2>&1 }
+# The Flink CLI prints JVM warnings on stderr; under 'Stop' Windows PowerShell 5.1 turns those into a terminating
+# NativeCommandError, so read stderr as plain text here and judge the outcome by the exit code / output instead.
+function Invoke-Flink([string[]] $FlinkArgs) {
+    $ErrorActionPreference = 'Continue'
+    & docker exec $JobManager /opt/flink/bin/flink @FlinkArgs 2>&1 | ForEach-Object { "$_" }
+}
 
 $common = @('--bootstrap.servers', 'kafka:9092',
     '--input-topic', 'traverse.cpa.loop.samples.v1',
