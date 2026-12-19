@@ -166,6 +166,10 @@ public final class CplmLongDiagnosticsResult implements Serializable {
     public com.ams.flink.cplm.structure.TypeAssessment structure;
     /** v2.5 (2G.1, NR-016): what the acquisition grid lets G5/G6/G12 claim (ELIGIBLE / LIMITED:BANDWIDTH / UNKNOWN). */
     public java.util.Map<String, com.ams.flink.cplm.engine.MethodEligibility.Verdict> methodEligibility = new java.util.LinkedHashMap<>();
+    /** CHG-415 (R02 L5): declared not-supported reasons (structure/SupportScope.reasons); null and absent from the JSON otherwise. */
+    public String[] notSupported;
+    /** CHG-416 (R02 17.1): {@link AbsentMetrics#LONG_KEYS} missing or null in the JSON read (fromJson), published null; null = none. */
+    public List<String> absentMetrics;
 
     public String toJson() {
         ObjectNode out = MAPPER.createObjectNode();
@@ -283,6 +287,10 @@ public final class CplmLongDiagnosticsResult implements Serializable {
         if (cascade != null) cascade.write(out.putObject("cascade"));          // CHG-264: only for a cascade member
         if (structure != null) structure.write(out.putObject("structure"));    // CHG-360: only for a Phase 5 member
         com.ams.flink.cplm.engine.MethodEligibility.write(out.putObject("method_eligibility"), methodEligibility);
+        if (notSupported != null && notSupported.length > 0) {                   // CHG-415: declared loops only
+            ArrayNode ns = out.putArray("not_supported");
+            for (String reason : notSupported) ns.add(reason);
+        }
         out.put("freeze_material", freezeMaterial);
         out.put("gate11_reason", gate11Reason);
         out.put("freeze_dwell_s", freezeDwellS);
@@ -446,6 +454,12 @@ public final class CplmLongDiagnosticsResult implements Serializable {
             r.cascade = com.ams.flink.cplm.structure.PairAssessment.read(root.get("cascade"));
             r.structure = com.ams.flink.cplm.structure.TypeAssessment.read(root.get("structure"));
             r.methodEligibility = com.ams.flink.cplm.engine.MethodEligibility.read(root.get("method_eligibility"));
+            if (root.path("not_supported").isArray() && root.get("not_supported").size() > 0) {   // CHG-415
+                List<String> ns = new ArrayList<>();
+                for (JsonNode n : root.get("not_supported")) if (n.isTextual()) ns.add(n.asText());
+                r.notSupported = ns.isEmpty() ? null : ns.toArray(new String[0]);
+            }
+            r.absentMetrics = AbsentMetrics.of(root, AbsentMetrics.LONG_KEYS);                              // CHG-416
             r.gate11Reason = root.path("gate11_reason").asText("");
             r.freezeDwellS = root.path("freeze_dwell_s").asDouble(0);
             r.freezeToleranceEu = root.path("freeze_tolerance_eu").asDouble(0);

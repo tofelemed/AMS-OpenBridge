@@ -84,7 +84,10 @@ public final class WindowEvaluation {
         }
         com.ams.flink.cplm.fusion.HealthLanes lanes = com.ams.flink.cplm.fusion.HealthFusion.choose(health, windowStart, windowEnd).applied;
         com.ams.flink.cplm.fusion.HealthVerdict.applyToPair(longD.cascade, lanes, longD.loopId, windowStart, windowEnd);
+        CplmNormalizedSample newest = evaluationSamples.isEmpty() ? null : evaluationSamples.get(evaluationSamples.size() - 1);
+        longD.notSupported = com.ams.flink.cplm.structure.SupportScope.reasons(newest == null ? null : newest.loopStructure);
         CplmGateResult result = CplmGateFusionEngine.fuse(shortF, longD, hasStepTest, hasPeerLinks, profile, null, lanes);
+        com.ams.flink.cplm.structure.SupportScope.apply(result, longD.notSupported);   // CHG-415, as FusionStep
         CplmGateFusionEngine.applyPersistence(result, new ArrayList<>(), profile);
         com.ams.flink.cplm.structure.PairAttribution.apply(result);          // CHG-270: one problem per pair
         return new WindowEvaluation(evaluationSamples, profile, shortF, longD, result);

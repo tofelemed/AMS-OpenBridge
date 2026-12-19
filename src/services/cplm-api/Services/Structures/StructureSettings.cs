@@ -9,7 +9,9 @@
 //                {name, closedAt, openAt, available}, used instead of the A / B points, never together with them)
 //   OVERRIDE     selector (LOW or HIGH, stored upper case)
 //   FEEDFORWARD  none
-// CASCADE has no known settings: its parameters are stored and sent exactly as before. The checks themselves live in
+//   CASCADE      CHG-417 (R02 L2): linkBias (any number, slave SP unit), linkRateLimit (> 0, slave SP unit per second);
+//                CHG-415 (R02 18): cascadeLevels (whole number 2..6; above 2 = a multi-stage cascade, not supported yet)
+// A CASCADE without any of those keys is stored and sent exactly as before. The checks themselves live in
 // StructureSettingsReader (one reader for both the save check and the valid values, so the two can never disagree).
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -25,6 +27,9 @@ public static class StructureSettings
     public const string AClosedAt = "aClosedAt", AOpenAt = "aOpenAt", BClosedAt = "bClosedAt", BOpenAt = "bOpenAt", SplitDeadBand = "splitDeadBand";
     public const string AAvailable = "aAvailable", BAvailable = "bAvailable", VpBranch = "vpBranch", Branches = "branches";
     public const string Selector = "selector";
+    public const string LinkBias = "linkBias", LinkRateLimit = "linkRateLimit", CascadeLevels = "cascadeLevels";
+    /// <summary>CHG-415: the cascade levels a structure may declare (2 = an ordinary master / slave pair).</summary>
+    public const int MinCascadeLevels = 2, MaxCascadeLevels = 6;
 
     /// <summary>The keys of one valve of a <see cref="Branches"/> list, in the order the envelope writes them.</summary>
     public const string BranchName = "name", BranchClosedAt = "closedAt", BranchOpenAt = "openAt", BranchAvailable = "available";
@@ -39,6 +44,7 @@ public static class StructureSettings
         ["SPLIT_RANGE"] = new[] { AClosedAt, AOpenAt, BClosedAt, BOpenAt, SplitDeadBand, AAvailable, BAvailable, VpBranch, Branches },
         ["OVERRIDE"] = new[] { Selector },
         ["FEEDFORWARD"] = Array.Empty<string>(),
+        ["CASCADE"] = new[] { LinkBias, LinkRateLimit, CascadeLevels },
     };
 
     /// <summary>The split points of valves A and B: all four (or a valid <see cref="Branches"/> list) are needed before a
@@ -98,12 +104,12 @@ public static class StructureSettings
     /// <summary>
     /// CHG-358: the known settings of a Phase 5 structure that are present and valid, in contract order (numbers as numbers,
     /// words as upper-case strings, true / false as booleans, a branches list as a list of objects); null when there are
-    /// none, or for CASCADE and any other kind (the key is then not sent, so those envelopes stay byte-identical). An invalid
-    /// stored value is left out, never sent.
+    /// none, or for any other kind (the key is then not sent, so those envelopes stay byte-identical). CHG-417: a CASCADE's
+    /// link settings and levels are sent the same way. An invalid stored value is left out, never sent.
     /// </summary>
     public static Dictionary<string, object>? ForEnvelope(string kind, string? parametersJson)
     {
-        if (kind == StructureKinds.Cascade || !KnownKeys.TryGetValue(kind, out var keys) || keys.Length == 0) return null;
+        if (!KnownKeys.TryGetValue(kind, out var keys) || keys.Length == 0) return null;
         var values = Known(kind, parametersJson);
         if (values.Count == 0) return null;
         var result = new Dictionary<string, object>(StringComparer.Ordinal);

@@ -922,3 +922,52 @@ Tests (targeted, Docker Maven `-Dtest=<list>`, dotnet `--filter`):
 | Flink round 2 (`ResponseHealthGateTest` 6, `DeviceStateMachineTest` 14 incl. 2 review-fix tests, `H2DeviceStateTest` 7, `H2StateCompatibilityTest` 3, `R02TemporalHealthTest` 2, `R02InstrumentHealthTest` 7) | 39 run, 1 failure (T30 retained copy: strict copy-equality let an improving retained message through after expiry; the duplicate rule became "drop only what is never worse") |
 | Flink round 3 (failed class + classes using the state machine: `DeviceStateMachineTest`, `H2DeviceStateTest`, `H2StateCompatibilityTest`, `R02TemporalHealthTest`, `R02InstrumentHealthTest`) | 33 run, 0 failures |
 | cplm-api (`InstrumentFreshnessViewTests` 3, `PrmStateRuleTests` 9) | 12 passed |
+
+## R02 fixes - workstream E (CHG-415..419)
+
+The last engine round of SME review R02: the "not supported" marking for #42 (the calculation itself stays deferred),
+the "absent is not zero" leftovers, cascade link settings end to end, cleanups and the health mask in the time KPIs.
+Branch `feat/loop-types-r02e`. Loops without the new settings produce the same results as before.
+
+| CHG | Item | What changed |
+|---|---|---|
+| CHG-415 | L5 / #42 marking (R02 13, 18) | New loop class per loop: `measurementKind` (DIRECT default, VOTED_2OO3, MEDIAN_SELECTED, COMPENSATED) and `operationClass` (CONTINUOUS default, BATCH_RECIPE), stored in the new column `cpm.loop_registry.loop_class` (cpm-33), set by `PUT /api/v1/cpm/loops/{loopId}/loop-class`, carried in the structure envelope only when not the default. A CASCADE structure may declare `cascadeLevels` (2-6); above 2 = MULTI_STAGE_CASCADE on every member. The engine (`structure/SupportScope`) marks the checks that need the method NOT_SUPPORTED: a voted / median / compensated PV = G3 G4 G5 G6 G7 G8 G9 G11 G12 G13 G15; multi-stage cascade = G1 G3 G12 G13 G15; batch recipe = G1 G2 G2r G3 G12 G13 G15. Those gates are NOT_EVALUATED with `eligibility.<gate> = {status: NOT_SUPPORTED, reason: MEASUREMENT_KIND_NOT_SUPPORTED:<kind> / LOOP_CLASS_NOT_SUPPORTED:<class>}`, their metrics and scores are null, and G15 not supported gives the diagnosis `EXCLUDED_NOT_SUPPORTED` (no verdict, no episode, KPI "not assessable" with reason NOT_SUPPORTED). Applied in live, recalculation and on-demand evaluation alike |
+| CHG-416 | absent is not zero (R02 17.1) | G5/G6/G7/G9/G10/G11 count fields (`acf_*_count`, `fft_peak_bin`, `fft_max_bin`, `spectral_entropy_bin_count`, `cycle_samples`, `completed_cycles`, `valid_cycles`, `corner_score_*`, `valid_turning_angles`, `sat_limit_dwell_*`, `freeze_run_samples`, `pv_quantization_count`, `spike_count`) are null when their gate did not run. ShortFeature / LongDiag `fromJson` remember which metric keys were missing or null (`AbsentMetrics`), and the fused result publishes those null instead of the in-memory 0 |
+| CHG-417 | cascade link settings | Contract `settings.CASCADE` = `linkBias` (number), `linkRateLimit` (> 0), `cascadeLevels` (2-6), in both copies. cplm-api `StructureSettings` / `StructureSettingsReader` validate them; the envelope now carries CASCADE settings (before: never). The recalculation timeline now carries each structure's settings and the loop class too, like the live envelope (it carried none before, so Phase 5 settings were missing in recalculated windows) |
+| CHG-418 | cleanups | `structure/PositionerLag.java` (10 s, unused) removed; the one lag check is `BranchMap.outsideWithLag` (`vp_lag_tolerance_s`, default 3 s); PairMeasures javadoc fixed. Contract `member_signals.vp_b` text: the controller's own VP counts for the valve the `vpBranch` setting names. No static final constant changed |
+| CHG-419 | health mask in time KPIs | cplm-api `FleetKpiClassifier` (rule version 5): a window excluded for instrument health feeds no time-share KPI (auto / manual / normal-mode residence, saturation, cascade closed share). Every window holding masked PV time is already excluded as a whole by the engine, so this removes the masked time from the KPI time counts. The daily KPIs re-store themselves (rule version change) |
+
+SQL: `scripts/cpm-33-loop-class.sql` (+ rollback), `database/scripts/81_cplm_loop_class.sql`, `migration/schema/03-traverse_cplm.sql`.
+A column is needed because a voted / compensated PV is mostly a standalone loop with no structure to hold it, and the
+engineering JSON feeds the profile hash. Online, `ADD COLUMN IF NOT EXISTS`, no backfill.
+
+Not built in this round:
+
+- Per-sample subtraction of `pv_mask` inside the Short and Long jobs (auto / manual / normal-mode time, good-error time,
+  saturation dwell, observed time, travel). These jobs have no health stream; Fusion has only the window aggregates; doing it
+  only in the bounded paths would break live / recalculation parity. Today the whole window is excluded instead.
+- Short-feature KPI reads per loop (`Data/KpiSql.cs`) carry no health; they are not masked.
+- The System Response job still captures events on a declared voted-PV loop (G12 is marked NOT_SUPPORTED in the result);
+  follow-up: censor capture when `SupportScope.reasons(loopStructure)` is set.
+- `EvidenceReconstruction` does not apply SupportScope.
+- The recalculation timeline uses the structure's current settings and the loop's current class for every segment.
+
+UI (follow-up): edit the loop class (`GET/PUT /api/v1/cpm/loops/{loopId}/loop-class`, body
+`{"measurementKind": "...", "operationClass": "..."}`, the view returns DIRECT / CONTINUOUS when nothing is declared); add
+the CASCADE settings `linkBias`, `linkRateLimit`, `cascadeLevels` to the structure settings form; show `NOT_SUPPORTED`
+eligibility with its reason, the diagnosis `EXCLUDED_NOT_SUPPORTED`, and null metrics as "not calculated".
+
+Tests (targeted, Docker Maven `-Dtest=<list>`, dotnet `--filter`):
+
+| Run | Result |
+|---|---|
+| Flink run 1 (`R02WorkstreamETest` 8 new, `R02PairDynamicsTest` 8, `BranchMapTest` 5, `CplmLoopStructureParserTest` 8, `CplmLoopStructureSampleTest` 5, `RoleApplicabilityTest` 7, `ModeVocabularyContractTest` 4, `R02WorkstreamDFusionTest` 6, `CascadeFusionTest` 9, `Phase5FusionTest` 6, `OnDemandEvaluationTest` 4, `FusionWarmupCopyTest` 3, `GateArtifactsTest` 16, frozen digests `FusionStepTest` 2, `LongMarkCalculatorTest` 2, `ShortWindowParityTest` 4) | 97 run, 1 failure: the `FusionStepTest` digest (see below); `LongMarkCalculatorTest` and `ShortWindowParityTest` digests unchanged |
+| Flink run 2 (`FusionStepTest`, re-frozen) | 2 run, 0 failures |
+| cplm-api (`R02WorkstreamETests`, `StructurePhase5EnvelopeTests`, `MemberSignalRolesTests`, `StructureSettingsR02Tests`, `LoopTypesP4KpiTests`, `FleetKpiClassifierTests`, `StructureEnvelopeTests`, `RoleDefaultsTests`, `R02WorkstreamDTests`, `CascadePairEnvelopeTests`) | 162 passed |
+| cplm-api after the recalculation-timeline change (`R02WorkstreamETests`, `StructureTimelineTests`) | 20 passed |
+
+`FusionStepTest` digest: the base (workstreams A-D merged) already gave `9205c312...` (workstream D's expected change,
+not yet re-frozen); this branch gives `4b43c66a...`. The only difference this round adds: the G9 counts
+(`corner_score_raw`, `corner_score_qualified`, `valid_turning_angles`) in all 10 verdicts and the G7 counts
+(`cycle_samples`, `completed_cycles`, `valid_cycles`) in one verdict are now null; their gate was NOT_EVALUATED in each of
+those windows (checked on a dump of the 10 verdicts), so the old 0 meant "not counted".

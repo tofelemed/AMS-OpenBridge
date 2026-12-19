@@ -19,7 +19,8 @@ public static class StructureTimelineReader
     /// <summary>Every member of each structure ever confirmed that one of @ids (lower case) belongs to.</summary>
     internal const string StructuresSql = """
         SELECT s.structure_id AS StructureId, s.kind AS Kind, s.status AS Status, s.valid_from AS ValidFrom, s.valid_to AS ValidTo,
-               s.confirmed_at AS ConfirmedAt, s.retired_at AS RetiredAt, m.loop_id AS LoopId, m.role AS Role, m.output_drives AS OutputDrives
+               s.confirmed_at AS ConfirmedAt, s.retired_at AS RetiredAt, m.loop_id AS LoopId, m.role AS Role, m.output_drives AS OutputDrives,
+               s.parameters::text AS Parameters
         FROM cpm.control_structure s
         JOIN cpm.control_structure_member m ON m.structure_id = s.structure_id
         WHERE (s.status = 'CONFIRMED' OR (s.status = 'RETIRED' AND s.confirmed_at IS NOT NULL))
@@ -40,7 +41,7 @@ public static class StructureTimelineReader
     /// <summary>The registry facts of the listed loops: normal mode, and for a context loop what --loops-b64 carries (site and
     /// loop type as BackfillRecalcSql reads them) plus the declared acquisition grid.</summary>
     internal const string RegistrySql = """
-        SELECT loop_id AS LoopId, normal_mode AS NormalMode, COALESCE(site, '') AS Site, COALESCE(loop_type, '') AS LoopType,
+        SELECT loop_id AS LoopId, normal_mode AS NormalMode, loop_class::text AS LoopClass, COALESCE(site, '') AS Site, COALESCE(loop_type, '') AS LoopType,
                asset_id AS AssetId,
                CASE WHEN jsonb_typeof(acquisition->'grid_seconds') = 'number' THEN (acquisition->>'grid_seconds')::float8 END AS GridSeconds
         FROM cpm.loop_registry WHERE lower(loop_id) = ANY(@ids)
@@ -58,6 +59,7 @@ public static class StructureTimelineReader
         public string LoopId { get; set; } = "";
         public string Role { get; set; } = "";
         public string? OutputDrives { get; set; }
+        public string? Parameters { get; set; }
     }
 
     private sealed class PairRow
@@ -79,6 +81,7 @@ public static class StructureTimelineReader
     {
         public string LoopId { get; set; } = "";
         public string? NormalMode { get; set; }
+        public string? LoopClass { get; set; }
         public string Site { get; set; } = "";
         public string LoopType { get; set; } = "";
         public Guid? AssetId { get; set; }
@@ -109,7 +112,9 @@ public static class StructureTimelineReader
                 new { ids = listed.Select(l => l.ToLowerInvariant()).ToArray() }, cancellationToken: ct))).ToList();
             var modes = registry.GroupBy(r => r.LoopId, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First().NormalMode, StringComparer.OrdinalIgnoreCase);
-            var segments = StructureTimeline.Build(runLoops, fromMs, toMs, structures, members, modes, pairs);
+            var classes = registry.GroupBy(r => r.LoopId, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().LoopClass, StringComparer.OrdinalIgnoreCase);     // CHG-415
+            var segments = StructureTimeline.Build(runLoops, fromMs, toMs, structures, members, modes, pairs, classes);
             var context = StructureTimeline.ContextLoopIds(segments, runLoops)
                 .Select(id => registry.FirstOrDefault(r => string.Equals(r.LoopId, id, StringComparison.OrdinalIgnoreCase)) is { } r
                     ? new ContextLoop(r.LoopId, r.Site, r.LoopType, device(r.LoopId), r.GridSeconds is { } g ? (int)Math.Round(g) : null, r.AssetId)
@@ -137,7 +142,7 @@ public static class StructureTimelineReader
 
     private static (List<TimelineStructure>, List<TimelineMember>) Split(List<Row> rows) =>
         (rows.GroupBy(r => r.StructureId).Select(g => g.First())
-             .Select(r => new TimelineStructure(r.StructureId, r.Kind, r.Status, r.ValidFrom, r.ValidTo, r.ConfirmedAt, r.RetiredAt)).ToList(),
+             .Select(r => new TimelineStructure(r.StructureId, r.Kind, r.Status, r.ValidFrom, r.ValidTo, r.ConfirmedAt, r.RetiredAt, r.Parameters)).ToList(),
          rows.Select(r => new TimelineMember(r.StructureId, r.LoopId, r.Role, r.OutputDrives)).ToList());
 
     private static async Task<List<TimelinePairRecord>> PairRecordsAsync(NpgsqlConnection conn, Guid[] ids, long toMs, CancellationToken ct)

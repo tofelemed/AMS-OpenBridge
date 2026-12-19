@@ -4,7 +4,9 @@
 // the whole batch in one query) ONLY when such a record exists, so every envelope without one stays byte-identical.
 // CHG-358 (loop types Phase 5): a RATIO / SPLIT_RANGE / OVERRIDE / FEEDFORWARD membership gains "settings" (the structure's
 // valid known settings, StructureSettings.ForEnvelope) after "partners" ONLY when it has some; a CASCADE membership and every
-// loop without a Phase 5 membership stay byte-identical.
+// loop without a Phase 5 membership stay byte-identical. CHG-417 (R02 L2): a CASCADE membership gains "settings" (linkBias,
+// linkRateLimit, cascadeLevels) the same way, only when the structure declares a valid one.
+// CHG-415 (R02 13 / 18): the loop's declared measurement kind / operation class ride the value, only when not the default.
 using System.Globalization;
 using System.Text.Json;
 using Dapper;
@@ -76,8 +78,8 @@ public static class StructureEnvelope
             StringComparer.Ordinal);
     }
 
-    /// <summary>Pure (CHG-358): each RATIO / SPLIT_RANGE / OVERRIDE / FEEDFORWARD membership gets its structure's valid known
-    /// settings when it has some; a CASCADE membership and a structure without settings are unchanged.</summary>
+    /// <summary>Pure (CHG-358): each membership gets its structure's valid known settings when it has some (CHG-417: a CASCADE's
+    /// linkBias / linkRateLimit / cascadeLevels too); a structure without valid known settings is unchanged.</summary>
     public static Dictionary<string, List<Membership>> AttachSettings(Dictionary<string, List<Membership>> memberships,
         IReadOnlyDictionary<Guid, (string Kind, string? Parameters)> structures)
     {
@@ -86,7 +88,7 @@ public static class StructureEnvelope
             if (StructureSettings.ForEnvelope(s.Kind, s.Parameters) is { } known) settings[id] = known;
         if (settings.Count == 0) return memberships;
         return memberships.ToDictionary(e => e.Key,
-            e => e.Value.Select(m => m.Kind != CascadeKind && settings.TryGetValue(m.StructureId, out var k) ? m with { Settings = k } : m).ToList(),
+            e => e.Value.Select(m => settings.TryGetValue(m.StructureId, out var k) ? m with { Settings = k } : m).ToList(),
             StringComparer.Ordinal);
     }
 
@@ -141,7 +143,8 @@ public static class StructureEnvelope
     /// loop is in no active confirmed structure, so a loop that leaves one is told so. CHG-294: a CASCADE membership with a
     /// known speed ratio ends with "speedRatio" (after partners); without one the membership is exactly as before. CHG-358: a
     /// Phase 5 membership with known settings ends with "settings" (after partners); without them it is exactly as before.</summary>
-    public static string StructureJson(string? normalMode, IReadOnlyList<Membership>? memberships, string? requiredDutyJson = null)
+    public static string StructureJson(string? normalMode, IReadOnlyList<Membership>? memberships, string? requiredDutyJson = null,
+        string? loopClassJson = null)
     {
         var d = new Dictionary<string, object?>
         {
@@ -151,6 +154,10 @@ public static class StructureEnvelope
         // CHG-420 (R02 D10): the required duty only when declared, so every other loop's value is exactly as before
         if (RequiredDuties.View("", requiredDutyJson).Kind is not null)
             d["requiredDuty"] = System.Text.Json.Nodes.JsonNode.Parse(requiredDutyJson!);
+        // CHG-415 (R02 13 / 18): a declared measurement kind / operation class only when not the default (DIRECT / CONTINUOUS)
+        var (measurementKind, operationClass) = LoopClasses.Declared(loopClassJson);
+        if (measurementKind is not null) d[LoopClasses.MeasurementKindKey] = measurementKind;
+        if (operationClass is not null) d[LoopClasses.OperationClassKey] = operationClass;
         d["memberships"] = (memberships ?? Array.Empty<Membership>()).Select(MembershipJson).ToList();
         return JsonSerializer.Serialize(d);
     }
@@ -166,16 +173,16 @@ public static class StructureEnvelope
             ["validFrom"] = IsoUtc(m.ValidFrom),
             ["partners"] = m.Partners.Select(p => new Dictionary<string, string> { ["loopId"] = p.LoopId, ["role"] = p.Role }).ToList(),
         };
-        if (m.Settings is { Count: > 0 } s && m.Kind != CascadeKind) d["settings"] = s;            // CHG-358
+        if (m.Settings is { Count: > 0 } s) d["settings"] = s;            // CHG-358; CHG-417: a CASCADE's link settings too
         if (m.SpeedRatio is { } r && m.Kind == CascadeKind) d["speedRatio"] = r.ToJsonObject();   // CHG-294
         return d;
     }
 
     public static Dictionary<string, string> StructureParameter(string? normalMode, IReadOnlyList<Membership>? memberships,
-        string? requiredDutyJson = null) => new()
+        string? requiredDutyJson = null, string? loopClassJson = null) => new()
     {
         ["name"] = StructureAttribute,
-        ["value"] = StructureJson(normalMode, memberships, requiredDutyJson),
+        ["value"] = StructureJson(normalMode, memberships, requiredDutyJson, loopClassJson),
     };
 
     /// <summary>"2026-12-18T00:00:00Z": UTC, no trailing zero fractions.</summary>

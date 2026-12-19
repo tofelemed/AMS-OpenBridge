@@ -35,6 +35,14 @@ public class CplmLoopStructure implements Serializable {
     public String requiredDuty;
     /** CHG-420: the approved exception modes of an EXCEPT_MODES duty (CENTUM words); null otherwise. */
     public String[] dutyExceptModes;
+    /**
+     * CHG-415 (R02 13 / 18, item L5): the loop's declared PV measurement kind - VOTED_2OO3 / MEDIAN_SELECTED / COMPENSATED; null
+     * = DIRECT (one transmitter, the default) - and operation class - BATCH_RECIPE; null = CONTINUOUS. A declared value is not
+     * calculated in this release: the checks that depend on it are NOT_SUPPORTED ({@link com.ams.flink.cplm.structure.SupportScope}).
+     * POJO evolution: fields added after R02 D, older savepoints restore them null.
+     */
+    public String measurementKind;
+    public String operationClass;
     /** Confirmed structures whose period covers the publish time; never null (may be empty). */
     public Membership[] memberships = new Membership[0];
     /** The registry's typed links (repair B2); never null (may be empty). The untyped {@code peers} list stays on configuredPeers. */
@@ -43,9 +51,10 @@ public class CplmLoopStructure implements Serializable {
     public CplmLoopStructure() {
     }
 
-    /** No normal mode, no membership and no link: the same as no structure. */
+    /** No normal mode, no declared measurement kind or operation class, no membership and no link: the same as no structure. */
     public boolean isEmpty() {
-        return normalMode == null && (memberships == null || memberships.length == 0) && (links == null || links.length == 0);
+        return normalMode == null && measurementKind == null && operationClass == null
+                && (memberships == null || memberships.length == 0) && (links == null || links.length == 0);
     }
 
     /** One structure this loop belongs to. */
@@ -89,6 +98,11 @@ public class CplmLoopStructure implements Serializable {
          */
         public String speedRatioInnerModelState, speedRatioOuterModelState;
         public Double linkBias, linkRateLimit;
+        /**
+         * CHG-415 (R02 18): a CASCADE's declared number of levels ({@code settings.cascadeLevels}, 2..6); above 2 = a multi-stage
+         * cascade, whose pair checks are not supported yet. Null = not declared (an ordinary pair). POJO evolution as above.
+         */
+        public Integer cascadeLevels;
         /**
          * CHG-359 (loop types Phase 5): the structure's settings as cplm-api puts them on a RATIO / SPLIT_RANGE / OVERRIDE /
          * FEEDFORWARD membership ({@code settings}; contracts/loop-roles/v1.json {@code settings}): the ratio and the "very low

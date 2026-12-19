@@ -193,6 +193,23 @@ public sealed class CpmStructuresController : ControllerBase
             return Ok(v);
         });
 
+    /// <summary>CHG-415 (SME review R02 13 / 18): the loop's measurement kind and operation class (DIRECT / CONTINUOUS = not declared).</summary>
+    [HttpGet("loops/{loopId}/loop-class")]
+    [Authorize(Policy = "analytics.view")]
+    public Task<IActionResult> GetLoopClass(string loopId, CancellationToken ct) =>
+        Run(async () => await _store.GetLoopClassAsync(loopId, ct) is { } v ? Ok(v) : NotFound(Error("NOT_FOUND", $"Loop '{loopId}' is not registered.")));
+
+    [HttpPut("loops/{loopId}/loop-class")]
+    [Authorize(Policy = "cpm.manage")]
+    public Task<IActionResult> SetLoopClass(string loopId, [FromBody] LoopClassRequest? req, CancellationToken ct) =>
+        Run(async () =>
+        {
+            var v = await _store.SetLoopClassAsync(loopId, req, ct);
+            if (v is null) return NotFound(Error("NOT_FOUND", $"Loop '{loopId}' is not registered."));
+            _audit.Emit("CPM_LOOP_CLASS_SET", Actor(), "CpmLoop", v.LoopId, new { v.MeasurementKind, v.OperationClass });
+            return Ok(v);
+        });
+
     private void Audit(string eventType, StructureView s) =>
         _audit.Emit(eventType, Actor(), "CpmControlStructure", s.StructureId.ToString(),
             new { s.Kind, s.Name, s.Status, members = s.Members.Select(m => new { m.LoopId, m.Role, m.OutputDrives }) });

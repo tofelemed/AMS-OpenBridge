@@ -149,7 +149,7 @@ public sealed class LoopTypesP4KpiTests
     }
 
     [Fact]
-    public void The_rule_version_is_4() => FleetKpiClassifier.RuleVersion.Should().Be(4);   // CHG-420
+    public void The_rule_version_is_5() => FleetKpiClassifier.RuleVersion.Should().Be(5);   // CHG-420 (4), CHG-419 (5)
 
     // ---------------------------------------------------------------- CHG-342
     [Fact]

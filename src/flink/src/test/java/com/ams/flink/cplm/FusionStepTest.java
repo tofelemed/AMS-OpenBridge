@@ -43,8 +43,11 @@ public class FusionStepTest {
     private static final long GRID_MS = 120_000L;
     private static final long T0 = Instant.parse("2026-11-20T00:00:00Z").toEpochMilli();
     private static final List<String> FUSED = Arrays.asList("12h", "24h");     // the operator's default kinds
-    /** Final review C (M2): the digest of the operator's verdicts over {@link #scenario()} (see FrozenOutput). */
-    private static final String FUSION_OUTPUT_SHA256 = "25f23764f2650a6933c5696ab682221bcde8ab908cb4aef0dd2181be72c796b9";
+    /** Final review C (M2): the digest of the operator's verdicts over {@link #scenario()} (see FrozenOutput). R02 re-freeze: workstream D
+     *  (eligibility map, null metrics, disjoint persistence) gave 9205c312...; workstream E (CHG-416) then publishes the G9 counts
+     *  (corner_score_raw / _qualified, valid_turning_angles) of all 10 verdicts and the G7 counts of verdict 3 null - their gate
+     *  was NOT_EVALUATED, so the old 0 meant "not counted". */
+    private static final String FUSION_OUTPUT_SHA256 = "4b43c66a674e6ff11a6437e98d9a361333847b56603cc67b3780c1182435d172";
 
     private static CplmLoopDynamicsProfile fic() {
         return CplmLoopDynamicsProfile.forClass(CplmLoopDynamicsProfile.LoopClass.FIC);
