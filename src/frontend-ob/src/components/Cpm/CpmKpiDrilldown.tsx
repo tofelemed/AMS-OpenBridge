@@ -7,7 +7,7 @@
  * number's ?. The URL is the whole selection (shareable); the KPI, reason and range dropdowns rewrite it.
  * CHG-155 (owner review): the number and its share read on one baseline; no change since 24 h ago, no "matches" pill.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import { ObiChevronLeftGoogle } from '@oicl/openbridge-webcomponents-react/icons/icon-chevron-left-google';
@@ -25,6 +25,8 @@ import { KPI_WHY } from './kpi/kpiProof';
 import { KPI_META, kpiIconTone } from './kpi/kpiMeta';
 import { KpiCalculation } from './kpi/KpiCalculation';
 import { KpiRowsTable } from './kpi/KpiRowsTable';
+import { useStructures } from '../../hooks/useLoopTypes';
+import { membershipsOf, typedMembershipOf } from '../../hooks/useLoopRelations';
 import { useStickyOffset } from './context/LoopContextBar';
 import WindowKindToggle from './explorer/summary/WindowKindToggle';
 import { WINDOW_KINDS, useWindowKind } from './useWindowKind';
@@ -57,6 +59,9 @@ export const CpmKpiDrilldown: React.FC = () => {
   const [page, setPage] = useState(0);
   const [search, setSearch] = useState('');
   const kpis = useFleetKpis(kscope);
+  // CHG-387: each row's ratio / split range / override / feedforward membership, from the ONE shared structure list
+  const structures = useStructures();
+  const typedOf = useCallback((loopId: string) => typedMembershipOf(membershipsOf(structures.data, loopId)), [structures.data]);
   const list = useFleetKpiLoops({ kpi, reason, q: search.trim() || undefined, page: page + 1, pageSize: PAGE, asOf: day, ...kscope });
   // CHG-102: the trend range (?range= days; 14 by default) — up to the 3 years the daily KPI table keeps
   const rangeDays = KPI_TREND_RANGES.find(r => String(r.days) === params.get('range'))?.days ?? 14;
@@ -180,7 +185,7 @@ export const CpmKpiDrilldown: React.FC = () => {
         )}
         {list.data && list.data.rows.length > 0 && (
           <>
-            <KpiRowsTable rows={list.data.rows} kpi={kpi} />
+            <KpiRowsTable rows={list.data.rows} kpi={kpi} typedOf={typedOf} />
             <ListPager page={page} pageSize={PAGE} total={list.data.matched}
               pageCount={Math.max(1, Math.ceil(list.data.matched / PAGE))} onPageChange={setPage}
               note={search ? `${list.data.matched} of ${list.data.total} match the search` : undefined} />

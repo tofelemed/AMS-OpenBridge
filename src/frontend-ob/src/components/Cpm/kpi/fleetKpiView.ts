@@ -51,6 +51,8 @@ const REASON: Record<string, string> = {
   BYPASSED: 'bypassed (master drives the valve)',
   NOT_CONTROLLING: 'not controlling',
   COUNTED_ON_PARTNER: 'counted on the partner loop',
+  // CHG-387 (Phase 5): an override candidate not selected - not judged, never a fault
+  NOT_SELECTED: 'not selected (judged while selected)',
 };
 
 export const reasonLabel = (r: string | null | undefined): string => (r ? REASON[r] ?? r.toLowerCase().replace(/_/g, ' ') : '');

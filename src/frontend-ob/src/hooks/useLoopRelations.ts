@@ -53,13 +53,18 @@ export function membershipsOf(structures: ControlStructure[] | undefined, loopId
   return out.sort((a, b) => Number(a.waiting) - Number(b.waiting) || Number(b.kind === 'CASCADE') - Number(a.kind === 'CASCADE'));
 }
 
-/** The loop's memberships and its confirmed cascade (the only kind the engine judges as a pair in this release). */
+/** The loop's first confirmed ratio / split range / override / feedforward membership (CHG-384, Phase 5), or null. */
+export const typedMembershipOf = (all: LoopMembership[]): LoopMembership | null =>
+  all.find(m => m.kind !== 'CASCADE' && !m.waiting) ?? null;
+
+/** The loop's memberships, its confirmed cascade (judged as a pair) and (CHG-384) its first confirmed Phase 5 membership. */
 export function useLoopMembership(loopId: string | null | undefined) {
   const q = useStructures();
   return useMemo(() => {
     const all = membershipsOf(q.data, loopId);
     const cascade = all.find(m => m.kind === 'CASCADE' && !m.waiting) ?? null;
-    return { memberships: all, cascade, partnerId: cascade?.partners[0]?.loopId ?? null, isLoading: q.isLoading, isError: q.isError };
+    const typed = typedMembershipOf(all);
+    return { memberships: all, cascade, typed, partnerId: cascade?.partners[0]?.loopId ?? null, isLoading: q.isLoading, isError: q.isError };
   }, [q.data, q.isLoading, q.isError, loopId]);
 }
 

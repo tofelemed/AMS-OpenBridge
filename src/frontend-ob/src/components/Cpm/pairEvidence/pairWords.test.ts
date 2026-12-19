@@ -1,7 +1,35 @@
 // CHG-335 / CHG-336 (loop types Phase 6B round 1): which words the evidence pages say for a cascade member.
 import { describe, expect, it } from 'vitest';
 import type { CpmCascade } from '../../../api/cpm/looptypes';
-import { instrumentCausesOf, pairCauseOf, roleCheckOf, shareList, sharesText } from './pairWords';
+import { instrumentCausesOf, pairCauseOf, roleCheckOf, roleContextOf, shareList, sharesText } from './pairWords';
+
+describe('roleCheckOf, Phase 5 members (CHG-388)', () => {
+  it('words the Phase 5 masks from the family reasons, with their own help', () => {
+    const sel = roleCheckOf('G5', 'NOT_APPLICABLE', { disqualifiers: ['oscillation:ROLE_MASK_NOT_SELECTED'], role: 'CANDIDATE', kind: 'OVERRIDE' });
+    expect(sel).toMatchObject({ code: 'ROLE_MASK_NOT_SELECTED', word: 'Not checked: not selected long enough' });
+    expect(sel?.help).toMatch(/not a fault/);
+    expect(roleCheckOf('G7', 'NOT_APPLICABLE', { disqualifiers: ['stiction:SPLIT_RANGE_BOTH_SIDES'], role: 'MASTER', kind: 'SPLIT_RANGE' })?.word)
+      .toBe('Not checked: both valves worked in the window');
+    expect(roleCheckOf('G8', 'NOT_APPLICABLE', { disqualifiers: ['geometry:ROLE_MASK_FF_MOVING'], role: 'SLAVE', kind: 'FEEDFORWARD' })?.word)
+      .toBe('Not checked: the feedforward moved');
+  });
+  it('a ratio loop\'s set point check is not applicable for its role; an override candidate\'s limits are masked', () => {
+    const g2 = roleCheckOf('G2', 'NOT_APPLICABLE', { role: 'RATIO_SLAVE', kind: 'RATIO' });
+    expect(g2?.code).toBe('NOT_APPLICABLE_FOR_ROLE');
+    expect(g2?.help).toMatch(/ratio/);
+    expect(roleCheckOf('G10', 'NOT_APPLICABLE', { role: 'CANDIDATE', kind: 'OVERRIDE' })?.code).toBe('ROLE_MASK_NOT_SELECTED');
+  });
+  it('a split-range controller (role MASTER) is never read as a cascade master', () => {
+    expect(roleCheckOf('G14', 'NOT_APPLICABLE', { role: 'MASTER', kind: 'SPLIT_RANGE' })).toBeNull();
+    expect(roleCheckOf('G3', 'NOT_APPLICABLE', { role: 'MASTER', kind: 'SPLIT_RANGE' })).toBeNull();
+    expect(roleCheckOf('G14', 'NOT_APPLICABLE', { role: 'MASTER', kind: 'CASCADE' })?.code).toBe('NOT_APPLICABLE_FOR_ROLE');
+  });
+  it('roleContextOf takes the cascade first, then the Phase 5 membership', () => {
+    expect(roleContextOf({ cascade: { role: 'SLAVE' }, typed: { role: 'MASTER', kind: 'SPLIT_RANGE' } })).toEqual({ role: 'SLAVE', kind: 'CASCADE' });
+    expect(roleContextOf({ cascade: null, typed: { role: 'CANDIDATE', kind: 'OVERRIDE' } })).toEqual({ role: 'CANDIDATE', kind: 'OVERRIDE' });
+    expect(roleContextOf({})).toEqual({ role: null, kind: null });
+  });
+});
 
 describe('roleCheckOf', () => {
   it('says nothing for a check that ran, or one not applicable for another reason', () => {

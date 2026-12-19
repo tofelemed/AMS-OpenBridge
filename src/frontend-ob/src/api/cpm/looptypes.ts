@@ -270,3 +270,106 @@ export interface EventPair {
   /** CAUSE: the episode is on this loop (the problem is counted here); AFFECTED: the list was filtered by an affected loop. */
   thisLoopRole?: 'CAUSE' | 'AFFECTED' | string | null;
 }
+
+// ── Phase 5 kinds: the engine's `structure` object (CHG-384, loop types Phase 6B round 2b) ─────────────────────────
+
+/** One valve of a split range (Flink structure/SplitRangeRules). */
+export interface CpmSplitValve {
+  valve: 'A' | 'B' | string;
+  /** OWN_VP (the controller's VP), VP_B (its valve-B signal) or MEMBER_LOOP (a VALVE_A / VALVE_B loop's PV). */
+  position_source?: string | null;
+  active_share?: number | null;
+  mismatch_share?: number | null;
+  saturated_share?: number | null;
+  closed_by_other_side_share?: number | null;
+  travel_pp?: number | null;
+  /** NO_VP, NOT_RESOLVABLE, STUCK, VP_NOT_FOLLOWING, VP_FOLLOWS. */
+  state?: string | null;
+}
+
+/**
+ * The `structure` object the engine writes on a long / gate result of a RATIO / SPLIT_RANGE / OVERRIDE / FEEDFORWARD member
+ * (method structure-type/v1, design loop-types-phase5-design.md 5.1; snake case; absent outside these structures). NaN
+ * measures arrive as null. NOTE: a cplm-api gate read carries it only once it passes `structure` through (as it does `cascade`).
+ */
+export interface CpmStructureResult {
+  method_id?: string;
+  kind?: 'RATIO' | 'SPLIT_RANGE' | 'OVERRIDE' | 'FEEDFORWARD' | string;
+  structure_id?: string | null;
+  role?: string | null;
+  partner_loop_ids?: string[] | null;
+  samples?: number | null;
+  /** OK, PARTIAL, MISSING, NOT_CONFIGURED; the rules act only on OK / PARTIAL. */
+  signal_state?: 'OK' | 'PARTIAL' | 'MISSING' | 'NOT_CONFIGURED' | string | null;
+  signal_share?: number | null;
+  own_judged_share?: number | null;
+  own_exclusion?: string | null;
+  flags?: string[] | null;
+  finding?: string | null;
+  finding_valve?: 'A' | 'B' | string | null;
+  /** WILD_FLOW_OR_RATIO_MISSING, SPLIT_POINTS_MISSING, FEEDFORWARD_SIGNAL_MISSING, SELECTED:<loop>, ... */
+  reason?: string | null;
+  // split range
+  side_a_share?: number | null;
+  side_b_share?: number | null;
+  at_split_share?: number | null;
+  crossings_per_hour?: number | null;
+  dominant_side?: 'A' | 'B' | string | null;
+  valves?: CpmSplitValve[] | null;
+  // ratio
+  wild_flow_source?: string | null;
+  ratio_source?: string | null;
+  ratio_setting?: number | null;
+  low_wild_flow_limit?: number | null;
+  low_wild_flow_share?: number | null;
+  active_share?: number | null;
+  ratio_error_median_pct?: number | null;
+  ratio_error_outside_share?: number | null;
+  ratio_error_state?: string | null;
+  ratio_link_mismatch_share?: number | null;
+  ratio_link_state?: string | null;
+  follow_outside_share?: number | null;
+  follow_state?: string | null;
+  sp_quiet_share?: number | null;
+  own_masked_samples?: number | null;
+  own_masked_good_error_pct?: number | null;
+  // override
+  selected_share?: number | null;
+  not_selected_share?: number | null;
+  selected_unknown_share?: number | null;
+  selector?: string | null;
+  // feedforward
+  ff_on_share?: number | null;
+  ff_quiet_share?: number | null;
+  ff_explained_share?: number | null;
+  feedback_effort_factor?: number | null;
+}
+
+/** The `structure` stamp on a Phase 5 member's System Response event (Flink response/cascade/TypeStamp, structure-response/v1). */
+export interface CpmResponseStructure {
+  method_id?: string;
+  structure_id?: string | null;
+  kind?: string | null;
+  role?: string | null;
+  /** CONTROLLER_OUTPUT (split range with split points) or OWN_OUTPUT. */
+  input?: string | null;
+  own_mode_at_start?: string | null;
+  own_mode_at_end?: string | null;
+  samples?: number | null;
+  /** ratio slave: INNER, REMOTE / LOCAL. */
+  model?: string | null;
+  reference?: string | null;
+  /** split range: the event's side (A / B, null across the split), its own model key and the points used. */
+  side?: 'A' | 'B' | string | null;
+  holdout_key?: string | null;
+  split_points?: { a_closed_at?: number; a_open_at?: number; b_closed_at?: number; b_open_at?: number; dead_band?: number } | null;
+  /** override: the selector and the selected share of the event. */
+  selector?: string | null;
+  selected_share?: number | null;
+  /** feedforward: whether the feedforward part moved more than the band during the event. */
+  ff_band_pp?: number | null;
+  ff_moved?: boolean | null;
+  ff_range_pp?: number | null;
+  /** SPLIT_POINTS_MISSING, SELECTED_SIGNAL_MISSING, FEEDFORWARD_SIGNAL_MISSING. */
+  reason?: string | null;
+}

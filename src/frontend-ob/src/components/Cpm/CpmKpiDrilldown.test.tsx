@@ -12,6 +12,7 @@ vi.mock('@oicl/openbridge-webcomponents-react/components/button/button', () => (
 vi.mock('./kpi/KpiTrendChart', () => ({ KpiTrendChart: () => <p>chart</p> }));
 vi.mock('./kpi/KpiRowsTable', () => ({ KpiRowsTable: () => <p>rows</p> }));
 vi.mock('./plantScope', () => ({ useCpmScope: () => ({ params: {}, active: false }) }));
+vi.mock('../../hooks/useLoopTypes', () => ({ useStructures: () => ({ data: [] }) }));   // CHG-387: the shared structure list
 vi.mock('./kpi/useFleetKpis', () => ({ useFleetKpis: vi.fn(), useFleetKpiLoops: vi.fn(), useFleetKpiTrend: vi.fn() }));
 
 const figure = (key: string, count = 165) => ({

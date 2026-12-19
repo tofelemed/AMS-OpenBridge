@@ -6,6 +6,8 @@ import { SIGNAL_ROLES } from '../../plantLocation';
 import { applicabilitySummary } from '../../optionalInputs';
 import { isExplicit, type ModelForm } from './ClassificationStep';
 import type { WizardState } from './wizardForm';
+import { MEMBER_SIGNAL_ROLES } from '../../../../api/cpm/structures';
+import { memberSignalWord } from '../../looptypes/structureTypeWords';
 
 export interface SettingChange { key: string; label: string; before: string; after: string; effect: string }
 
@@ -32,6 +34,7 @@ const EFFECT = {
   pvRange: 'Error as % of PV span and the good-error band (G3) use the new range from the next window.',
   opRange: 'Saturation (G10) and operating-region limits use the new OP range from the next window.',
   vp: 'Changes whether a valve cause can be confirmed from position feedback (G14) and whether a missing VP is flagged.',
+  memberSignal: 'The structure’s checks use the new signal once the loop’s evidence is published again.',
   peers: 'Changes whether peer interaction (G13) is evaluated for this loop.',
   monitoringOff: 'No new results are produced after saving; stored history stays.',
   monitoringOn: 'Results start again from the next complete window.',
@@ -57,6 +60,9 @@ export function diffSettings(before: WizardState, after: WizardState): SettingCh
   push('criticality', 'Criticality', before.criticality, after.criticality, EFFECT.criticality);
   push('thresholdProfileId', 'Gate profile', t(before.thresholdProfileId) || 'default', t(after.thresholdProfileId) || 'default', EFFECT.profile);
   for (const role of SIGNAL_ROLES) push(role, ROLE_LABEL[role], t(before[role]), t(after[role]), EFFECT.path);
+  // CHG-383 (loop types Phase 5): the structure signals (wild flow, valve B position, selected, feedforward, ...)
+  for (const role of MEMBER_SIGNAL_ROLES)
+    push(`member-${role}`, memberSignalWord(role), t(before.memberSignals?.[role] ?? ''), t(after.memberSignals?.[role] ?? ''), EFFECT.memberSignal);
   push('pvRange', 'PV range', rangeText(before.pvMin, before.pvMax, before.pvUnit), rangeText(after.pvMin, after.pvMax, after.pvUnit), EFFECT.pvRange);
   push('opRange', 'OP range', rangeText(before.opMin, before.opMax), rangeText(after.opMin, after.opMax), EFFECT.opRange);
   const vp = (f: WizardState) => applicabilitySummary(f.vpApplicability, '').split(' · ')[0];

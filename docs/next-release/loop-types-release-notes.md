@@ -460,6 +460,75 @@ Phase 5 types (ratio / split range / override / feedforward) are not in this rou
 - The device-health card's list is a sub-page of Instruments: its back link goes to Instruments (browser Back returns to
   the Overview).
 
+## Phase 6B round 2b: Phase 5 loop types in the UI (CHG-380..389)
+
+Plan sections 5.1 / 5.2 for ratio, split range, override and feedforward, on the Phase 5 APIs (branch `feat/loop-types-p5`,
+CHG-357/358: readiness, member signals, structure settings, the engine's `structure` object). Built on
+`feat/loop-types-6b2b` without Phase 5 merged in: **frontend only** (ams-frontend). No side drawers; existing pages only gained
+items; nothing moved or was removed; every filter stays. Cascade screens and requests are unchanged (their tests pass as before).
+
+**Images: ams-frontend only.** It needs a cplm-api with Phase 5 (CHG-357/358) for readiness, member signals and settings; an
+older cplm-api answers 404 there and the screens show the readiness as not available (the forms still save).
+**Backend ask (not built here, frontend-only rule):** the gate reads must pass the stored `structure` object through, as they do
+`cascade` (`GateMatrixCascade.AddTo`, 3 lines; patch kept beside the seed script). Without it the parts marked (S) below stay
+hidden; the membership-driven parts work today. System Response needs nothing (the event result is passed through whole).
+
+| CHG | Where | What changed |
+|---|---|---|
+| CHG-380 | (shared) | Clients and hooks: `GET structures/{id}/readiness`, `POST structures/readiness` (a draft, nothing saved), `GET structures/member-signals`; `parameters` (structure settings) on the structure request; readiness keys sit under the structures key, so every structure change refreshes them |
+| CHG-381 | Add / Change structure dialog, loop form Structure tab | All five kinds with their members: ratio loop + optional wild flow loop; split-range **Controller** + optional valve A / valve B loops (the controller or both valve loops); two or more competing loops ("+ Add competing loop"); corrected loop + optional feedforward input loop. A settings block per kind (ratio and very low wild flow; four split points and the band at the split; which output the selector takes), checked as cplm-api checks them, only filled keys sent. Live readiness under the fields ("Ready to confirm" / "! Not ready to confirm", one line per item, optional items muted). Admin: "Save" when ready, "Save as waiting" (with "Not ready: N missing") when not; Engineer: "Send for confirmation". The "confirmed in a later version" wording is gone |
+| CHG-382 | Structure page, Structures list | Structure page: a "Ready to confirm" section ("Signals and settings" once confirmed) - each met item says where its value comes from, each missing item its sentence and "Open <loop> signals" (the loop's Edit loop on Signals); a "Settings" section; Confirm disabled with "Not ready: N missing" (a 409 still shows cplm-api's sentence). Structures list: under the status of a waiting ratio / split range / override / feedforward row, "Ready" or "! N missing" with the sentences in the tooltip |
+| CHG-383 | Loop form Signals tab, Review | A "Structure signals" part when the loop is in a Phase 5 structure (or one is drafted): the extra signals of its role (ratio loop: wild flow, ratio set point; split controller: valve B position; competing loop: selected; corrected loop: feedforward part, feedforward on / off), each a path field ("Not mapped", "+ add as …", "Needed unless …" with its ?). Saved as the tags `WILD_FLOW`, `RATIO_SP`, `VP_B`, `SEL`, `FF`, `FF_ON`; an edit always sends stored ones back (before, an edit would have dropped them). Changes and All settings list them |
+| CHG-384 | Loop header, shared | Badge and partner links for every kind (tested per kind); a state chip from the newest 12 h result (S): "Selected 82 %", "Valve B: stuck", "Ratio error high", "Feedforward 42 % of the output"; "Not selected" is muted, never a fault. Words for every Phase 5 code in one file (`looptypes/structureTypeWords.ts`) |
+| CHG-385 | Loop Explorer · Relationships | A block named by its kind for a confirmed Phase 5 member: every member with role and normal mode (each opens its own Relationships); the newest figures (S): ratio sources, ratio error, set point link, very-low-wild-flow share; split time per side, crossings per hour, one line per valve; selected share and selector; feedforward share of the output, quiet share, effort factor |
+| CHG-386 | Performance | Role filter gains Ratio loop / Split-range controller / Competing loop (override) / Corrected loop (feedforward) (`?role=ratio|split|override|ff`), each listed only when a loop in the list has it, with counts. Wild flow, valve and feedforward input loops stay under Single loop (the engine judges them on their own); their line under the name still names the role |
+| CHG-387 | KPI drill-down, words everywhere | KPI lists: a Structure column when a row is a Phase 5 member (kind · role, the other loops as links, the state chip from a row `structure` key when sent); membership from the one structure list. `EXCLUDED_NOT_SELECTED` reads "Not selected: judged while selected" everywhere (fleet reason "not selected (judged while selected)"), never a fault. `SELECTED:<loop>`, the valve flags, the Phase 5 masks and the missing-signal reasons in words. Loop Events: episodes carry no flags and Phase 5 adds no pair cause code (CauseRules changed only cascade rules, CHG-275), so the diagnosis words are the change |
+| CHG-388 | Workbench, Window Inspector | "Not applicable for this role" for Phase 5 roles with the kind's reason (a ratio loop's set point checks, an override candidate's limits / error); masks "Not checked: not selected long enough", "Not checked: the feedforward moved", "Not checked: both valves worked in the window"; a split-range controller (role MASTER) is no longer read as a cascade master. Window Inspector: the window's figures block (S) |
+| CHG-389 | System Response | A block under an event's result from its `structure` stamp: kind and role, model and input, valve side (each side has its own model; split points in the tooltip), selected share and selector, feedforward moved or steady with its range, missing-signal words, mode at start -> end. Censor reasons "Crossed the split point", "At the split point", "Not selected", "The feedforward moved" wherever the cascade ones are worded |
+
+### Files (round 2b)
+
+| Area | Files (under `src/frontend-ob/src/`) |
+|---|---|
+| Shared | `api/cpm/structures.ts`, `api/cpm/looptypes.ts` (`CpmStructureResult`, `CpmResponseStructure`), `api/cpm/gates.ts`, `api/cpm/fleetKpis.ts`, `hooks/useLoopTypes.ts`, `hooks/useLoopRelations.ts` (`typed` membership), `components/Cpm/looptypes/structureTypeWords.ts` (new), `StructureParts.tsx` (new), `structureFigures.ts` (new), `LoopStructureHeader.tsx`, `looptypes6b.css`, `components/Cpm/vocabulary.ts` |
+| Registry | `registry/structures/structureDraft.ts`, `structureSettings.ts` (new), `StructureFields.tsx`, `StructureSettingsFields.tsx` (new), `ReadinessList.tsx` (new), `useDraftReadinessOf.ts` (new), `StructureFormDialog.tsx`, `StructurePage.tsx`, `StructuresTab.tsx`, `structureWords.ts`, `structureCsv.ts`, `StructureImportDialog.tsx`, `registry/looptypes/looptypes.css`; `registry/wizard/StructureTab.tsx`, `useLoopTypesEdit.ts`, `SavedStructureNote.tsx`, `memberSignals.ts` (new), `StructureSignalsPart.tsx` (new), `SignalsTab.tsx`, `wizardForm.ts`, `changeSummary.ts`, `ReviewStep.tsx`, `components/Cpm/AddLoopWizard.tsx` |
+| Pages | `explorer/pair/PairView.tsx`; `performance/perfLoopTypes.ts`, `PerfLoopTypeParts.tsx`, `usePerfLoopTypes.ts`; `kpi/KpiStructureCell.tsx` (new), `KpiRowsTable.tsx`, `fleetKpiView.ts`, `CpmKpiDrilldown.tsx`; `pairEvidence/pairWords.ts`, `PairParts.tsx`, `WindowPairFacts.tsx`, `evidence/GateEvidenceWorkspace.tsx`; `response/cascade/StructureEventBlock.tsx` (new), `cascadeResponseWords.ts`, `response/EventPanes.tsx` |
+
+### Behaviour to record in prod_decision.md (round 2b)
+
+| Item | Decision |
+|---|---|
+| Confirming a Phase 5 structure | readiness decides (cplm-api CHG-357): the screen shows what is missing in cplm-api's own sentences; an Admin's not-ready structure is saved as waiting |
+| Member signals | declared per loop on the Signals tab as optional tags; never required; an edit keeps them |
+| Override "not selected" | never a fault, never "Excluded" in words: "Not selected: judged while selected" (counted as not judged) |
+| Performance roles | only the judged role of each kind has its own filter; wild flow / valve / feedforward input loops count as single loops |
+
+### Tests (round 2b), 19 Dec 2026
+
+- vitest on the touched areas (registry, LoopRegistry, looptypes, kpi, CpmKpiDrilldown, performance, CpmPerformance,
+  pairEvidence, explorer, response, evidence, events, vocabulary, GateMatrix): 166 files, 1188 / 1188 pass. New test files:
+  `structurePhase5.test.ts` 8, `StructureFormDialog.test.tsx` 2, `LoopFormPhase5.test.tsx` 3, `structureParts.test.tsx` 8,
+  `KpiStructureCell.test.tsx` 3, `StructureEventBlock.test.tsx` 4; extended: StructuresPages, structureLogic, wizardForm,
+  AddLoopWizard / LoopFormStructure / LoopRegistry mocks, perfLoopTypes, PairView, pairWords, WindowPairFacts, CpmKpiDrilldown.
+  Phase 5 responses are mocked from the p5 DTO shapes (readiness, member-signals, `structure` objects of design 5.1).
+- `tsc --noEmit` clean; eslint `--max-warnings 0` on the 65 changed or new ts/tsx files clean; `npm run build` passes.
+- **No browser round yet** (the lab cplm-api has no Phase 5). Seed for it (marker `seed6b2b`, SQL with its unseed, not run):
+  member-signal tags on LT_FIC10403 / LT_FIC10601 / LT_TIC10501, gate rows with `structure` objects for the five Phase 5 LT_
+  loops, four System Response events with the stamp. Run after the merge and the lab rebuild; apply the gate pass-through first.
+
+### Limits (round 2b)
+
+- Readiness on the Structures list: cplm-api has no list read of readiness, so one cached `GET structures/{id}/readiness` per
+  waiting Phase 5 row of the shown page (at most 25). Backend ask: readiness on the list read.
+- The form takes one wild flow loop and one feedforward input loop (cplm-api allows more); a stored structure with two loops in
+  one of those roles opens Change with an empty form. The CSV import stays two loops per row (split-range rows read controller,
+  valve A); valve B, a third competing loop and the settings are added with Change.
+- Readiness in the loop form is asked only for a registered loop (a new loop is not in the registry yet).
+- Not built: per-side labels on System Response Models (the models list has no side key); Phase 5 measures in Calculations
+  (pair measures stay cascade-only); a split valve finding naming the valve on a Loop Events episode (episodes carry no flags).
+  Performance's Result filter keeps EXCLUDED_NOT_SELECTED in the "Excluded" band (the band word is shared by every loop).
+- A loop that is both a cascade member and a Phase 5 member shows both blocks.
+
 ## Phase 3: System Response for cascades (CHG-290..296)
 
 Design: [loop-types-phase3-design.md](loop-types-phase3-design.md). Images: Flink jar, cplm-api. SQL: `76_cplm_cascade_response.sql`

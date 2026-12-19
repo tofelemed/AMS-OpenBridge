@@ -35,6 +35,27 @@ describe('perfLoopTypes', () => {
     expect(matchesRole(t.get('TIC-1'), 'single')).toBe(false);
   });
 
+  it('CHG-386: gives the judged Phase 5 roles their own filter values; other members stay single loops with their role named', () => {
+    const typed = (kind: string, members: Array<[string, string]>) => ({
+      structureId: kind, kind, status: 'CONFIRMED', validFrom: '2026-12-01T00:00:00Z', validTo: null,
+      members: members.map(([loopId, role]) => ({ loopId, role })),
+    }) as unknown as ControlStructure;
+    const rows = ['R1', 'W1', 'S1', 'VB', 'O1', 'O2', 'F1', 'FI'].map(id => row(id, 'NO_CALL'));
+    const t = perfLoopTypes(rows, [
+      typed('RATIO', [['R1', 'RATIO_SLAVE'], ['W1', 'WILD_FLOW']]),
+      typed('SPLIT_RANGE', [['S1', 'MASTER'], ['VB', 'VALVE_B']]),
+      typed('OVERRIDE', [['O1', 'CANDIDATE'], ['O2', 'CANDIDATE']]),
+      typed('FEEDFORWARD', [['F1', 'SLAVE'], ['FI', 'FF_INPUT']]),
+    ], NOW);
+    expect(rows.map(r => t.get(r.loopId)?.role)).toEqual(['ratio', 'single', 'split', 'single', 'override', 'override', 'ff', 'single']);
+    expect(roleCounts(rows, t)).toEqual({ single: 3, master: 0, slave: 0, ratio: 1, split: 1, override: 2, ff: 1 });
+    expect(matchesRole(t.get('O1'), 'override')).toBe(true);
+    expect(loopTypeLine(t.get('S1'))?.text).toBe('Controller');
+    expect(loopTypeLine(t.get('W1'))?.text).toBe('Wild flow');
+    expect(loopTypeLine(t.get('R1'))?.title).toBe('Ratio loop, with W1.');
+    expect(parseRoleFilter('ff')).toBe('ff');
+  });
+
   it('marks a loop counted on its partner, from the diagnosis or the cascade, naming the partner and its own finding', () => {
     const rows = [
       row('FIC-2', 'EXCLUDED_COUNTED_ON_PARTNER', { cascade: { counted_on_loop_id: 'TIC-1', own_diagnosis: 'SUSPECTED_OSCILLATION' } }),
@@ -66,9 +87,9 @@ describe('perfLoopTypes', () => {
   it('counts the roles and reads the filter from the address', () => {
     const rows = [row('TIC-1', 'NO_CALL'), row('FIC-2', 'NO_CALL'), row('PIC-3', 'NO_CALL')];
     const t = perfLoopTypes(rows, [structure('CONFIRMED')], NOW);
-    expect(roleCounts(rows, t)).toEqual({ single: 1, master: 1, slave: 1 });
+    expect(roleCounts(rows, t)).toEqual({ single: 1, master: 1, slave: 1, ratio: 0, split: 0, override: 0, ff: 0 });
     expect(parseRoleFilter('slave')).toBe('slave');
-    expect(parseRoleFilter('ratio')).toBe('');
+    expect(parseRoleFilter('valve')).toBe('');
     expect(parseRoleFilter(null)).toBe('');
   });
 });

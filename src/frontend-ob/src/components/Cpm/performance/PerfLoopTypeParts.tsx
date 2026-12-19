@@ -39,6 +39,8 @@ export const RoleSelect: React.FC<{
 }> = ({ value, counts, onChange }) => (
   <select className="cpm-select" aria-label="Loop role" value={value} onChange={e => onChange(e.target.value as RoleFilter)}>
     <option value="">Any role</option>
-    {ROLE_FILTERS.map(f => <option key={f.value} value={f.value}>{`${f.label} ${counts[f.value]}`}</option>)}
+    {/* CHG-386: a Phase 5 role is listed only when a loop in the list has it (or the address asks for it) */}
+    {ROLE_FILTERS.filter(f => !f.phase5 || counts[f.value] > 0 || value === f.value)
+      .map(f => <option key={f.value} value={f.value}>{`${f.label} ${counts[f.value]}`}</option>)}
   </select>
 );

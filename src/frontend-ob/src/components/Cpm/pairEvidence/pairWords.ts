@@ -8,6 +8,10 @@
  * - pairCauseOf: the pair's cause naming the loop it sits on, where the problem is counted, this loop's own finding kept.
  * - instrumentCausesOf: which device to name when the cause is an instrument (pair cause or a health effect flag).
  * - shareList: the cascade state shares of a window, largest first, in words.
+ * CHG-388 (round 2b, Phase 5): roleCheckOf also reads a ratio / split range / override / feedforward member's checks
+ * (`kind` in the context): the Phase 5 masks (ROLE_MASK_NOT_SELECTED, ROLE_MASK_FF_MOVING, SPLIT_RANGE_BOTH_SIDES) and
+ * "Not applicable for this role" with the kind's reason; a split-range controller (role MASTER) is never read as a cascade
+ * master. Without `kind` the cascade rules are exactly as before.
  */
 import type { CpmCascade, CpmCascadeCompact } from '../../../api/cpm/looptypes';
 import {
@@ -15,13 +19,16 @@ import {
   NOT_CLOSED_CAUSE_HELP, exclusionWord, notApplicableHelp, pct, type LtTone,
 } from '../looptypes/cascadeWords';
 import { diagnosisLabel } from '../vocabulary';
+import { PHASE5_MASK_WORD, isPhase5Kind, phase5NotApplicableHelp } from '../looptypes/structureTypeWords';
 
 // ── checks that do not apply to the role ─────────────────────────────────────
 
-export type RoleCode = 'NOT_APPLICABLE_FOR_ROLE' | 'ROLE_MASK_CASCADE_NOT_CLOSED' | 'ROLE_MASK_SP_NOT_QUIET';
+export type RoleCode = 'NOT_APPLICABLE_FOR_ROLE' | 'ROLE_MASK_CASCADE_NOT_CLOSED' | 'ROLE_MASK_SP_NOT_QUIET'
+  | 'ROLE_MASK_NOT_SELECTED' | 'ROLE_MASK_FF_MOVING' | 'SPLIT_RANGE_BOTH_SIDES';
 export interface RoleCheck { code: RoleCode; word: string; help: string }
 
-const ROLE_CODES: readonly RoleCode[] = ['NOT_APPLICABLE_FOR_ROLE', 'ROLE_MASK_CASCADE_NOT_CLOSED', 'ROLE_MASK_SP_NOT_QUIET'];
+const ROLE_CODES: readonly RoleCode[] = ['NOT_APPLICABLE_FOR_ROLE', 'ROLE_MASK_CASCADE_NOT_CLOSED', 'ROLE_MASK_SP_NOT_QUIET',
+  'ROLE_MASK_NOT_SELECTED', 'ROLE_MASK_FF_MOVING', 'SPLIT_RANGE_BOTH_SIDES'];
 const isRoleCode = (v: string | null | undefined): v is RoleCode => !!v && (ROLE_CODES as readonly string[]).includes(v);
 
 /** The families whose disqualifier carries a gate's role reason (RoleVerdict.restrict). */
@@ -32,13 +39,25 @@ const GATE_FAMILIES: Record<string, string[]> = {
 
 const MASK_HELP: Record<string, string> = {
   ROLE_MASK_CASCADE_NOT_CLOSED: 'This check counts for the loop’s role only while the cascade is closed, and it was not closed for most of this window.',
-  ROLE_MASK_SP_NOT_QUIET: 'This check counts for a cascade slave only while its set point is steady, and it moved for much of this window.',
+  ROLE_MASK_SP_NOT_QUIET: 'This check counts only while the set point is steady, and it moved for much of this window.',
+  // CHG-388 (Phase 5)
+  ROLE_MASK_NOT_SELECTED: 'A competing controller is checked only while the selector takes its output, and it was not selected for enough of this window. This is not a fault.',
+  ROLE_MASK_FF_MOVING: 'The valve shape counts only while the feedforward part is steady, and it moved for much of this window.',
+  SPLIT_RANGE_BOTH_SIDES: 'The valve shape on the whole output counts only when one valve did the work, and both valves worked in this window. Each valve is checked on its own.',
 };
 
-function wordsOf(code: RoleCode, role: string | null | undefined): RoleCheck {
-  return code === 'NOT_APPLICABLE_FOR_ROLE'
-    ? { code, word: NOT_APPLICABLE_FOR_ROLE, help: notApplicableHelp(role) }
-    : { code, word: ROLE_MASK_WORD[code], help: MASK_HELP[code] };
+function wordsOf(code: RoleCode, role: string | null | undefined, kind?: string | null): RoleCheck {
+  if (code === 'NOT_APPLICABLE_FOR_ROLE') {
+    return { code, word: NOT_APPLICABLE_FOR_ROLE, help: (isPhase5Kind(kind) ? phase5NotApplicableHelp(kind, role) : null) ?? notApplicableHelp(role) };
+  }
+  return { code, word: ROLE_MASK_WORD[code] ?? PHASE5_MASK_WORD[code] ?? code, help: MASK_HELP[code] };
+}
+
+/** CHG-388: the role context of a loop for roleCheckOf - its confirmed cascade first, else its confirmed Phase 5 membership. */
+export function roleContextOf(m: { cascade?: { role: string } | null; typed?: { role: string; kind: string } | null }): { role: string | null; kind: string | null } {
+  if (m.cascade) return { role: m.cascade.role, kind: 'CASCADE' };
+  if (m.typed) return { role: m.typed.role, kind: m.typed.kind };
+  return { role: null, kind: null };
 }
 
 /**
@@ -46,14 +65,21 @@ function wordsOf(code: RoleCode, role: string | null | undefined): RoleCheck {
  * `role` is the loop's role in its confirmed cascade (MASTER / SLAVE); without it only a stored reason can say so.
  */
 export function roleCheckOf(gate: string, status: string | null | undefined, ctx: {
-  reason?: string | null; disqualifiers?: readonly string[] | null; role?: string | null;
+  reason?: string | null; disqualifiers?: readonly string[] | null; role?: string | null; kind?: string | null;
 }): RoleCheck | null {
   if ((status ?? '').toUpperCase() !== 'NOT_APPLICABLE') return null;
   const role = ctx.role ? ctx.role.toUpperCase() : null;
-  if (isRoleCode(ctx.reason)) return wordsOf(ctx.reason, role);
+  const kind = ctx.kind ? ctx.kind.toUpperCase() : null;
+  if (isRoleCode(ctx.reason)) return wordsOf(ctx.reason, role, kind);
   for (const family of GATE_FAMILIES[gate] ?? []) {
     const hit = (ctx.disqualifiers ?? []).map(d => d.split(':')).find(([f, code]) => f === family && isRoleCode(code));
-    if (hit) return wordsOf(hit[1] as RoleCode, role);
+    if (hit) return wordsOf(hit[1] as RoleCode, role, kind);
+  }
+  // CHG-388 (Phase 5): the checks the type rules set NOT_APPLICABLE without a family reason (TypeVerdict.finish)
+  if (isPhase5Kind(kind)) {
+    if (gate === 'G2' && kind === 'RATIO' && role === 'RATIO_SLAVE') return wordsOf('NOT_APPLICABLE_FOR_ROLE', role, kind);
+    if ((gate === 'G10' || gate === 'G3') && kind === 'OVERRIDE') return wordsOf('ROLE_MASK_NOT_SELECTED', role, kind);
+    return null;
   }
   if (gate === 'G2' && role === 'SLAVE') return wordsOf('NOT_APPLICABLE_FOR_ROLE', role);
   if (gate === 'G14' && role === 'MASTER') return wordsOf('NOT_APPLICABLE_FOR_ROLE', role);

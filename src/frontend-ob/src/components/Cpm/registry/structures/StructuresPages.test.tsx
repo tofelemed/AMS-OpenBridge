@@ -27,10 +27,21 @@ const structures: ControlStructure[] = [
   { ...base, structureId: 'r1', kind: 'RATIO', status: 'PROPOSED', createdBy: 'admin',
     members: [{ loopId: 'FIC10403', role: 'RATIO_SLAVE' }, { loopId: 'FIC10401', role: 'WILD_FLOW' }] },
 ];
+// CHG-382: the p5 readiness DTO (cplm-api StructureReadinessView) of the waiting ratio: wild flow met by its loop, ratio missing
+const ratioReadiness = {
+  structureId: 'r1', kind: 'RATIO', status: 'PROPOSED', ready: false,
+  items: [
+    { key: 'wildFlow', label: 'Wild flow', state: 'MET', loopId: 'FIC10401', signal: null, detail: null, optional: null },
+    { key: 'ratio', label: 'Ratio', state: 'MISSING', loopId: 'FIC10403', signal: 'RATIO_SP', optional: null,
+      detail: 'Enter the ratio, or add a ratio set point signal to FIC10403 in the Loop Registry.' },
+  ],
+};
 const ok = <T,>(data: T) => ({ data, isLoading: false, isError: false, isSuccess: true, error: null, refetch: vi.fn() });
 const decide = vi.fn();
 vi.mock('../../../../hooks/useLoopTypes', () => ({
-  LT_KEYS: { normalMode: (id: string) => ['cpm', 'structures', 'normal-mode', id] },
+  LT_KEYS: { normalMode: (id: string) => ['cpm', 'structures', 'normal-mode', id], readiness: (id: string) => ['cpm', 'structures', id, 'readiness'] },
+  useStructureReadiness: (id: string | null, enabled?: boolean) => (enabled !== false && id === 'r1' ? ok(ratioReadiness) : { ...ok(undefined), isSuccess: false }),
+  useDraftReadiness: () => ({ ...ok(undefined), isSuccess: false }),
   useStructures: () => ok(structures),
   useStructureHistory: () => ok([{ historyId: 1, structureId: 'c2', action: 'PROPOSE', actor: 'eng1', at: '2026-12-01T08:00:00Z', note: null }]),
   useDecideStructure: () => ({ mutate: decide, isPending: false }),
@@ -38,7 +49,10 @@ vi.mock('../../../../hooks/useLoopTypes', () => ({
   useCreateStructure: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useEditStructure: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
-vi.mock('../../../../api/cpm/structures', () => ({ getNormalMode: (loopId: string) => Promise.resolve({ loopId, normalMode: 'AUT' }) }));
+vi.mock('../../../../api/cpm/structures', () => ({
+  getNormalMode: (loopId: string) => Promise.resolve({ loopId, normalMode: 'AUT' }),
+  getStructureReadiness: () => Promise.resolve(ratioReadiness),
+}));
 const loops = ['TIC10101', 'FIC10102', 'TIC20601', 'LIC20601', 'FIC10403', 'FIC10401'].map(loopId => ({ loopId, isActive: true, site: 'hdpe' }) as CpmLoop);
 vi.mock('../../../../hooks/useCpm', () => ({ useCpmLoops: () => ({ data: { loops } }) }));
 
@@ -111,5 +125,25 @@ describe('Structures', () => {
   it('says when a structure does not exist', () => {
     show('/cpm/registry/structures/nope?tab=structures');
     expect(screen.getByText('No such structure')).toBeTruthy();
+  });
+
+  // CHG-382 (loop types Phase 6B round 2b)
+  it('marks a waiting ratio on the list with what is missing', async () => {
+    show();
+    const row = screen.getByText('FIC10401 → FIC10403').closest('tr')!;
+    const mark = await within(row).findByText('1 missing');
+    expect(mark.closest('[title]')?.getAttribute('title')).toMatch(/^Not ready: 1 missing Enter the ratio/);
+  });
+
+  it('shows a ratio\'s readiness on its page and keeps Confirm until it is ready', () => {
+    show('/cpm/registry/structures/r1?tab=structures');
+    expect(screen.getByRole('heading', { name: 'Ready to confirm' })).toBeTruthy();
+    expect(screen.getByText('Not ready to confirm')).toBeTruthy();
+    expect(screen.getByText('Loop FIC10401')).toBeTruthy();
+    expect(screen.getByText(/Enter the ratio, or add a ratio set point signal/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open FIC10403 signals' }).getAttribute('href'))
+      .toBe('/cpm/registry/FIC10403?tab=structures&edit=signals');
+    expect((screen.getByRole('button', { name: 'Confirm' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Not ready: 1 missing')).toBeTruthy();
   });
 });

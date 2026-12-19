@@ -5,6 +5,8 @@
  * saves (a cascade is confirmed at once); an Engineer sends it for confirmation by a second person. Change on a proposal
  * replaces it; Change on a confirmed structure ends it on the new start day and saves the new one (cplm-api changes only a
  * proposal: "end it and propose a new one"), so the history keeps both. A refusal stays in the dialog with its plain sentence.
+ * CHG-381 (loop types Phase 6B round 2b): the readiness of a ratio, split range, override or feedforward under the fields; an
+ * Administrator's not-ready structure is saved to wait ("Save as waiting", the first missing item beside the button).
  */
 import React, { useState } from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
@@ -17,7 +19,9 @@ import ReasonedButton from '../../ReasonedButton';
 import { dayToSend } from '../looptypes/ltTime';
 import { draftOf, draftProblem, emptyDraft, requestOf, type StructureDraft } from './structureDraft';
 import { StructureFields } from './StructureFields';
-import { kindWord, structureTitle } from './structureWords';
+import { ReadinessList } from './ReadinessList';
+import { useDraftReadinessOf } from './useDraftReadinessOf';
+import { kindWord, notReadyText, structureTitle } from './structureWords';
 
 export const StructureFormDialog: React.FC<{
   loops: CpmLoop[];
@@ -35,7 +39,11 @@ export const StructureFormDialog: React.FC<{
   const [error, setError] = useState<string | null>(null);
   const pending = create.isPending || edit.isPending || retire.isPending;
   const problem = draftProblem(draft);
-  const saves = elevated && draft.kind === 'CASCADE';
+  // CHG-381 (Phase 5): an Administrator's structure is confirmed on save when it is ready (a cascade always is); one that is
+  // not ready is saved to wait, with what is missing. An Engineer's always waits for a second person.
+  const ready = useDraftReadinessOf(draft);
+  const saves = elevated && !ready.notReady;
+  const waitWhy = elevated && ready.notReady ? notReadyText(ready.readiness) : null;
 
   const save = async () => {
     setError(null);
@@ -72,13 +80,14 @@ export const StructureFormDialog: React.FC<{
           <ObcButton variant="normal" disabled={pending} onClick={onClose}>Cancel</ObcButton>
           <span className="cpm-reasoned">
             <ReasonedButton variant="raised" disabled={pending || !!problem} reason={problem} onClick={() => void save()}>
-              {saves ? 'Save' : 'Send for confirmation'}
+              {saves ? 'Save' : elevated ? 'Save as waiting' : 'Send for confirmation'}
             </ReasonedButton>
-            {!saves && !problem && <span className="cpm-reasoned__why">A second person confirms it</span>}
+            {!saves && !problem && <span className="cpm-reasoned__why">{waitWhy ?? 'A second person confirms it'}</span>}
           </span>
         </>
       )}>
       <StructureFields draft={draft} onChange={setDraft} loops={loops} />
+      <ReadinessList readiness={ready.readiness} loading={ready.loading} error={ready.error} draftNote />
       {change?.status === 'CONFIRMED' && <p className="lt-note">The current structure ends on the new start day.</p>}
       <p className="lt-note">Normal modes are set in each loop’s form.</p>
       {error && <p className="cpm-field__error" role="alert">{error}</p>}

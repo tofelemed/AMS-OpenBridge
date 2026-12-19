@@ -8,13 +8,15 @@
  * shows when one of its loops is in it. One read of every structure.
  * CHG-329 (owner change of 18 Dec to decision 10: no side drawers): a row opens the structure's own page; the filters and the
  * page ride in the address (sq, skind, sstatus, spage) so "‹ Structures" returns to the same list.
+ * CHG-382 (loop types Phase 6B round 2b): a waiting ratio, split range, override or feedforward says under its status whether it
+ * can be confirmed ("Ready" / "! 2 missing", what is missing in the tooltip).
  */
 import React, { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import type { CpmLoop } from '../../../../api/cpmApi';
 import type { ControlStructure } from '../../../../api/cpm/structures';
-import { useStructures } from '../../../../hooks/useLoopTypes';
+import { useStructureReadiness, useStructures } from '../../../../hooks/useLoopTypes';
 import { useAuthStore } from '../../../../store/authStore';
 import { DataTable, type Column } from '../../../../ui/DataTable';
 import { Pagination } from '../../../../ui/forms/Pagination';
@@ -27,6 +29,7 @@ import { LtPill } from '../looptypes/LtParts';
 import { fmtDay } from '../looptypes/ltTime';
 import { StructureFormDialog } from './StructureFormDialog';
 import { StructureImportDialog } from './StructureImportDialog';
+import { readinessSummary } from './ReadinessList';
 import { KINDS, KIND_WORD, isElevated, kindWord, roleShort, statusOf, structureTitle, STATUS_WORD, type StatusKey } from './structureWords';
 
 const PAGE_SIZE = 25;
@@ -41,6 +44,23 @@ export const STATUS_PILL: Record<StatusKey, React.ReactNode> = {
   WAIT: <LtPill tone="warn" glyph="!">Waiting for confirmation</LtPill>,
   END: <LtPill tone="muted" glyph="⊘">Ended</LtPill>,
   REJ: <LtPill tone="muted" glyph="✕">Rejected</LtPill>,
+};
+
+/**
+ * CHG-382: under a waiting ratio, split range, override or feedforward's status: "Ready" or "! 2 missing", the missing sentences
+ * in the tooltip. Rendered for the rows of the shown page only (at most 25): cplm-api has no list read of readiness, so each such
+ * row is one cached read (a cascade is always ready and never asks).
+ */
+export const ReadyMark: React.FC<{ structureId: string }> = ({ structureId }) => {
+  const readiness = useStructureReadiness(structureId).data;
+  if (!readiness || readiness.items.length === 0) return null;
+  const missing = readiness.items.filter(i => i.state === 'MISSING' && !i.optional);
+  const title = [readinessSummary(readiness), ...missing.map(i => i.detail ?? `${i.label} is missing.`)].join(' ');
+  return (
+    <span className="lt-sub" title={title}>
+      {readiness.ready ? <LtPill>Ready</LtPill> : <LtPill tone="warn" glyph="!">{`${missing.length} missing`}</LtPill>}
+    </span>
+  );
 };
 
 /** "Confirmed by admin, 2 Dec" from the structure's own fields. */
@@ -80,11 +100,12 @@ export const StructuresTab: React.FC<{
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const current = Math.min(page, pageCount);
   const filter = (patch: Partial<typeof LIST_DEFAULTS>) => update({ ...patch, spage: '1' });
+  const pageRows = rows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
 
   const columns: Array<Column<ControlStructure>> = [
     { key: 'structure', header: 'Structure', cell: s => <><strong>{structureTitle(s)}</strong><span className="lt-sub">{kindWord(s.kind)}</span></> },
     { key: 'loops', header: 'Loops', cell: s => s.members.map(m => <span key={m.loopId} className="lt-line">{m.loopId} · {roleShort(s.kind, m.role)}</span>) },
-    { key: 'status', header: 'Status', cell: s => STATUS_PILL[statusOf(s)] },
+    { key: 'status', header: 'Status', cell: s => <>{STATUS_PILL[statusOf(s)]}{statusOf(s) === 'WAIT' && s.kind !== 'CASCADE' && <ReadyMark structureId={s.structureId} />}</> },
     { key: 'valid', header: 'Valid', cell: s => <span className="lt-nowrap">{fmtDay(s.validFrom)} – {s.validTo ? fmtDay(s.validTo) : ''}</span> },
     { key: 'last', header: 'Last change', cell: s => lastChange(s) },
     { key: 'open', header: <span className="ui-sr">Open the structure</span>, cell: () => <span className="cpm-reg-chev" aria-hidden>{'›'}</span> },
@@ -123,7 +144,7 @@ export const StructuresTab: React.FC<{
         )}
         {rows.length > 0 && (
           <div className="cpm-reg-list lt-structures">
-            <DataTable caption="Structures" columns={columns} rows={rows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)}
+            <DataTable caption="Structures" columns={columns} rows={pageRows}
               rowKey={s => s.structureId} onSelect={s => openPage(s.structureId)} />
           </div>
         )}

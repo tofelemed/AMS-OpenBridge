@@ -7,7 +7,7 @@ import { apiJson } from '../apiFetch';
 import { CPM_BASE as BASE } from './base';
 import type { CpmVerdictV2 } from './verdict';
 import type { CpmStoredResult } from './storedResult';
-import type { CpmCascade, CpmCascadeCompact } from './looptypes';
+import type { CpmCascade, CpmCascadeCompact, CpmStructureResult } from './looptypes';
 import { g15StatusFor } from '../../components/Cpm/vocabulary';
 
 // ── Gates & KPIs (U1/U3/U5/U8) ──────────────────────────────────────────────
@@ -76,6 +76,9 @@ export interface CpmGateMatrix extends CpmStoredResult {
   verdictV2: CpmVerdictV2;
   /** CHG-330 (loop types): the pair assessment of a confirmed cascade member; null / absent on every other loop. */
   cascade?: CpmCascade | null;
+  /** CHG-384 (Phase 5): the engine's structure object of a ratio / split range / override / feedforward member; absent until
+   * cplm-api passes it through (as it does `cascade`), and on every other loop. */
+  structure?: CpmStructureResult | null;
   /** CHG-330: the declared normal mode the window was judged against (normal_mode_pct is in metrics); null when none. */
   normalMode?: string | null;
   metadata: {

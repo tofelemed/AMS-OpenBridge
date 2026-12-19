@@ -6,6 +6,7 @@
  * Structures tab) and "+ Add structure", whose fields are saved with the loop (an Administrator's cascade confirmed, an
  * Engineer's sent for confirmation). A loop in cascade mode with no master in the registry says where its set point comes from.
  * CHG-323 (owner decision 1): the replaced Classification field "Control structure" shows here read-only when it was set.
+ * CHG-381 (loop types Phase 6B round 2b): a ratio, split range, override or feedforward draft shows whether it can be confirmed.
  */
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -23,6 +24,8 @@ import { StructureFields } from '../structures/StructureFields';
 import { StructureFormDialog } from '../structures/StructureFormDialog';
 import { StructureReasonDialog } from '../structures/StructureReasonDialog';
 import { emptyDraft, type StructureDraft } from '../structures/structureDraft';
+import { ReadinessList } from '../structures/ReadinessList';
+import type { useDraftReadinessOf } from '../structures/useDraftReadinessOf';
 import { isOpen, kindWord, NORMAL_MODES, roleWord, statusOf } from '../structures/structureWords';
 import { Field, Grid, Part } from './editorParts';
 
@@ -38,7 +41,9 @@ export const StructureTab: React.FC<{
   earlierTopology: string;
   elevated: boolean;
   canManage: boolean;
-}> = ({ loopId, normalMode, onNormalMode, draft, onDraft, earlierTopology, elevated, canManage }) => {
+  /** CHG-381: the draft's readiness (asked for a registered loop only). */
+  readiness?: ReturnType<typeof useDraftReadinessOf>;
+}> = ({ loopId, normalMode, onNormalMode, draft, onDraft, earlierTopology, elevated, canManage, readiness }) => {
   const loopData = useCpmLoops().data;
   const loops = useMemo(() => loopData?.loops ?? [], [loopData]);
   const structures = useStructures();
@@ -95,6 +100,7 @@ export const StructureTab: React.FC<{
         {draft && (
           <div className="lt-box">
             <StructureFields draft={draft} onChange={onDraft} loops={formLoops} fixedLoop={loopId} />
+            {readiness && <ReadinessList readiness={readiness.readiness} loading={readiness.loading} error={readiness.error} draftNote />}
             <div className="lt-ilinked__acts lt-part"><ObcButton variant="flat" onClick={() => onDraft(null)}>Remove</ObcButton></div>
           </div>
         )}

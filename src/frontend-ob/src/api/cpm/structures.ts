@@ -54,8 +54,51 @@ export interface StructureRequest {
   name?: string | null;
   validFrom?: string | null;
   note?: string | null;
+  /** CHG-380 (Phase 5): the structure settings (StructureSettings: ratio, split points, selector); absent = none. */
+  parameters?: StructureSettingsValues | null;
   members: Array<{ loopId: string; role: MemberRole; outputDrives?: OutputDrives | null }>;
 }
+
+/**
+ * CHG-380 (loop types Phase 6B round 2b, cplm-api CHG-357 StructureSettings): the known settings of a Phase 5 structure.
+ * RATIO: ratio (> 0), ratioLowWildFlow (>= 0, engineering unit). SPLIT_RANGE: aClosedAt, aOpenAt, bClosedAt, bOpenAt
+ * (0..100 % of the controller output), splitDeadBand (0..10 pp). OVERRIDE: selector LOW / HIGH. FEEDFORWARD: none.
+ */
+export interface StructureSettingsValues {
+  ratio?: number; ratioLowWildFlow?: number;
+  aClosedAt?: number; aOpenAt?: number; bClosedAt?: number; bOpenAt?: number; splitDeadBand?: number;
+  selector?: 'LOW' | 'HIGH';
+  [key: string]: unknown;
+}
+
+/** The six extra signals a Phase 5 structure may need, declared per loop in the Loop Registry (cpm.loop_tag_map roles). */
+export type MemberSignalRole = 'WILD_FLOW' | 'RATIO_SP' | 'VP_B' | 'SEL' | 'FF' | 'FF_ON';
+export const MEMBER_SIGNAL_ROLES: MemberSignalRole[] = ['WILD_FLOW', 'RATIO_SP', 'VP_B', 'SEL', 'FF', 'FF_ON'];
+
+/** CHG-380: one readiness line (cplm-api StructureReadiness.ReadinessItem). MET with loopId + signal = that loop's registry
+ * signal; loopId alone = that member loop; neither = the structure setting. Optional items never block. */
+export interface ReadinessItem {
+  key: string;
+  label: string;
+  state: 'MET' | 'MISSING';
+  loopId?: string | null;
+  signal?: string | null;
+  detail?: string | null;
+  optional?: boolean | null;
+}
+export interface StructureReadiness { structureId?: string; kind: StructureKind; status?: StructureStatus; ready: boolean; items: ReadinessItem[] }
+
+/** CHG-380: GET structures/member-signals (the contract's member_signals and settings blocks). */
+export interface MemberSignalInfo {
+  role: string;
+  registryRole: MemberSignalRole;
+  kinds: StructureKind[];
+  carriedBy: MemberRole;
+  unit?: string | null;
+  required?: string | null;
+  meaning?: string | null;
+}
+export interface MemberSignalCatalogue { signals: MemberSignalInfo[]; settings: Partial<Record<StructureKind, Record<string, string>>> }
 
 /** A create / decision answer: the structure, and a sentence when the outcome differs from the ask. */
 export interface StructureResult { structure: ControlStructure; message?: string | null }
@@ -82,6 +125,17 @@ export const decideStructure = ({ id, decision, note }: { id: string; decision: 
 /** Ends a structure on a day (not in the future); a proposal is withdrawn. Rows are never deleted. */
 export const retireStructure = ({ id, validTo, note }: { id: string; validTo?: string | null; note?: string | null }) =>
   apiJson<StructureResult>(`${CPM_BASE}/structures/${encodeURIComponent(id)}/retire`, json('POST', { validTo: validTo ?? null, note: note ?? null }));
+
+/** CHG-380: can this stored structure be confirmed? (a cascade is always ready, with no items). */
+export const getStructureReadiness = (id: string, signal?: AbortSignal) =>
+  apiJson<StructureReadiness>(`${CPM_BASE}/structures/${encodeURIComponent(id)}/readiness`, { signal });
+
+/** CHG-380: the readiness of a draft (the same body as a new structure; nothing is saved). A body a save refuses gets its 400. */
+export const getDraftReadiness = (req: StructureRequest, signal?: AbortSignal) =>
+  apiJson<StructureReadiness>(`${CPM_BASE}/structures/readiness`, { ...json('POST', req), signal });
+
+/** CHG-380: the extra signals and the settings per kind (read-only contract). */
+export const getMemberSignals = () => apiJson<MemberSignalCatalogue>(`${CPM_BASE}/structures/member-signals`);
 
 export const getNormalMode = (loopId: string) =>
   apiJson<{ loopId: string; normalMode: NormalMode | null }>(`${CPM_BASE}/loops/${encodeURIComponent(loopId)}/normal-mode`);

@@ -10,7 +10,7 @@
 import React, { useContext } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useLoopMembership } from '../../../hooks/useLoopRelations';
-import { roleCheckOf, shareList, sharesText, type RoleCheck } from './pairWords';
+import { roleCheckOf, roleContextOf, shareList, sharesText, type RoleCheck } from './pairWords';
 import { pct } from '../looptypes/cascadeWords';
 import '../looptypes/looptypes6b.css';
 import './pairEvidence.css';
@@ -23,8 +23,8 @@ export const RoleCheckWords: React.FC<{ check: RoleCheck | null | undefined }> =
 
 const RoleCheckInner: React.FC<{ loopId: string; gate: string; status: string | null | undefined; reason?: string | null; disqualifiers?: readonly string[] | null }> =
   ({ loopId, gate, status, reason, disqualifiers }) => {
-    const { cascade } = useLoopMembership(loopId);
-    return <RoleCheckWords check={roleCheckOf(gate, status, { reason, disqualifiers, role: cascade?.role ?? null })} />;
+    const ctx = roleContextOf(useLoopMembership(loopId));   // CHG-388: a Phase 5 member's role and kind too
+    return <RoleCheckWords check={roleCheckOf(gate, status, { reason, disqualifiers, ...ctx })} />;
   };
 
 /** Mounted only for a NOT_APPLICABLE check, so every other check reads nothing more. */

@@ -139,3 +139,17 @@ button.cpm-pill[aria-pressed='true'] { background: var(--traverse-surface-select
   .lt-structures .cpm-pill { white-space: normal; max-width: 100%; }
 }
 .lt-normal { display: flex; flex-direction: column; gap: var(--traverse-space-3); margin-bottom: var(--traverse-space-4); }
+
+/* CHG-381..383 (loop types Phase 6B round 2b): an added competing loop with its Remove, the add button's row, the settings
+   block, the readiness lines (a met item plain, a missing one amber, an optional one muted) and the structure signals part. */
+.lt-xrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--traverse-space-2); align-items: center; }
+.lt-addrow { margin-top: var(--traverse-space-2); }
+.lt-settings { margin-top: var(--traverse-space-3); }
+.lt-settings__title { display: flex; align-items: center; gap: var(--traverse-space-1); margin: 0 0 var(--traverse-space-2); font-weight: 600; }
+.lt-ready { margin-top: var(--traverse-space-3); }
+.lt-ready__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-2); }
+.lt-ready__list { margin: var(--traverse-space-2) 0 0; padding: 0; list-style: none; display: grid; gap: var(--traverse-space-1); }
+.lt-ready__item { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--traverse-space-2); font-size: var(--cpm-text-small); }
+.lt-ready__mark { font-weight: 600; }
+.lt-ready__item--missing { color: var(--traverse-status-warning-fg); }
+.lt-ready__item--optional { color: var(--traverse-text-secondary); }

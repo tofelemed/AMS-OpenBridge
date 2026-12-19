@@ -5,6 +5,11 @@
  *   CONFIRMED cascade (the engine judges nothing else as a pair); a loop in no confirmed structure is a single loop; a loop in a
  *   confirmed structure of another kind (Phase 5: ratio, split range, override, feedforward) is "other" - shown under Any role
  *   only, until Phase 5 gives those kinds their own words.
+ *   CHG-386 (round 2b): the judged Phase 5 roles have their own filter values - ratio (RATIO / RATIO_SLAVE), split (SPLIT_RANGE /
+ *   MASTER, the controller), override (OVERRIDE / CANDIDATE), ff (FEEDFORWARD / SLAVE, the corrected loop). The members the
+ *   engine judges as single loops (WILD_FLOW, VALVE_A / VALVE_B, FF_INPUT) stay under Single loop; their line still names the
+ *   role. A Phase 5 option is listed only when a loop in the list has that role. "other" is left for a kind / role the
+ *   screen does not know.
  * - Normal mode: the loop's declared mode and its time in it, from the heatmap row (cplm-api CHG-377); none declared = nothing.
  * - Counted on the partner: a loop the engine marked EXCLUDED_COUNTED_ON_PARTNER (or whose cascade says its problem is counted
  *   on the other loop) is judged - it is never "not assessable" and never a finding of its own here; its own finding goes to
@@ -16,17 +21,33 @@ import { loopTypeKeysOf } from '../../../api/cpm/heatmapLoopTypes';
 import { membershipsByLoop, normalModeWord, roleShort } from '../registry/structures/structureWords';
 import { BAND_WORD, bandOf, diagnosisLabel, type DiagnosisBandKey } from '../vocabulary';
 
-export type PerfRole = 'single' | 'master' | 'slave' | 'other';
-export type RoleFilter = '' | 'single' | 'master' | 'slave';
+export type PerfRole = 'single' | 'master' | 'slave' | 'ratio' | 'split' | 'override' | 'ff' | 'other';
+export type RoleFilter = '' | Exclude<PerfRole, 'other'>;
 
-export const ROLE_FILTERS: Array<{ value: Exclude<RoleFilter, ''>; label: string }> = [
+export const ROLE_FILTERS: Array<{ value: Exclude<RoleFilter, ''>; label: string; phase5?: boolean }> = [
   { value: 'single', label: 'Single loop' },
   { value: 'master', label: 'Cascade master' },
   { value: 'slave', label: 'Cascade slave' },
+  { value: 'ratio', label: 'Ratio loop', phase5: true },
+  { value: 'split', label: 'Split-range controller', phase5: true },
+  { value: 'override', label: 'Competing loop (override)', phase5: true },
+  { value: 'ff', label: 'Corrected loop (feedforward)', phase5: true },
 ];
 
 export const parseRoleFilter = (v: string | null): RoleFilter =>
-  v === 'single' || v === 'master' || v === 'slave' ? v : '';
+  (ROLE_FILTERS.some(f => f.value === v) ? v as RoleFilter : '');
+
+/** CHG-386: the judged role of a Phase 5 membership, or null for a member judged as a single loop. */
+const PHASE5_ROLE: Record<string, PerfRole> = {
+  'RATIO/RATIO_SLAVE': 'ratio', 'SPLIT_RANGE/MASTER': 'split', 'OVERRIDE/CANDIDATE': 'override', 'FEEDFORWARD/SLAVE': 'ff',
+};
+const PHASE5_SINGLE = new Set(['RATIO/WILD_FLOW', 'SPLIT_RANGE/VALVE_A', 'SPLIT_RANGE/VALVE_B', 'FEEDFORWARD/FF_INPUT']);
+function roleOf(m: { kind: string; role: string } | null): PerfRole {
+  if (!m) return 'single';
+  if (m.kind === 'CASCADE') return m.role === 'MASTER' ? 'master' : m.role === 'SLAVE' ? 'slave' : 'other';
+  const key = `${m.kind}/${m.role}`;
+  return PHASE5_ROLE[key] ?? (PHASE5_SINGLE.has(key) ? 'single' : 'other');
+}
 
 export interface PerfLoopType {
   role: PerfRole;
@@ -52,8 +73,9 @@ export function perfLoopTypes(rows: CpmHeatmapLoop[], structures: ControlStructu
   for (const row of rows) {
     const key = row.loopId.toUpperCase();
     const confirmed = (byLoop.get(key) ?? []).filter(m => !m.waiting);
-    const m = confirmed.find(x => x.kind === 'CASCADE') ?? confirmed[0] ?? null;
-    const role: PerfRole = !m ? 'single' : m.kind !== 'CASCADE' ? 'other' : m.role === 'MASTER' ? 'master' : m.role === 'SLAVE' ? 'slave' : 'other';
+    const m = confirmed.find(x => x.kind === 'CASCADE')
+      ?? confirmed.find(x => !!PHASE5_ROLE[`${x.kind}/${x.role}`]) ?? confirmed[0] ?? null;
+    const role = roleOf(m);
     const k = loopTypeKeysOf(row);
     const c = k.cascade;
     const own = (c?.own_exclusion ?? '').replace(/^EXCLUDED_/, '');
@@ -75,7 +97,7 @@ export const matchesRole = (t: PerfLoopType | undefined, f: RoleFilter): boolean
 
 /** Counts per role over the rows (the dropdown names them). */
 export function roleCounts(rows: CpmHeatmapLoop[], types: Map<string, PerfLoopType>): Record<Exclude<RoleFilter, ''>, number> {
-  const n = { single: 0, master: 0, slave: 0 };
+  const n = { single: 0, master: 0, slave: 0, ratio: 0, split: 0, override: 0, ff: 0 };
   for (const r of rows) {
     const role = types.get(r.loopId.toUpperCase())?.role ?? 'single';
     if (role !== 'other') n[role] += 1;
@@ -86,7 +108,8 @@ export function roleCounts(rows: CpmHeatmapLoop[], types: Map<string, PerfLoopTy
 /** The sub-line under the loop id: "Cascade slave · Normal mode Cascade"; null for a single loop with no declared mode. */
 export function loopTypeLine(t: PerfLoopType | undefined): { text: string; title: string } | null {
   if (!t) return null;
-  const roleText = t.kind && t.memberRole && t.role !== 'single'
+  // CHG-386: a Phase 5 member judged as a single loop (wild flow, valve, feedforward input) still names its role
+  const roleText = t.kind && t.memberRole && (t.role !== 'single' || t.kind !== 'CASCADE')
     ? (t.kind === 'CASCADE' ? `Cascade ${roleShort(t.kind, t.memberRole).toLowerCase()}` : roleShort(t.kind, t.memberRole))
     : null;
   const modeText = t.normalMode ? `Normal mode ${normalModeWord(t.normalMode)}` : null;
