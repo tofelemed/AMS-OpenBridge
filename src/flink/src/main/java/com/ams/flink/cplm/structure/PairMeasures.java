@@ -88,11 +88,12 @@ public final class PairMeasures {
         el.fill(a);
         link(a, t, sc, closed);
         speedRatio(a, t, sc, el);
-        cycles(a, t, masterDefault, slaveDefault, tsSec, el);
+        int[] cycleRun = MasterSpSteady.cycleRun(t, el);                                    // CHG-441: no servo moves
+        cycles(a, t, masterDefault, slaveDefault, tsSec, el, cycleRun);
         // CHG-275: while the master swings, the slave's limit time is the master's (tuning), and so is its follow error (its
         // SP moves faster and further than a follow band can judge): the slave's own evidence (rule 5) reads the rest
         boolean[] swing = MasterSwing.swinging(a, t, sc, closed, slaveDefault,
-                el.longest == null ? java.util.Collections.<CplmNormalizedSample>emptyList() : el.masterWithin(el.longest));
+                cycleRun == null ? java.util.Collections.<CplmNormalizedSample>emptyList() : el.masterWithin(cycleRun));
         limited(a, t, sc, closed, swing);
         List<Integer> eligible = new ArrayList<>();
         for (int i = 0; i < t.size(); i++) if (el.eligible[i]) eligible.add(i);
@@ -287,11 +288,11 @@ public final class PairMeasures {
      * Each loop's cycle period and who leads. R02 H9 (CHG-397): on the longest eligible segment only (closed, valid inputs;
      * the whole window when it is all eligible, exactly as before) - never separate pieces glued into one waveform; no
      * eligible segment = no period. Cause rule 4's stretch (slave in AUT on a quiet SP) is a homogeneous run of valid slave
-     * samples.
+     * samples. CHG-441: {@code seg} is that segment's longest run with the master set point steady ({@link MasterSpSteady}) -
+     * the segment itself when the set point never moves - so set-point steps never read as a cycle of either loop.
      */
     static void cycles(PairAssessment a, PairTimeline t, CplmLoopDynamicsProfile md, CplmLoopDynamicsProfile sd, double tsSec,
-                       PairEligibility el) {
-        int[] seg = el.longest;
+                       PairEligibility el, int[] seg) {
         if (seg != null) {
             List<CplmNormalizedSample> ms = el.masterWithin(seg);
             List<CplmNormalizedSample> ss = el.whole(seg) ? t.slave : t.slave.subList(seg[0], seg[1]);

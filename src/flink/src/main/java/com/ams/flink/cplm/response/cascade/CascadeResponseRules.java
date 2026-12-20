@@ -16,7 +16,9 @@ import com.ams.flink.cplm.structure.CompoundMode;
  *   <li><b>Master (outer model):</b> only while the cascade is CLOSED ({@link CascadeState}: slave CAS / RCAS, master
  *       AUT / CAS / RCAS). Its output is the slave's set-point target, not a valve: input path SLAVE_SP_TO_PV with the
  *       master's own OP as the applied input (CENTUM scaling makes it the slave SP), never a VP. Leaving CLOSED during an
- *       event censors it CASCADE_NOT_CLOSED. An unknown slave mode (no partner sample within 30 s) is not CLOSED.</li>
+ *       event censors it CASCADE_NOT_CLOSED. An unknown slave mode (no partner sample within 30 s) is not CLOSED.
+ *       CHG-440: only its set-point steps open events ({@link RoleInput#referenceOnly}) - while closed the master is in
+ *       automatic and its OP moves are feedback, so an OP move is never an input test there.</li>
  * </ul>
  */
 public final class CascadeResponseRules {
@@ -39,7 +41,7 @@ public final class CascadeResponseRules {
     public static RoleInput input(CascadeRole r, String ownMode, String partnerMode, ResponseJobConfig cfg) {
         if (r.master()) {
             boolean closed = state(r, ownMode, partnerMode) == CascadeState.CLOSED;
-            return new RoleInput(closed, true, false, true, COMMAND_PATH_MASTER);
+            return new RoleInput(closed, true, false, true, COMMAND_PATH_MASTER, false, true);   // CHG-440: set-point steps only
         }
         CompoundMode.Word w = CompoundMode.actual(ownMode);
         boolean remote = w == CompoundMode.Word.CAS || w == CompoundMode.Word.RCAS;

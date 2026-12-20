@@ -62,6 +62,8 @@ public final class ResponseEvaluator implements Serializable {
     /** CHG-209: the prediction band's wall-clock budget, apart from the fit's (ms); package-private so a test can force an overrun. */
     long bandBudgetMs = BAND_BUDGET_MS;
     static final long BAND_BUDGET_MS = 2_000;
+    /** CHG-440: subgate D's state and reason when the best fit sits against a parameter bound (no model is published). */
+    static final String NOT_IDENTIFIED = "MODEL_NOT_IDENTIFIED", NOT_IDENTIFIED_REASON = "PARAMETER_AT_BOUND";
 
     public ResponseEvaluator(ResponseJobConfig cfg) {
         this.cfg = cfg;
@@ -140,7 +142,7 @@ public final class ResponseEvaluator implements Serializable {
         g.subgates.get("C").outputs.put("method", ResponseMetricCalculator.METHOD);
 
         // D - estimation
-        EstimationResult est = null;
+        EstimationResult est = null, pinned = null;                          // CHG-440: pinned = a fit rejected at a bound
         ZohSimulator.Result fit = null;
         double y0 = observed.get("baseline_pv").available() ? observed.get("baseline_pv").value : c.data.y[0];
         G12Result.Subgate d = g.subgates.get("D");
@@ -185,7 +187,16 @@ public final class ResponseEvaluator implements Serializable {
             } else {
                 d.state = est.state.name();
                 d.outputs.put("reason", est.reason);
-                if (est.best() != null) {
+                if (est.best() != null && est.best().boundsHit) {
+                    // CHG-440 (lab 20 Dec: an outer tau of 7199.99 s published): an estimate against a bound of its allowed range
+                    // is where the optimiser stopped, not an identified value - no model; the evidence keeps the rejected fit
+                    pinned = est;
+                    est = EstimationResult.none(EstimationResult.State.NOT_ESTIMATED, NOT_IDENTIFIED_REASON);
+                    d.state = NOT_IDENTIFIED;
+                    d.outputs.put("reason", NOT_IDENTIFIED_REASON);
+                    d.outputs.put("rejected_model", pinned.best().model.toString());
+                    rejections.add("ESTIMATION:" + NOT_IDENTIFIED + ":" + NOT_IDENTIFIED_REASON);
+                } else if (est.best() != null) {
                     EstimationResult.Candidate best = est.best();
                     for (Quantity q : best.model.parameters().values()) {
                         Double se = best.stdErr.get(q.quantityId);
@@ -319,7 +330,7 @@ public final class ResponseEvaluator implements Serializable {
         Map<String, Quantity> times = new java.util.LinkedHashMap<>();
         for (String k : new String[] {"t10", "t50", "t63", "t90"}) times.put(k, observed.get(k));
         List<EvidenceArtifact> artifacts = ResponseEvidenceWriter.artifacts(g.methodRunId, c.event, c.data, fit,
-                null, null, null, y0, c.r1, times, residuals, resAcf, est, freq, rejections);
+                null, null, null, y0, c.r1, times, residuals, resAcf, pinned != null ? pinned : est, freq, rejections);
         if (report != null && priorHoldout != null && est != null && est.best() != null) {
             artifacts.addAll(modelCheckEvidence(g.methodRunId, c.event.pathId, est.best(), residuals, priorHoldout, priorU0, start));
         }

@@ -1000,3 +1000,23 @@ Tests (targeted, Docker Maven `-Dtest=<list>`, dotnet `--filter`):
 
 Digests: none expected to change - no frozen fixture declares a loop class, a multi-stage cascade or a required duty, and
 `FusionStep` is untouched.
+
+## R02 lab follow-ups - cascade servo test (CHG-440, CHG-441)
+
+Lab run 20 Dec, scenario `cascade-sp-steps` (copy loops LTA_TIC10101 / LTA_FIC10102, master set point stepped every 8 min).
+Branch `feat/loop-types-r02h`. Engine only (Flink); no SQL, no contract key, no new topic or state field.
+
+| CHG | Finding | What changed |
+|---|---|---|
+| CHG-440 | The pair's outer model read tau 7199.99 s (the 7200 s bound), dead time 108 s, gain -99. Every master event was an INPUT_TEST: a feedback move of the master's OP while the cascade was closed (master in automatic), fitted with the open-loop output-error method, and each one, while open, hid the master's set-point steps, so no outer event was ever a servo step | A closed master opens **set-point events only** (`RoleInput.referenceOnly`, set by `CascadeResponseRules` for the master; `ResponseCapture.detect` skips the applied-input detector): its set-point steps are SERVO_STEP events on SLAVE_SP_TO_PV, fitted with the closed-loop method (PEM), as SME table 2.3 asks. `EstimatorRegistry`: an input test on a closed master is not legal (`CASCADE_MASTER_OP_IS_FEEDBACK_WHILE_CLOSED`, no estimator). `ResponseEvaluator`, every loop: a best fit with a parameter against its bound (`boundsHit`, the estimator's existing flag) publishes **no model** - subgate D `MODEL_NOT_IDENTIFIED` / `PARAMETER_AT_BOUND`, the rejected fit kept in `rejected_model` and the candidate evidence, model state NONE, so it never reaches the pair stage. Slave and standalone capture rules unchanged |
+| CHG-441 | The set-point steps read as both loops cycling with the same period: cause MASTER_TUNING_OR_DISTURBANCE | The cascade cycle checks (each loop's cycle period, who leads, the master's output swing period) read the dynamics segment's longest run with the **master set point steady** (`MasterSpSteady`: no move beyond `sp_quiet_band_pct_of_span` of the master's span within `sp_quiet_hold_s`, the pair's existing quiet-SP rule). A window whose master set point never moves reads exactly the segment it read before, so a real oscillation on a constant set point is found with the same figures |
+
+Lab expectation after redeploy: master events SERVO_STEP (no INPUT_TEST on LTA_TIC10101), an outer model near the plant's
+(tau about 90 s plus the slave's lag, gain about -0.6 degC/%) or no model, never a pinned value; the pair cause no longer
+MASTER_TUNING_OR_DISTURBANCE from the steps. Existing pinned outer models stay in the database until a new pair record
+replaces them.
+
+Frozen digests that may move (the lead's merged-branch run): fixtures where an output-error fit sits against a bound now
+publish no model (Response parity / recalculation digests); cascade fixtures whose master set point steps (LoopSim cascade,
+Phase 2 / 3 parity) read their cycle checks on the steady run. A fixture with a constant master set point and no bound hit
+is unchanged.
