@@ -28,6 +28,7 @@ public class SpeedRatioTest {
         n.methodRunId = "run-" + event;
         n.modelState = state;
         n.family = "FOPDT";
+        n.pathId = "SLAVE".equals(role) ? "VP_TO_PV" : "SLAVE_SP_TO_PV";       // CHG-446: the two kinds the ratio combines
         n.deadTimeS = theta;
         n.timeConstantS = tau;
         n.sampleGridS = grid;

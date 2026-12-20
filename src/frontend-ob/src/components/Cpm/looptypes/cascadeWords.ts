@@ -88,6 +88,11 @@ export const SPEED_RATIO_REASON: Record<string, string> = {
   INNER_MODEL_MISSING: 'No slave model yet',
   OUTER_MODEL_MISSING: 'No master model yet',
   SAMPLES_TOO_SLOW: 'Samples too slow to tell the two speeds apart',
+  // CHG-446: models the ratio does not combine
+  INNER_MODEL_KIND_MISMATCH: 'Slave model is not from its own output',
+  OUTER_MODEL_KIND_MISMATCH: 'Master model is not against the slave set point',
+  INNER_MODEL_NOT_IDENTIFIED: 'Slave model not identified',
+  OUTER_MODEL_NOT_IDENTIFIED: 'Master model not identified',
 };
 /** Where the ratio came from: the two response models, or the two integral times while no model pair exists. */
 export const SPEED_BASIS_WORD: Record<string, string> = { MODEL: 'From the response models', INTEGRAL_TIME: 'From the integral times' };

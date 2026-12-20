@@ -16,6 +16,17 @@ import com.ams.flink.cplm.structure.RoleDefaults;
  *       {@link #MIN_GRID_MULTIPLE} sample intervals of its event cannot be told apart from the sampling (SAMPLES_TOO_SLOW).
  *       When only the inner loop is too fast for its samples, the ratio is at least outer / ({@value #MIN_GRID_MULTIPLE} x
  *       grid): reported as {@code ratio_lower_bound}, the state stays NOT_RESOLVABLE.</li>
+ *   <li><b>Like with like</b> (CHG-446, lab run 6; R02 G04: record the input/output path, never mix model kinds under one
+ *       ratio). The documented convention (loop-types-phase3-design.md 2.3 / 2.6): the inner model is the slave's own process -
+ *       its output (VP where usable, else OP, or an approved test) to its PV - and the outer model the master's PV against the
+ *       slave set point (SLAVE_SP_TO_PV). A note of any other kind, or without a path, is not combined: NOT_RESOLVABLE,
+ *       INNER_MODEL_KIND_MISMATCH / OUTER_MODEL_KIND_MISMATCH.</li>
+ *   <li><b>No edge models</b> (CHG-446, lab run 6: inner dead time 582.5 s on a 605 s window, outer 316.5 s on 235 s - a false
+ *       POOR 1.26): a model whose dead time is half its event's window or more cannot be told from the window's edge - it is no
+ *       identified model, so no ratio: INNER_MODEL_NOT_IDENTIFIED / OUTER_MODEL_NOT_IDENTIFIED.</li>
+ *   <li><b>Faster than the samples</b> (CHG-446 with CHG-445): a slave event whose fit found the response faster than its
+ *       samples has no model but says the loop is fast: NOT_RESOLVABLE SAMPLES_TOO_SLOW with the same lower bound as a model
+ *       shorter than 3 sample intervals (outer / (3 x the inner event's grid)), never INNER_MODEL_MISSING.</li>
  *   <li><b>The bands</b> are the Phase 2 role defaults (SME note, L8): GOOD at 4 or more (10 preferred), POOR at 3 or less,
  *       ACCEPTABLE between.</li>
  * </ul>
@@ -23,6 +34,14 @@ import com.ams.flink.cplm.structure.RoleDefaults;
 public final class SpeedRatio {
     /** A model's effective time must cover this many sample intervals of its event to be resolved. */
     public static final double MIN_GRID_MULTIPLE = 3.0;
+    /** CHG-446: the model kinds (input paths) the ratio combines - the slave's own process and the master against the slave SP. */
+    public static final java.util.Set<String> INNER_PATHS = java.util.Collections.unmodifiableSet(
+            new java.util.HashSet<>(java.util.Arrays.asList("OP_TO_PV", "VP_TO_PV", "EXOGENOUS_TEST")));
+    public static final String OUTER_PATH = "SLAVE_SP_TO_PV";
+    public static final String INNER_KIND_MISMATCH = "INNER_MODEL_KIND_MISMATCH", OUTER_KIND_MISMATCH = "OUTER_MODEL_KIND_MISMATCH";
+    public static final String INNER_NOT_IDENTIFIED = "INNER_MODEL_NOT_IDENTIFIED", OUTER_NOT_IDENTIFIED = "OUTER_MODEL_NOT_IDENTIFIED";
+    /** CHG-446: a dead time at or beyond this share of the event's window is the window's edge, not an identified delay. */
+    public static final double MAX_DEAD_TIME_SHARE_OF_WINDOW = 0.5;
 
     public final double ratio, lowerBound, innerTimeS, outerTimeS;
     public final String state, reason, innerBasis, outerBasis;
@@ -66,6 +85,12 @@ public final class SpeedRatio {
         return t > 0 ? new Time(t, "DEAD_TIME_PLUS_LAGS", null) : new Time(Double.NaN, null, "NO_EFFECTIVE_TIME");
     }
 
+    /** CHG-446: true when the model's dead time reaches half its event's window (the window known), i.e. the edge of the fit. */
+    static boolean atWindowEdge(PairModelNote n) {
+        double windowS = (n.tEndMs - n.t0Ms) / 1000.0;
+        return windowS > 0 && Double.isFinite(n.deadTimeS) && n.deadTimeS >= MAX_DEAD_TIME_SHARE_OF_WINDOW * windowS;
+    }
+
     static boolean resolved(Time t, PairModelNote n) {
         return !(Double.isFinite(n.sampleGridS) && n.sampleGridS > 0) || t.seconds >= MIN_GRID_MULTIPLE * n.sampleGridS;
     }
@@ -76,6 +101,17 @@ public final class SpeedRatio {
         Time ti = effectiveTime(inner);
         if (outer == null) return notResolvable("OUTER_MODEL_MISSING", Double.NaN, ti, null);
         Time to = effectiveTime(outer);
+        if (!INNER_PATHS.contains(inner.pathId)) return notResolvable(INNER_KIND_MISMATCH, Double.NaN, ti, to);   // CHG-446
+        if (!OUTER_PATH.equals(outer.pathId)) return notResolvable(OUTER_KIND_MISMATCH, Double.NaN, ti, to);
+        if (atWindowEdge(inner)) return notResolvable(INNER_NOT_IDENTIFIED, Double.NaN, ti, to);
+        if (atWindowEdge(outer)) return notResolvable(OUTER_NOT_IDENTIFIED, Double.NaN, ti, to);
+        // CHG-446: an event too fast for its samples (no model, CHG-445): the outer one gives nothing, the inner one a lower bound
+        if (outer.fasterThanSamples) return notResolvable("SAMPLES_TOO_SLOW", Double.NaN, ti, to);
+        if (inner.fasterThanSamples) {
+            boolean grid = Double.isFinite(inner.sampleGridS) && inner.sampleGridS > 0;
+            if (!to.known() || !resolved(to, outer) || !grid) return notResolvable("SAMPLES_TOO_SLOW", Double.NaN, ti, to);
+            return notResolvable("SAMPLES_TOO_SLOW", to.seconds / (MIN_GRID_MULTIPLE * inner.sampleGridS), ti, to);
+        }
         if (!ti.known()) return notResolvable(ti.reason, Double.NaN, ti, to);
         if (!to.known()) return notResolvable(to.reason, Double.NaN, ti, to);
         if (!resolved(to, outer)) return notResolvable("SAMPLES_TOO_SLOW", Double.NaN, ti, to);

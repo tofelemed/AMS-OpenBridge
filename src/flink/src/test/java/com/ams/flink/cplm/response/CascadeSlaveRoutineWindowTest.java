@@ -121,6 +121,7 @@ public class CascadeSlaveRoutineWindowTest {
         assertNotNull(inner);
         PairModelNote outer = new PairModelNote();
         outer.role = "MASTER";
+        outer.pathId = "SLAVE_SP_TO_PV";                                       // CHG-446: the master's model against the slave set point
         outer.deadTimeS = 10;
         outer.timeConstantS = 120;
         outer.sampleGridS = 1;
