@@ -1061,3 +1061,46 @@ Frozen digests that may move (the lead's merged-branch run): fixtures where an o
 publish no model (Response parity / recalculation digests); cascade fixtures whose master set point steps (LoopSim cascade,
 Phase 2 / 3 parity) read their cycle checks on the steady run. A fixture with a constant master set point and no bound hit
 is unchanged.
+
+## R02 lab follow-ups - inner model and input tests (CHG-442, CHG-443)
+
+Follow-up to CHG-440 / CHG-441 (same lab scenario `cascade-sp-steps`). Branch `feat/loop-types-r02i`. Engine only (Flink);
+no SQL, no contract key, no new topic or state field, no frontend change (the new event type and legality code read through
+the existing generic labels).
+
+| CHG | Finding | What changed |
+|---|---|---|
+| CHG-442 | The pair read `INNER_MODEL_MISSING`, so the speed ratio never resolved. The slave (LTA_FIC10102, CAS) takes its set point from the master, which writes it all the time: each slave CASCADE_SP_STEP was superseded by the next master move (NR-007 rule), again and again, so every slave event closed CENSORED and was never fitted | A slave in CAS / RCAS (`RoleInput.remoteReference`; the ratio slave in CAS too, documented "as a cascade slave") keeps a clean step as today. When a further set-point move arrives while its step event is open, the step event is still censored SUPERSEDED_BY_EVENT, but the next event is a **ROUTINE_IDENTIFICATION window from the same first step** (spec §2.4: "sufficiently exciting operating data using an eligible closed-loop estimator"), carrying the whole input sequence. The window is never superseded; it closes COMPLETE when the PV settles or after `routineWindowS` (default 600 s, job argument `--g12-routine-window-s`, in the settings hash only when not 600), and is fitted with the closed-loop method (PEM, or the integrating PEM) against the slave's own valve path. A slave whose set point never steps opens nothing (the pair keeps INNER_MODEL_MISSING); a window without reference excitation gets `NO_EXCITATION` / `NO_REFERENCE_EXCITATION`, no model; a fit at a bound stays MODEL_NOT_IDENTIFIED (CHG-440). Master and standalone capture unchanged. Files: `RoutineWindow` (new), `ResponseCapture` (settle helpers moved verbatim to `CaptureSettle` to stay under 500 lines), `ResponseJobConfig` |
+| CHG-443 | A standalone loop in automatic opened INPUT_TEST events on its own OP moves - its controller's feedback, not an experiment - and fitted them open loop (output-error). Since CHG-440 a stuck fit there read "model not identified", but the events were still wrong | The master rule generalised to every loop. Every capture mode is closed loop (manual words never capture, owner decision 22 Nov item 1 "no capture in Manual" kept; an **unknown mode captures nothing**, i.e. it is treated as not open), so **no loop opens an INPUT_TEST** (`ResponseCapture.detect` runs the applied-input detector only under the rollback switch) and an INPUT_TEST the capture made is **not legal** (`EstimatorRegistry` `OP_IS_FEEDBACK_WHILE_CLOSED` on OP / VP paths; a master keeps `CASCADE_MASTER_OP_IS_FEEDBACK_WHILE_CLOSED`; an approved exogenous test record, path EXOGENOUS_TEST, stays legal). Set-point events (SERVO_STEP, CASCADE_SP_STEP, RAMP_TRACKING, routine windows) are unchanged. Rollback switch: job argument `--response-closed-loop-input-tests true` (Response job; the recalculation forwards it) restores the previous behaviour byte for byte (deliberately outside the settings hash) |
+
+**Owner decision conflict (CHG-443):** `system-response-owner-decisions.md` item 1 (22 Nov) says the events from the
+controller's own output moves in Auto are **kept**, "the only source of models today". CHG-443 reverses that on the lab
+follow-up request of 20 Dec. Effect: a loop whose set point never moves gets no System Response model any more. The owner
+should confirm; until then the rollback switch gives the old behaviour without a new jar.
+
+**Tests:** new `CascadeSlaveRoutineWindowTest` (5: a slave with a moving set point gets a window and an inner model, K 1 /
+tau 10 / theta 2 recovered, the speed ratio resolves; the same signal on a standalone loop keeps the supersede rule; a clean
+step stays a CASCADE_SP_STEP; no excitation = no event and no model; the window length is outside the default hash) and
+`StandaloneInputTestRuleTest` (7: no input test in AUT, nothing in MAN / unknown / IMAN / ROUT, the set-point step stays the
+event, input test on feedback not legal, the switch reaches the recalculation, the frozen standalone scenario under both
+rules). One Maven batch of 28 classes: 153 tests, 1 failure (the `RecalcResponseTest` control below), then the two edited
+classes again.
+
+**Frozen results:** none moved. `LoopTypesPhase3ParityTest` (and `ResponseHealthGateTest`, `LoopTypesPhase4ResponseParityTest`,
+`LoopTypesPhase4RecalcParityTest`, `TypeResponseTest`, `TypeResponseSplitTest`, `CascadeResponseLiveTest`) pass with their
+recorded digests: the frozen standalone scenario's only output step is made in MAN, where nothing is captured, and all its
+seven events are set-point steps in AUT. Unit tests whose subject is an AUT output step (`ResponseCaptureEvaluatorTest`,
+`ResponseNoiseBandTest`, `ResponseTuningEvaluatorTest`, `CensoredStepReopenTest`) run under the rollback switch;
+`CascadeMasterOuterModelTest`'s standalone control now sees the SERVO_STEP at 400 s instead of the INPUT_TEST at 370 s.
+`RecalcResponseTest` (CHG-235 warm-up control) relied on an AUT output step inside an open capture becoming a fresh input
+event in a replay without warm-up; by default that cannot happen any more (now asserted), so the control runs under the switch.
+
+### Behaviour to record in prod_decision.md (CHG-442 / CHG-443)
+
+| Item | Decision |
+|---|---|
+| Input tests | No loop opens an INPUT_TEST on its controller's own output moves (every capture mode is automatic = closed loop). System Response models come only from set-point events (servo steps, cascade set-point steps, ramps) and slave routine windows. **Standalone loops that had models only from output moves in AUT get none from now on** (their stored models stay until replaced) |
+| Unknown mode | Not open loop: no capture at all (as before), so no input test |
+| Rollback | `--response-closed-loop-input-tests true` on the Response job submit (and the recalculation's arguments, which forward it): the previous release's results, same hashes and ids. Default false |
+| Cascade slave | A slave in CAS / RCAS whose set point keeps moving gets a ROUTINE_IDENTIFICATION window (600 s, `--g12-routine-window-s`) from its first step, fitted closed loop: this is the inner model of the pair and the speed ratio. A clean step that settles stays a CASCADE_SP_STEP |
+| Swap | Response job resubmitted without state, as always; no other job affected |

@@ -19,7 +19,8 @@ import com.ams.flink.cplm.structure.TypeDefaults;
  * <ul>
  *   <li><b>Ratio slave (inner model):</b> as a cascade slave - captured in the job's capture modes and in CAS / RCAS (its
  *       normal mode: the set point comes from the ratio block); a set-point step in CAS / RCAS is a remote-reference step
- *       (CASCADE_SP_STEP, the closed-loop method of a servo step). Its own output (VP when usable) is the input.</li>
+ *       (CASCADE_SP_STEP, the closed-loop method of a servo step); CHG-442: a further move while it is open makes it a
+ *       routine-identification window, as for a cascade slave. Its own output (VP when usable) is the input.</li>
  *   <li><b>Split-range controller:</b> with both valves' split points the input is the controller output on both sides (the
  *       loop's VP is valve A's only), captured as today; at the close the event's side is judged from its applied input
  *       ({@link #eventSide}): CROSSED is censored SPLIT_POINT_CROSSED, AT_SPLIT (no value clearly on a side) is censored

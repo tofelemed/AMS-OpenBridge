@@ -224,7 +224,8 @@ public final class RecalcPlan implements Serializable {
     private static String[] responseArgs(ParameterTool p) {
         List<String> args = new ArrayList<>();
         for (Map.Entry<String, String> e : p.toMap().entrySet()) {
-            if (!e.getKey().startsWith("g12-") && !"response-capture-modes".equals(e.getKey())) continue;
+            boolean response = "response-capture-modes".equals(e.getKey()) || "response-closed-loop-input-tests".equals(e.getKey());   // CHG-443
+            if (!e.getKey().startsWith("g12-") && !response) continue;
             args.add("--" + e.getKey());
             args.add(e.getValue());
         }

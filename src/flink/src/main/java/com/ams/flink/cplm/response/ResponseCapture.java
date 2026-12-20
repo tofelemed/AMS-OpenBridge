@@ -36,6 +36,12 @@ public final class ResponseCapture implements Serializable {
         public final boolean uAppliedAvailable;
         /** CHG-212: the tuning in force at the step, {@code [sinceS, p, i, d]} (NaN = not sent); null when none had arrived. */
         public final double[] tuningAtT0;
+        /**
+         * CHG-443: captured with the loop in a closed-loop (automatic) mode - true for every capture this class closes (it captures
+         * in no other mode), so an INPUT_TEST here is the controller's feedback. False only for a dataset built by hand (an
+         * exogenous test record).
+         */
+        public final boolean closedLoop;
 
         Closed(ResponseEvent event, EventDataset data, double u0, double r0, double r1, Double duApplied, String pathReason, boolean uAppliedAvailable) {
             this(event, data, u0, r0, r1, duApplied, pathReason, uAppliedAvailable, null);
@@ -43,6 +49,11 @@ public final class ResponseCapture implements Serializable {
 
         Closed(ResponseEvent event, EventDataset data, double u0, double r0, double r1, Double duApplied, String pathReason, boolean uAppliedAvailable,
                double[] tuningAtT0) {
+            this(event, data, u0, r0, r1, duApplied, pathReason, uAppliedAvailable, tuningAtT0, false);
+        }
+
+        Closed(ResponseEvent event, EventDataset data, double u0, double r0, double r1, Double duApplied, String pathReason, boolean uAppliedAvailable,
+               double[] tuningAtT0, boolean closedLoop) {
             this.event = event;
             this.data = data;
             this.u0 = u0;
@@ -52,6 +63,7 @@ public final class ResponseCapture implements Serializable {
             this.pathReason = pathReason;
             this.uAppliedAvailable = uAppliedAvailable;
             this.tuningAtT0 = tuningAtT0;
+            this.closedLoop = closedLoop;
         }
     }
 
@@ -221,7 +233,9 @@ public final class ResponseCapture implements Serializable {
         if (healthIneligible || unsupported != null) return closed;
 
         if (machine.open() == null) {
-            if (auto && good) closed.addAll(detect(vpMapped, tS, role != null && role.remoteReference, role != null && role.referenceOnly));   // no authority, no capture (spec §2.4)
+            // no authority, no capture (spec §2.4); CHG-443: OP moves open input tests only under the rollback switch
+            boolean referenceOnly = role != null && role.referenceOnly || !cfg.closedLoopInputTests;
+            if (auto && good) closed.addAll(detect(vpMapped, tS, role != null && role.remoteReference, referenceOnly));
         } else {
             // NR-007 (lab finding: the streaming capture never looked for a second step while one was open, so an interrupted
             // step read COMPLETE): a sustained change of the open event's driving signal supersedes it - the first event is
@@ -239,18 +253,25 @@ public final class ResponseCapture implements Serializable {
                 closed.addAll(censorByGuard(guard, tS));
                 return closed;
             }
-            if (good && auto && supersedeOnChange(s.sp, uApplied, tS, vpMapped)) {
+            if (good && auto && supersedeOnChange(s.sp, uApplied, tS, vpMapped, role != null && role.remoteReference)) {
                 closed.addAll(closeSuperseded());
                 closed.addAll(tuningFromStep(lastEventT0));
                 if (machine.open() == null) return closed;
                 closed.addAll(guardFromStep(lastEventT0));                       // the merged event from its own step (lastEventT0, just set)
                 if (machine.open() == null) return closed;
             }
+            if (RoutineWindow.full(machine.open(), tS, cfg)) {                     // CHG-442: a full routine window is complete
+                guards.reset();
+                machine.qualified(tS);
+                if (machine.state() == CaptureStateMachine.State.QUALIFIED) machine.complete(tS);
+                closed.addAll(closeLast());
+                return closed;
+            }
             machine.onSample(tS);
             if (machine.state() == CaptureStateMachine.State.CENSORED) {
                 guards.reset();
                 closed.addAll(closeLast());
-            } else if (settled(tS)) {
+            } else if (CaptureSettle.settled(ring, cfg, machine.open(), tS)) {
                 guards.reset();
                 machine.qualified(tS);
                 if (machine.state() == CaptureStateMachine.State.QUALIFIED) {
@@ -264,10 +285,13 @@ public final class ResponseCapture implements Serializable {
         return closed;
     }
 
-    /** True when a new step of the open event's driving signal has held for eventDwellS and the machine was handed the new event. */
-    private boolean supersedeOnChange(double sp, double uApplied, double nowS, boolean vpMapped) {
+    /**
+     * True when a new step of the open event's driving signal has held for eventDwellS and the machine was handed the new event.
+     * CHG-442: for a slave in CAS / RCAS ({@code remoteReference}) the new event is a routine window from the first step.
+     */
+    private boolean supersedeOnChange(double sp, double uApplied, double nowS, boolean vpMapped, boolean remoteReference) {
         ResponseEvent open = machine.open();
-        if (open == null || nowS - open.t0Ms / 1000.0 < cfg.eventDwellS) return false;
+        if (open == null || RoutineWindow.isWindow(open) || nowS - open.t0Ms / 1000.0 < cfg.eventDwellS) return false;
         boolean isReference = open.type != EventType.INPUT_TEST;
         double now = isReference ? sp : uApplied;
         if (Double.isNaN(now)) return false;
@@ -281,6 +305,13 @@ public final class ResponseCapture implements Serializable {
         if (Math.abs(now - changeValue) >= threshold) { changeSinceS = nowS; changeValue = now; return false; }   // still moving: not a step yet
         if (nowS - changeSinceS < cfg.eventDwellS) return false;
         double t0 = changeSinceS;
+        if (RoutineWindow.replacesSupersede(remoteReference, open)) {
+            ResponseEvent window = RoutineWindow.from(open, loopId, bundleHash, t0, changeValue);
+            changeSinceS = Double.NaN;
+            lastEventT0 = open.t0Ms / 1000.0;                                     // the window starts at the chain's first step
+            machine.onCandidate(window, nowS);                                    // censors the step event SUPERSEDED_BY_EVENT
+            return true;
+        }
         EventType type = open.type;
         String pathId = InputPathResolver.resolve(commandPath, vpMapped, false).path.name();
         ResponseEvent next = new ResponseEvent(ResponseEvent.idFor(loopId, (long) (t0 * 1000), type, bundleHash), loopId, type, pathId,
@@ -292,7 +323,10 @@ public final class ResponseCapture implements Serializable {
         return true;
     }
 
-    /** CHG-440: {@code referenceOnly} (a cascade master) opens set-point events only - its OP moves are feedback, not tests. */
+    /**
+     * CHG-440: {@code referenceOnly} opens set-point events only - its OP moves are feedback, not tests: a cascade master and,
+     * CHG-443, every loop unless the rollback switch {@link ResponseJobConfig#closedLoopInputTests} is on.
+     */
     private List<Closed> detect(boolean vpMapped, double nowS, boolean remoteReference, boolean referenceOnly) {
         int n = ring.size();
         if (n < 4) return Collections.emptyList();
@@ -324,7 +358,7 @@ public final class ResponseCapture implements Serializable {
         double post = isReference ? sp[c.index] : u[c.index];
         ResponseEvent e = new ResponseEvent(ResponseEvent.idFor(loopId, (long) (t0 * 1000), type, bundleHash), loopId, type, pathId,
                 t0 * 1000, pre, post, Collections.singletonList(new double[] {t0 * 1000, post}));
-        e.preNoiseSigmaEu = preNoiseSigma(t0);                                   // CHG-204: measured once, here
+        e.preNoiseSigmaEu = CaptureSettle.preNoiseSigma(ring, cfg, t0);          // CHG-204: measured once, here
         lastEventT0 = t0;
         vpMappedAtCapture = vpMapped;
         machine.onCandidate(e, t0);
@@ -359,78 +393,6 @@ public final class ResponseCapture implements Serializable {
         if ("ACTUATOR_CONSTRAINT".equals(guard)) machine.onActuatorConstraint(tS); else machine.onRegionExit(tS);
         guards.reset();
         return closeLast();
-    }
-
-    /**
-     * The capture may close as settled only when the tail is BOTH a stable endpoint support (range within
-     * stableBandEu over tailDwellS, spec §2.5 endpoints) AND inside the settle band around that endpoint for the
-     * whole tail dwell - the same B_resp = max(abs, rel x |dy|, noise floor) the metric uses. Closing on the range
-     * test alone left settle_response right-censored on captures the job itself had declared settled (lab, 2B).
-     * CHG-204: both bands are in the loop's units and widen to its pre-step noise band (ResponseScale) from the
-     * noise sigma stored on the event at detection; the metric (ResponseEvaluator) reads the same stored value for
-     * its settle, baseline and endpoint bands, so the job's settle decision and settle_response use the same band.
-     */
-    private boolean settled(double nowS) {
-        ResponseEvent e = machine.open();
-        if (e == null) return false;
-        double t0 = e.t0Ms / 1000.0;
-        if (nowS - t0 < cfg.minCaptureS) return false;
-        double from = nowS - cfg.tailDwellS;
-        List<Double> tail = new ArrayList<>();
-        for (int i = ring.size() - 1; i >= 0; i--) {
-            double[] row = ring.get(i);
-            if (row[0] < from) break;
-            if (row[4] == 0) continue;
-            tail.add(row[1]);
-        }
-        if (tail.size() < 3) return false;
-        double min = Double.POSITIVE_INFINITY, max = Double.NEGATIVE_INFINITY;
-        for (double v : tail) {
-            min = Math.min(min, v);
-            max = Math.max(max, v);
-        }
-        ResponseScale scale = ResponseScale.of(cfg);
-        if (max - min > scale.stableBandEu(e.preNoiseSigmaEu)) return false;
-        double yss = median(tail);
-        List<Double> pre = new ArrayList<>();
-        for (double[] row : ring) if (row[0] >= t0 - cfg.preSupportS && row[0] < t0 && row[4] > 0) pre.add(row[1]);
-        double dy = pre.size() >= 3 ? yss - median(pre) : 0;
-        double band = com.ams.flink.cplm.response.metrics.Settling.responseBand(scale.absSettlingBandEu(), cfg.relSettlingBand, dy, scale.noiseFloorEu(e.preNoiseSigmaEu));
-        // the settle dwell is measured from the band ENTRY - the earliest sample from which every later sample is
-        // in band - exactly as the metric measures it; "every sample inside the trailing window is in band" is
-        // weaker when the window's start falls between samples (lab: entry 4.3 s inside the window -> censored)
-        double entry = Double.NaN;
-        for (int i = ring.size() - 1; i >= 0; i--) {
-            double[] row = ring.get(i);
-            if (row[0] < t0) break;
-            if (row[4] == 0) continue;
-            if (Math.abs(row[1] - yss) > band) break;
-            entry = row[0];
-        }
-        return !Double.isNaN(entry) && nowS - entry >= cfg.tailDwellS;
-    }
-
-    /** CHG-204: the PV noise sigma before t0 on the samples the event dataset counts valid (good, AUTO), as the metric would read it. */
-    private double preNoiseSigma(double t0) {
-        List<double[]> rows = new ArrayList<>();
-        for (double[] row : ring) if (row[0] >= t0 - cfg.preSupportS && row[0] < t0) rows.add(row);
-        int m = rows.size();
-        double[] t = new double[m], y = new double[m];
-        boolean[] v = new boolean[m];
-        for (int i = 0; i < m; i++) {
-            double[] row = rows.get(i);
-            t[i] = row[0];
-            y[i] = row[1];
-            v[i] = row[4] > 0 && row[5] > 0;
-        }
-        return ResponseScale.preStepNoiseSigma(t, y, v, t0, cfg.preSupportS);
-    }
-
-    private static double median(List<Double> vals) {
-        List<Double> s = new ArrayList<>(vals);
-        java.util.Collections.sort(s);
-        int n = s.size();
-        return n % 2 == 1 ? s.get(n / 2) : 0.5 * (s.get(n / 2 - 1) + s.get(n / 2));
     }
 
     private List<Closed> closeLast() {
@@ -481,7 +443,7 @@ public final class ResponseCapture implements Serializable {
         InputPathResolver.Resolution res = InputPathResolver.resolve(commandPath, vpMappedAtCapture, false);
         Double du = e.type == EventType.INPUT_TEST ? e.postAmplitude - e.preAmplitude : null;
         EventDataset d = new EventDataset(t, y, r, u, v, t0, tEnd);
-        return Collections.singletonList(new Closed(e, d, u0, r0, r1, du, res.reason, res.uAppliedAvailable, tuning.at(t0)));
+        return Collections.singletonList(new Closed(e, d, u0, r0, r1, du, res.reason, res.uAppliedAvailable, tuning.at(t0), true));
     }
 
     private void evict(double nowS) {

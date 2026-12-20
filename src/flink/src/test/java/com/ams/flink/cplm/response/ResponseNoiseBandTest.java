@@ -38,6 +38,7 @@ public class ResponseNoiseBandTest {
         c.thetaMaxS = 30;
         c.tauMaxS = 300;
         c.fitBudgetMs = 60_000;
+        c.closedLoopInputTests = true;                                 // CHG-443: the AUT output step is the subject (rollback rule)
         return c;
     }
 
