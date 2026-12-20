@@ -11,7 +11,10 @@ public final class RoleInput {
     public final boolean capture;
     /** The master: its own OP is the applied input (the slave SP target), never a VP. */
     public final boolean forceOp;
-    /** The slave in CAS / RCAS: a set-point step comes from the master (event type CASCADE_SP_STEP). */
+    /**
+     * The slave in CAS / RCAS: a set-point step comes from the master (event type CASCADE_SP_STEP); CHG-442: a further move
+     * while it is open makes it a routine-identification window, not a superseding step.
+     */
     public final boolean remoteReference;
     /** The master: leaving capture censors the open event CASCADE_NOT_CLOSED (else MODE_TRANSFER, as today). */
     public final boolean cascadeLeave;

@@ -54,8 +54,13 @@ public class LoopTypesPhase3ParityTest {
     }
 
     static Live live(List<CplmNormalizedSample> samples) throws Exception {
+        return live(samples, NO_FIT_BUDGET);
+    }
+
+    /** CHG-443: the live operator under the given job arguments. */
+    static Live live(List<CplmNormalizedSample> samples, String[] args) throws Exception {
         KeyedOneInputStreamOperatorTestHarness<String, CplmNormalizedSample, String> h = new KeyedOneInputStreamOperatorTestHarness<>(
-                new KeyedProcessOperator<>(new CplmResponseAnalysisJob.ResponseProcessFunction(ResponseJobConfig.fromArgs(NO_FIT_BUDGET), "LIVE", "")),
+                new KeyedProcessOperator<>(new CplmResponseAnalysisJob.ResponseProcessFunction(ResponseJobConfig.fromArgs(args), "LIVE", "")),
                 s -> s.loopId, Types.STRING);
         h.setStateBackend(new HashMapStateBackend());
         h.open();
@@ -69,7 +74,12 @@ public class LoopTypesPhase3ParityTest {
     }
 
     static List<String> replay(List<CplmNormalizedSample> samples) {
-        BoundedResponseReplay r = new BoundedResponseReplay(ResponseJobConfig.fromArgs(NO_FIT_BUDGET), "LIVE", "");
+        return replay(samples, NO_FIT_BUDGET);
+    }
+
+    /** CHG-443: the bounded replay under the given job arguments. */
+    static List<String> replay(List<CplmNormalizedSample> samples, String[] args) {
+        BoundedResponseReplay r = new BoundedResponseReplay(ResponseJobConfig.fromArgs(args), "LIVE", "");
         List<String> out = new ArrayList<>();
         for (CplmNormalizedSample s : samples) for (BoundedResponseReplay.Event e : r.onSample(s)) out.add(e.result.toJson());
         return out;

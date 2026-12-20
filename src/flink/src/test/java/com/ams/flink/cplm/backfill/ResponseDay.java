@@ -166,7 +166,8 @@ final class ResponseDay {
      * event closed long before the range), 56 at 01:45 - three hours before the range start, its PV oscillating (1.0 at
      * 300 s) until 06:15 so the capture never settles and closes at its 4 h limit, 05:45, inside the range - and 52 at
      * 07:00 (an event in the range). At 05:00, inside the open capture, the OP steps by 5: live sees no new event there; a
-     * replay that missed the 01:45 step would take it for a fresh input step.
+     * replay that missed the 01:45 step would take it for a fresh input step (only under the CHG-443 rollback switch
+     * --response-closed-loop-input-tests: by default an AUT output move is feedback, never a test input).
      */
     static final String FIC8 = "FIC-808";
     static final long FIC8_LONG_STEP = READ_FROM + HOUR + 45 * MIN;

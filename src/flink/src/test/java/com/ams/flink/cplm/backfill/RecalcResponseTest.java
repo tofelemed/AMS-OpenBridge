@@ -178,8 +178,15 @@ public class RecalcResponseTest {
         assertFalse("nothing of the open capture is sent again", with.sentStarts().stream().anyMatch(s -> s > openStart && s < openEnd));
         assertEquals("the operator reads the same warm-up", with.sentIds(), byEvent(RecalcJobRun.operator(p, Collections.emptyList()).responses, RUN_A).keySet());
 
+        // CHG-443: the 05:00 OP step is made in AUT - controller feedback, no input test - so even a replay without the
+        // warm-up stores nothing inside the span; the control needs the closed-loop input-test rollback switch.
+        Replayed withoutDefault = replay808(RecalcPlan.fromArgs(ParameterTool.fromArgs(ResponseDay.args(RUN_A, ResponseDay.FIC8, readFrom,
+                firstMark, LAST_MARK, "--response-warmup-ms", "0")), Collections.emptyMap()));
+        assertFalse("without the warm-up the replay never saw the step", withoutDefault.seen.containsKey(openId));
+        assertFalse("CHG-443: an AUT output move is not a test input, nothing inside the span",
+                withoutDefault.sentStarts().stream().anyMatch(s -> s > openStart && s < openEnd));
         Replayed without = replay808(RecalcPlan.fromArgs(ParameterTool.fromArgs(ResponseDay.args(RUN_A, ResponseDay.FIC8, readFrom, firstMark,
-                LAST_MARK, "--response-warmup-ms", "0")), Collections.emptyMap()));
+                LAST_MARK, "--response-warmup-ms", "0", "--response-closed-loop-input-tests", "true")), Collections.emptyMap()));
         assertFalse("without the warm-up the replay never saw the step", without.seen.containsKey(openId));
         assertTrue("the control: a second event inside the live capture's span would be stored",
                 without.sentStarts().stream().anyMatch(s -> s > openStart && s < openEnd));

@@ -12,7 +12,10 @@ import com.ams.flink.cplm.structure.CompoundMode;
  * <ul>
  *   <li><b>Slave (inner model):</b> its own output (VP when usable, else OP) to its PV, as a standalone loop - captured in the
  *       job's capture modes (AUT) and, as its normal mode, in CAS / RCAS. A set-point step while in CAS / RCAS came from the
- *       master: event type CASCADE_SP_STEP (the closed-loop method, as a servo step).</li>
+ *       master: event type CASCADE_SP_STEP (the closed-loop method, as a servo step). CHG-442: the master writes that set point all
+ *       the time, so a further move during the event turns it into a ROUTINE_IDENTIFICATION window from the same step (fitted
+ *       SP-excited with the closed-loop method) instead of superseding it again and again (ResponseCapture, RoutineWindow).
+ *       CHG-443: its OP moves open no input test (it is in automatic or cascade: closed loop).</li>
  *   <li><b>Master (outer model):</b> only while the cascade is CLOSED ({@link CascadeState}: slave CAS / RCAS, master
  *       AUT / CAS / RCAS). Its output is the slave's set-point target, not a valve: input path SLAVE_SP_TO_PV with the
  *       master's own OP as the applied input (CENTUM scaling makes it the slave SP), never a VP. Leaving CLOSED during an

@@ -147,8 +147,9 @@ public final class ResponseEvaluator implements Serializable {
         double y0 = observed.get("baseline_pv").available() ? observed.get("baseline_pv").value : c.data.y[0];
         G12Result.Subgate d = g.subgates.get("D");
         InputPathResolver.Path path = InputPathResolver.Path.valueOf(c.event.pathId);
-        String legality = EstimatorRegistry.legality(path, c.event.type, family, c.uAppliedAvailable);   // CHG-290: a closed master
-        ModelEstimator estimator = censored ? null : EstimatorRegistry.forPath(path, c.event.type, family, c.uAppliedAvailable);
+        boolean feedbackInput = c.closedLoop && !cfg.closedLoopInputTests;  // CHG-443: the OP moved under its own controller
+        String legality = EstimatorRegistry.legality(path, c.event.type, family, c.uAppliedAvailable, feedbackInput);   // CHG-290: a closed master
+        ModelEstimator estimator = censored ? null : EstimatorRegistry.forPath(path, c.event.type, family, c.uAppliedAvailable, feedbackInput);
         d.outputs.put("legality", legality);
         if (estimator == null) {
             d.state = censored ? "NOT_EVALUATED" : "UNSUPPORTED";

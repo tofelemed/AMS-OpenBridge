@@ -34,6 +34,35 @@ public final class EstimatorRegistry {
     }
 
     /**
+     * CHG-443: the legality when it is also known whether the event's input moved under the loop's own controller
+     * ({@code feedbackInput}: captured in a closed-loop mode, the rollback switch off). The master rule generalised to every
+     * loop: in closed loop the OP is feedback, so an INPUT_TEST there is no open-loop experiment - not legal
+     * ({@link #OP_IS_FEEDBACK}) on an OP or VP path; an approved exogenous test record (path EXOGENOUS_TEST) and a master's path
+     * (its own CHG-440 rules) are unchanged. Set-point events keep the closed-loop method. {@code feedbackInput} false = exactly
+     * {@link #legality(InputPathResolver.Path, EventType, ModelFamily, boolean)}.
+     */
+    public static String legality(InputPathResolver.Path path, EventType type, ModelFamily family, boolean uAppliedAvailable,
+                                  boolean feedbackInput) {
+        if (feedbackInputTest(path, type, family, uAppliedAvailable, feedbackInput)) return OP_IS_FEEDBACK;
+        return legality(path, type, family, uAppliedAvailable);
+    }
+
+    public static ModelEstimator forPath(InputPathResolver.Path path, EventType type, ModelFamily family, boolean uAppliedAvailable,
+                                         boolean feedbackInput) {
+        if (feedbackInputTest(path, type, family, uAppliedAvailable, feedbackInput)) return null;
+        return forPath(path, type, family, uAppliedAvailable);
+    }
+
+    /** CHG-443: the legality of an input test whose input was the loop's own closed-loop output (any loop but a closed master). */
+    public static final String OP_IS_FEEDBACK = "OP_IS_FEEDBACK_WHILE_CLOSED";
+
+    private static boolean feedbackInputTest(InputPathResolver.Path path, EventType type, ModelFamily family, boolean uAppliedAvailable,
+                                             boolean feedbackInput) {
+        return feedbackInput && type == EventType.INPUT_TEST && family.supported()
+                && (path == InputPathResolver.Path.OP_TO_PV || path == InputPathResolver.Path.VP_TO_PV);   // a master keeps its own rules
+    }
+
+    /**
      * CHG-440: the legality of an input test on a closed cascade master. Closed means the master is in automatic, so its OP
      * moves are its controller's feedback - never an exogenous excitation - and an open-loop fit of them is no outer model
      * (lab 20 Dec: tau pinned at 7200 s). Its outer model comes from its set-point steps (the closed-loop method).

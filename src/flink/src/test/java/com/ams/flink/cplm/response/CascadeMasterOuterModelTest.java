@@ -102,11 +102,12 @@ public class CascadeMasterOuterModelTest {
                 1_797_000_000_000L, "LIVE", "", 0).result;
         assertEquals("the closed-loop method", "PEM_REQUIRED_FOR_CLOSED_LOOP", g.subgates.get("D").outputs.get("legality"));
 
-        // the slave and the standalone rule keep opening input tests: the same samples with no role
+        // CHG-443: the standalone rule in automatic opens no input test either (the same samples with no role); the slave's role
+        // flag is unchanged - it opens none because every capture mode is closed loop (StandaloneInputTestRuleTest)
         List<ResponseEvent> alone = capture(null, new ArrayList<>());
-        assertEquals("standalone rule unchanged", EventType.INPUT_TEST, alone.get(0).type);
-        assertEquals(370_000.0, alone.get(0).t0Ms, 0);
-        assertFalse("the slave opens input tests as before", CascadeResponseRules.input(SLAVE, "CAS", "AUT", cfg).referenceOnly);
+        assertEquals("standalone: the set-point step is the event", EventType.SERVO_STEP, alone.get(0).type);
+        assertEquals(400_000.0, alone.get(0).t0Ms, 0);
+        assertFalse(CascadeResponseRules.input(SLAVE, "CAS", "AUT", cfg).referenceOnly);
     }
 
     @Test
