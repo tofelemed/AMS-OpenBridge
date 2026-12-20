@@ -1166,3 +1166,17 @@ mark once; the timer rules), `LongMarkCalculatorTest` 2 (frozen digest unchanged
 `LongBackfillCatchUpTest` 8, `LongBackfillProfileTest` 3, `LongBoundaryEmissionTest` 3, `LiveEvidenceEmissionTest` 2,
 `LongJobTopologyTest` 8, `LongCheckpointingTest` 1: "Tests run: 37, Failures: 0, Errors: 0, Skipped: 0". The other
 frozen digests (Phase 3 parity, H2 watch, Fusion step) do not run the Long operator and cannot move.
+
+### Lab run 6 (20 Dec 2026): cascade set-point steps on the merged jar a33252b2 (CHG-440..444)
+
+`lt_batch.py run LTA=cascade-sp-steps --minutes 45` (master set point stepped every 8 min, simulated outer time constant ~90 s).
+
+| Check | Result | |
+|---|---|---|
+| Master captures set-point steps only (CHG-440) | 3 SERVO_STEP events on SLAVE_SP_TO_PV, no input test | PASS |
+| Outer model no longer pinned at the bound (CHG-440) | time constant 461 s, dead time 317 s: not pinned, but far from the plant (~90 s, dead time 15-40 s offline) | OPEN |
+| Slave gets models from its moving set point (CHG-442) | 5 ROUTINE_IDENTIFICATION windows COMPLETE, 3 with a candidate model | PASS |
+| Inner model plausible | dead time 582 s on a 600 s window (the dead-time search edge), time constant 35 s; path VP_TO_PV; the fast flow loop reads slower than the master | OPEN |
+| Speed ratio | 1.17-1.26 "Poor" (provisional, from the two models above): wrong because the models are wrong | OPEN |
+| Steps not read as cycling (CHG-441) | pair cause NO_PAIR_PROBLEM (before: MASTER_TUNING_OR_DISTURBANCE) | PASS |
+| Long marks during the run (CHG-444) | 11:15, 11:30, 11:45 present for both loops at 12 h / 24 h, 4 h from 11:30 (first 4 h slice below the minimum samples), each once | PASS |
