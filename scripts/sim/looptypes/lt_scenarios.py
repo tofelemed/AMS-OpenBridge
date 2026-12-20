@@ -73,6 +73,15 @@ def load(tag, pct) -> Callable:
     return lambda p: setattr(p.dist[tag], "offset", pct)
 
 
+def calm(tag, sigma) -> Callable:
+    """Smaller random load on one loop (its current deviation scaled with it), so a step can settle between steps."""
+    def f(p):
+        d = p.dist[tag]
+        d.x = d.x * sigma / d.sigma if d.sigma else 0.0
+        d.sigma = sigma
+    return f
+
+
 def plant_attr(name, value) -> Callable:
     return lambda p: setattr(p, name, value)
 
@@ -110,11 +119,12 @@ SCENARIOS = [
     _cascade("cascade-closed", "Cascade closed, healthy (slave CAS, master AUT)", [],
              "Cascade state Closed; both loops judged; no pair findings"),
     _cascade("cascade-sp-steps", "Cascade closed, healthy; master set-point steps at 4, 12 and 20 min (System Response)",
-             MASTER_STEPS,
+             [(0, calm(M, 0.3)), (0, calm(S, 0.3))] + MASTER_STEPS,
              "Cascade state Closed. Lab 20 Dec: the step sequence itself reads as a shared cycle - candidate "
              "MASTER_TUNING_OR_DISTURBANCE, unresolved (SME question: should servo steps count as a cycle?)",
              p3="Master set-point steps give outer events (path SLAVE_SP_TO_PV) with both modes stored; slave events inner; "
-                "pair record with the speed ratio from the two models well above 3 (GET /structures/{id}/response)", minutes=25.0),
+                "pair record with the speed ratio from the two models well above 3 (GET /structures/{id}/response); load calmed "
+                "so each step settles within its 8 min (lab run 7)", minutes=30.0),
     _cascade("cascade-open", "Slave put in AUT: cascade open, master drops to IMAN and tracks the slave SP",
              [(60, mode(S, "AUT"))],
              "Cascade state Open; master 'waiting for slave' (not judged); slave 'not in normal mode'",

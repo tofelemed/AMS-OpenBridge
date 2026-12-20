@@ -1281,3 +1281,21 @@ The outer-model fix is shown by the replay of the run 6 lab samples through the 
 76-157 s, against the simulator's -0.60 / 17 s / 88 s. The lab scenario's random master load disturbance (~2.25 degC, 300 s)
 is the likely reason the live steps did not settle; a smaller or seeded disturbance for this scenario would make a 30 min run
 repeatable (lab script only, not done).
+
+### Lab run 8 (20 Dec 2026): the same scenario with a calmer load, 30 min, jar 3dc23b86
+
+`cascade-sp-steps` now calms the random load on both cascade loops at the start (`calm(tag, 0.3)`, was 1.5 / 0.8 % of span;
+the simulator seed was already fixed, so the run is repeatable) and runs 30 min. Lab script only.
+
+| Check | Result | |
+|---|---|---|
+| Outer model near the simulator (CHG-445) | 3 master SERVO_STEP events COMPLETE with a candidate model; latest: dead time 17.5 s, time constant 111 s (simulator 17 s / 88 s) | PASS |
+| Inner model | one routine window: dead time 0.3 s, time constant 4.7 s on a 5 s sample grid (simulator 0.75 s / 2.9 s); the other windows give no model | PASS |
+| Speed ratio (CHG-446) | NOT_RESOLVABLE, reason SAMPLES_TOO_SLOW, ratio at least 8.6 (true ratio ~28); no false "Poor" | PASS |
+| No step cut off as "cascade not closed" | none in run 8 | PASS |
+
+Run 7's third step (CASCADE_NOT_CLOSED) was not caused by the data: the samples topic shows the slave in CAS and the master in
+AUT for the whole window, every 5 s, no gap. The master's key judges the cascade from the slave copies received so far
+(`PartnerTrack`, no partner sample within 30 s = not closed); the two loops sit in different Kafka partitions (12 and 0), so
+when the job reads one partition ahead of the other (catching up after its fresh start, as in run 7) an open master event is
+censored although the cascade never opened. Open release risk: the release starts the Response job fresh at the plant.
