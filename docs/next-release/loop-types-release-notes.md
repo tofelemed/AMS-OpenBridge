@@ -1265,3 +1265,19 @@ becomes a note without a model; the note carries the path). Run 1, before the lo
 the changed pair-stage classes: `LoopTypesPhase3StateTest` 5, `PairModelKindTest` 6, `SpeedRatioTest` 7: "Tests run: 18,
 Failures: 0, Errors: 0, Skipped: 0". No frozen digest covers the pair record; capture and fit are unchanged, so the Phase 3 /
 Phase 4 parity digests cannot move.
+
+### Lab run 7 (20 Dec 2026): cascade set-point steps on jar 3dc23b86 (CHG-445, CHG-446)
+
+`lt_batch.py run LTA=cascade-sp-steps --minutes 45`; Response and On-Demand started fresh on the new jar.
+
+| Check | Result | |
+|---|---|---|
+| Slave windows give no edge model (CHG-445) | windows COMPLETE, no fitted model, `faster_than_samples` true (the 1 s flow loop is faster than the sample spacing) | PASS |
+| No false "Poor" speed ratio (CHG-446) | pair NOT_RESOLVABLE; no ratio shown | PASS |
+| Outer model near the simulator (CHG-445) | not produced: steps at 16:50 and 16:58 UTC CENSORED SUPERSEDED_BY_EVENT (the PV did not settle within the 8 min step spacing), 17:06 CENSORED CASCADE_NOT_CLOSED (feed ending) | NOT VERIFIED LIVE |
+
+The outer-model fix is shown by the replay of the run 6 lab samples through the compiled estimator
+(`ClosedLoopDelayRankingTest`, fixture `run6-master-servo-step.csv`): gain -0.47 to -0.99, dead time 7.5-17.5 s, time constant
+76-157 s, against the simulator's -0.60 / 17 s / 88 s. The lab scenario's random master load disturbance (~2.25 degC, 300 s)
+is the likely reason the live steps did not settle; a smaller or seeded disturbance for this scenario would make a 30 min run
+repeatable (lab script only, not done).
