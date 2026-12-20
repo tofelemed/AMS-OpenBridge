@@ -7241,3 +7241,42 @@ Flink job-graph tests at parallelism 2 (HEAD `6e9f4ae8` code, 29-30 Nov): **28/2
 - Owner: answered 30 Nov: F2 in this release, version v2.10.1, the bundle build (after L1), savepoint swap for Long + Fusion. Answered 30 Nov (to the deployment session): automatic backfill OFF at deployment, ON after everything has been tested. Asked 30 Nov, open: late live messages (`past_skew_max_seconds` 300 on the live source) still start LATE_LIVE runs while automatic backfill is off. Answered 29 Nov: local commits OK, automatic backfill ON (A14), `quality_when_absent` GOOD, one loop's read failure fails its chunk. Still open: deploying the 9 operating regions after the release (owner and SME).
 - Plant-scale recalculation time (drill D10): **release risk**. The loops-per-job cap is built (CHG-233 `2541b5da`: 20 loops per job; lab: 25.4 min for a job of 20 loops, against `Cplm:Backfill:JobTimeoutMinutes` 180). Not measured: time per loop at parallelism 2 on plant hardware. Lab basis at parallelism 1: 1.27 min per loop (D10, 72 h read) gives about 228 min for 161 loops per 72.5 h chunk; the heal run took 55 min for 50 loops x 1.5 h.
 - Fixed by CHG-238 (was pre-existing): `CplmResultConsumerService` and the other Postgres consumers dropped rows during a Postgres outage.
+
+## Next release (proposed v2.11.0; NOT BUILT, bundle only on the owner's yes) — loop types + instrument health (CHG-254..441)
+
+**Status:** built and tested on branch `feat/loop-types` (worktree `AMS-open-looptypes`), committed locally, not pushed.
+Base: plant v2.10.3 (`6b2b8873`). Lab: all nine Flink jobs on the new jar (20 Dec 2026), cplm-api and frontend on the
+new code. Full item list, tests and lab results: `docs/next-release/loop-types-release-notes.md`; what users see and
+where to configure it: `docs/next-release/loop-types-user-guide.md`; SME review status: `docs/next-release/loop-types-sme-pdf-check.md`.
+
+**What it adds:** cascade, ratio, split range, override and feedforward structures (Loop Registry), normal mode,
+"Normal mode required", loop class; role-aware gates, System Response and KPIs for structure members; instrument catalogue
+(Instrumental CSV import), loop-to-device links, PRM device health feed (read-only MQTT subscription) in WATCH mode;
+the SME R02 review fixes. Standalone loops keep byte-identical results (frozen digests). Item #42 (voted / median /
+compensated PV calculation) is deferred: such loops are marked "Not supported yet".
+
+**Services updated:** `cplm-api`, `traverse-ingestion-service`, `ams-frontend` (images) and the Flink image / jar.
+No change to ams-api, gateway, edge node or the alarm path.
+
+**SQL (run as postgres, in order, before the new cplm-api; each has a `.rollback.sql`):** `scripts/cpm-26-control-structures.sql`,
+`cpm-27-instruments.sql`, `cpm-28-cascade-response.sql`, `cpm-29-instrument-health-h2.sql`, `cpm-30-loop-types-phase4.sql`,
+`cpm-31-member-signal-roles.sql`, `cpm-32-loop-types-r02.sql`, `cpm-33-loop-class.sql` (fresh installs: `database/scripts/74`..`81`
+and `migration/schema/03-traverse_cplm.sql`).
+
+**Kafka:** no new topic to create (`traverse.cpa.instrument.health.v1`, `traverse.ingestion.health-dlq` are in
+`migration/kafka/topics.txt`). New consumer group `<response group>-health-in` (one member, the Response job).
+
+**Flink:** Short, Long, Fusion, Condition by savepoint; Instrument Context, System Response, On-Demand fresh; then
+`POST /api/v1/cpm/instruments/republish-bindings` and `.../reseed-engine`; bulk re-publish evidence for all loops.
+Plant order: release notes, "Order of steps at the plant".
+
+**Settings:** no `.env` change. PRM data source added on the Data Sources screen (subscribe-only broker user from the EMQX
+admin). Device health stays WATCH until an Admin switches a unit to ENFORCE (after 14 days of watching).
+
+**Risks to plan for:** one longer KPI re-store pass (rule version 5); Long can take ~45 min after its restore; on the lab,
+Long lost the records of two 15-min marks after 14 restores in one day (uncommitted exactly-once transactions at each
+restore) — one restore at the plant, check the marks after it; System Response and partner marks read UNKNOWN until both
+partners have sent data after the fresh starts.
+
+**Scripts to run (version):** build `python migration/deploy/build-release.py --release v2.11.0` (manifest and runbook still
+to be written, after the owner's yes); plant: `deploy.sh --prod --skip-migration` + the cpm-26..33 steps + the Flink steps above.

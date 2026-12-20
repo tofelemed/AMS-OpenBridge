@@ -744,3 +744,23 @@ Why: finding F2 (24 Nov). A deployed gate configuration could be lost at a later
 | Keep the checkpoint on cancel | **kept for Long only** (RETAIN_ON_CANCELLATION; the other jobs delete theirs, CHG-039) | the savepoint procedure's fallback A2 restores Long from a retained checkpoint. Cost: a cancelled Long leaves its checkpoint tree in MinIO; the orphan sweep removes it |
 | Unaligned checkpoints carry data in flight | a Long checkpoint can hold queued records | restoring such a checkpoint into a jar with a changed job graph can fail. Releases use savepoints, which are always aligned |
 | Before a savepoint swap | Long must be caught up (newest long result within 30 min of now) | a lagging Long carries its backlog into the restore; with the fix it recovers, but the first checkpoint comes later than the 15 min check |
+
+## Loop types and instrument health (next release, proposed v2.11.0; not built)
+
+Full list of behaviour changes: `docs/next-release/loop-types-release-notes.md`, every "Behaviour to record in
+prod_decision.md" table. The settings of record:
+
+| Topic | Decision |
+|---|---|
+| Who configures structures | Admin / SuperAdmin save directly; an Engineer's proposal needs a second person. Ending a structure needs no second person |
+| Standalone loops | Results unchanged (frozen digests prove it). A loop with no structure, no loop class and no required duty is judged as before |
+| Normal mode required | Declared per loop; with no measured required-time share there is no normal-mode verdict (R02) |
+| Not supported yet | Loops declared voted (2 of 3), median-selected or compensated, batch / recipe, or a cascade with more than 2 levels show "Not supported yet" in the method-dependent checks; System Response starts no event on them. The real calculation (#42) is a later release, after the plant names those loops and their method |
+| Phase 5 signals | Plant leaf names live only in the data source `param_roles` and the Loop Registry, never in code. At Marun they are added only when the DCS engineer names them; until then ratio / split / override / feedforward loops are judged as standalone |
+| Thresholds | Pair and type thresholds are fixed in `contracts/loop-roles/v1.json` (read-only), not Gate Configuration properties: the catalogue hash does not move |
+| PRM device health source | CPA reads the same PRM MQTT feed Instrumental reads (`prm/data/+/device_diagnostics`), read-only, same broker, subscribe-only user; no dependency on the Instrumental application |
+| PRM time and codes | `ts_start` is Tehran wall clock labelled Z: 3 h 30 min subtracted. Code 30 = no communication (keeps the last real state, never F); code 50 = failure; duplicates removed by `event_id`. Change-only feed: no stale rule |
+| Health mode | WATCH by default (results carry a note only). ENFORCE per unit or site by Admin, after 14 days of watching |
+| Retention | PRM ledger well under 10 MB a year (about 540 devices, at most one row per device per hour); `analytics.cascade_response_pair` under RESPONSE retention; health topics 3 d |
+| KPI rules | Rule version 5: the kept KPI days are re-stored once after the swap; windows excluded for an unusable measurement are left out of time-based KPIs |
+| Restores | One Flink restore per release at the plant; check the 15-min marks after it (lab: two marks lost after 14 restores in one day) |
