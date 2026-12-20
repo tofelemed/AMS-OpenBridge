@@ -101,23 +101,75 @@ public final class CascadeResponseStep {
             return out;
         }
         ctx.runAs(r);
+        out.addAll(lateCensor(c, ctx));                                     // CHG-447: a late partner copy showed it open
+        ResponseEvent before = c.machine().open();
+        boolean following = before != null && before.eventId.equals(ctx.openEventId);
         String partnerMode = partner == null ? null : partner.modeAt(r.partnerLoopId, s.eventTsMs);
+        // CHG-447 (lab run 7, 20 Dec): while a master event is open, a missing / too-old slave sample is not evidence that the
+        // cascade opened (the job reads the master's partition ahead of the slave's while catching up): the last known slave
+        // mode holds, else the one the event opened under. Only a slave mode actually seen not closed censors it; opening an
+        // event still needs the slave seen within the age limit (unknown = no event, as before).
+        boolean held = partnerMode == null && following && r.master();
+        if (held) {
+            String last = partner == null ? null : partner.lastModeAt(r.partnerLoopId, s.eventTsMs);
+            partnerMode = last != null ? last : ctx.startPartnerMode;
+        }
         CascadeState st = CascadeResponseRules.state(r, s.mode, partnerMode);
         RoleInput in = CascadeResponseRules.input(r, s.mode, partnerMode, cfg);
-        ResponseEvent before = c.machine().open();
-        if (before != null && before.eventId.equals(ctx.openEventId)) {
+        if (following) {
             ctx.samples++;
             if (st == CascadeState.CLOSED) ctx.closedSamples++;
+            if (held) ctx.heldSamples++;
         }
         for (ResponseCapture.Closed x : c.onSample(s, vpUsable, in)) {
             boolean followed = x.event.eventId.equals(ctx.openEventId);
-            out.add(new Stamped(x, CascadeStamp.of(ctx, followed, s.mode, partnerMode, st.name()), ctx));
+            out.add(new Stamped(x, CascadeStamp.of(ctx, followed, s.mode, partnerMode, st.name(), held), ctx));
             if (followed) ctx.forgetEvent();
         }
+        ctx.lastOwnTsMs = Math.max(ctx.lastOwnTsMs, s.eventTsMs);
         ResponseEvent open = c.machine().open();
         if (open != null && !open.eventId.equals(ctx.openEventId)) {
-            ctx.start(open.eventId, s.eventTsMs, s.mode, partnerMode, st.name(), st == CascadeState.CLOSED);
+            // a fresh event opens only on a CLOSED state seen within the age limit; one that supersedes the held event (the same
+            // set-point chain, ResponseCapture.supersedeOnChange) carries the held state on
+            ctx.start(open.eventId, s.eventTsMs, s.mode, partnerMode, st.name(), st == CascadeState.CLOSED, held);
         }
+        return out;
+    }
+
+    /**
+     * CHG-447: a partner copy on this loop's key (the live operator calls this after adding it to the {@link PartnerTrack}). A
+     * copy that arrives late - at or before this master's newest own sample, inside its open event - and shows the cascade not
+     * closed is what the master would have censored on had it come in time: it is kept on {@code ctx} and the next own sample
+     * censors the event CASCADE_NOT_CLOSED at the copy's instant, if it is still open. True when {@code ctx} changed.
+     */
+    public static boolean onPartnerSample(CplmNormalizedSample p, CascadeResponseContext ctx) {
+        if (p == null || p.mode == null || ctx == null || !ctx.master() || ctx.openEventId == null) return false;
+        if (!p.loopId.equals(ctx.partnerLoopId)) return false;
+        long tp = p.eventTsMs;
+        if (tp <= ctx.startTsMs || tp > ctx.lastOwnTsMs) return false;     // not inside the event, or in time (the next own sample reads it)
+        if (ctx.lateNotClosedTsMs > 0 && ctx.lateNotClosedTsMs <= tp) return false;   // an earlier one is waiting
+        if (CascadeState.of(p.mode, ctx.startOwnMode) == CascadeState.CLOSED) return false;
+        ctx.lateNotClosedTsMs = tp;
+        ctx.lateNotClosedMode = p.mode;
+        return true;
+    }
+
+    /** CHG-447: the open event censored CASCADE_NOT_CLOSED at a late partner copy's instant ({@link #onPartnerSample}). */
+    private static List<Stamped> lateCensor(ResponseCapture c, CascadeResponseContext ctx) {
+        if (ctx.lateNotClosedTsMs <= 0) return Collections.emptyList();
+        long at = ctx.lateNotClosedTsMs;
+        String partnerMode = ctx.lateNotClosedMode;
+        ctx.clearLate();
+        ResponseEvent open = c.machine().open();
+        if (open == null || !open.eventId.equals(ctx.openEventId)) return Collections.emptyList();
+        // the master's own mode there: the event stayed open up to now, so it was the one it opened under (or as CLOSED)
+        String own = ctx.startOwnMode;
+        String st = CascadeState.of(partnerMode, own).name();
+        List<Stamped> out = new ArrayList<>();
+        for (ResponseCapture.Closed x : c.onCascadeNotClosed(at / 1000.0)) {
+            out.add(new Stamped(x, CascadeStamp.of(ctx, x.event.eventId.equals(ctx.openEventId), own, partnerMode, st, false), ctx));
+        }
+        ctx.forgetEvent();
         return out;
     }
 }

@@ -23,6 +23,16 @@ public final class CascadeStamp {
      * @param endOwn    this loop's mode on the closing sample; {@code endPartner} the partner's (null = unknown)
      */
     static ObjectNode of(CascadeResponseContext ctx, boolean followed, String endOwn, String endPartner, String endState) {
+        return of(ctx, followed, endOwn, endPartner, endState, false);
+    }
+
+    /**
+     * CHG-447: {@code heldAtEnd} - the closing sample's partner mode was held (no partner sample within the age limit). An event
+     * with held samples says how many ({@code partner_held_samples}, part of {@code closed_share} when the held state was
+     * CLOSED) and whether its end was held; an event without any has neither key, as before.
+     */
+    static ObjectNode of(CascadeResponseContext ctx, boolean followed, String endOwn, String endPartner, String endState,
+                         boolean heldAtEnd) {
         ObjectNode o = M.createObjectNode();
         o.put("method_id", METHOD_ID);
         o.put("structure_id", ctx.structureId);
@@ -44,6 +54,10 @@ public final class CascadeStamp {
         int closed = followed ? ctx.closedSamples : ("CLOSED".equals(endState) ? 1 : 0);
         o.put("samples", n);
         if (n > 0) o.put("closed_share", (double) closed / n); else o.putNull("closed_share");
+        if (followed && ctx.heldSamples > 0) {
+            o.put("partner_held_samples", ctx.heldSamples);
+            o.put("partner_held_at_end", heldAtEnd);
+        }
         return o;
     }
 

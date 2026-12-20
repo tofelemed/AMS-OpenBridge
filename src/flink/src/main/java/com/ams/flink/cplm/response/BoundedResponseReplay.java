@@ -97,11 +97,12 @@ public final class BoundedResponseReplay {
 
     /**
      * CHG-346: one sample of the cascade partner, delivered before the own samples at or after its time (the live operator
-     * adds every partner copy to its track and judges nothing on it).
+     * adds every partner copy to its track; CHG-447: a late one showing the cascade not closed censors the master's open event).
      */
     public void onPartner(CplmNormalizedSample partner) {
         if (partnerTrack == null) partnerTrack = new com.ams.flink.cplm.response.cascade.PartnerTrack();
         partnerTrack.add(partner);
+        com.ams.flink.cplm.response.cascade.CascadeResponseStep.onPartnerSample(partner, cascadeContext);   // CHG-447: as live
     }
 
     /**

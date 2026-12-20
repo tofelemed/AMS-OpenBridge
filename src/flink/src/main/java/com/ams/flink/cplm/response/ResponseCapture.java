@@ -136,6 +136,17 @@ public final class ResponseCapture implements Serializable {
         return closeLast();
     }
 
+    /**
+     * CHG-447: a cascade master's open event censored CASCADE_NOT_CLOSED at {@code atS} - an instant inside it that a late partner
+     * copy showed not closed ({@code CascadeResponseStep}); closed with its samples up to that instant. Nothing when none is open.
+     */
+    public List<Closed> onCascadeNotClosed(double atS) {
+        if (machine.open() == null) return Collections.emptyList();
+        machine.onCascadeNotClosed(atS);
+        guards.reset();
+        return closeLast();
+    }
+
     public void setCommandPath(String commandPath) { this.commandPath = commandPath == null ? "UNKNOWN" : commandPath; }
 
     /**
