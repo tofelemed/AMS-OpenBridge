@@ -7242,40 +7242,286 @@ Flink job-graph tests at parallelism 2 (HEAD `6e9f4ae8` code, 29-30 Nov): **28/2
 - Plant-scale recalculation time (drill D10): **release risk**. The loops-per-job cap is built (CHG-233 `2541b5da`: 20 loops per job; lab: 25.4 min for a job of 20 loops, against `Cplm:Backfill:JobTimeoutMinutes` 180). Not measured: time per loop at parallelism 2 on plant hardware. Lab basis at parallelism 1: 1.27 min per loop (D10, 72 h read) gives about 228 min for 161 loops per 72.5 h chunk; the heal run took 55 min for 50 loops x 1.5 h.
 - Fixed by CHG-238 (was pre-existing): `CplmResultConsumerService` and the other Postgres consumers dropped rows during a Postgres outage.
 
-## Next release (proposed v2.11.0; NOT BUILT, bundle only on the owner's yes) — loop types + instrument health (CHG-254..441)
+## Next release (proposed v2.11.0; NOT BUILT, bundle only on the owner's yes) — loop types + instrument health (CHG-260..447)
 
-**Status:** built and tested on branch `feat/loop-types` (worktree `AMS-open-looptypes`), committed locally, not pushed.
-Base: plant v2.10.3 (`6b2b8873`). Lab: all nine Flink jobs on the new jar (20 Dec 2026), cplm-api and frontend on the
-new code. Full item list, tests and lab results: `docs/next-release/loop-types-release-notes.md`; what users see and
-where to configure it: `docs/next-release/loop-types-user-guide.md`; SME review status: `docs/next-release/loop-types-sme-pdf-check.md`.
+**Status:** built and tested on branch `feat/loop-types` (worktree `AMS-open-looptypes`, head `ec38adda`, 20 Dec 2026), committed
+locally, not pushed. No bundle, no manifest (`migration/deploy/releases/v2.11.0.txt` not written), no plant runbook beyond the run
+sheet below. Base: plant v2.10.3 (source `6b2b8873`; Flink jar `8ba5d201c5875458`, unchanged since v2.10.1). Lab: the Flink jobs,
+cplm-api, ingestion-service and the frontend run the new code; the last lab jar is `3dc23b86` (code of `82d15b38`; the commits after
+it change lab scripts and docs only). Full item list, tests and lab results: `docs/next-release/loop-types-release-notes.md`; what
+users see: `docs/next-release/loop-types-user-guide.md`; SME review status: `docs/next-release/loop-types-sme-pdf-check.md`; plant
+run sheet: `docs/next-release/loop-types-plant-commands.md`; open SME / DCS questions: `docs/next-release/loop-types-sme-questions.md`.
+Settings of record: `prod_decision.md`, "Loop types and instrument health".
 
-**What it adds:** cascade, ratio, split range, override and feedforward structures (Loop Registry), normal mode,
-"Normal mode required", loop class; role-aware gates, System Response and KPIs for structure members; instrument catalogue
-(Instrumental CSV import), loop-to-device links, PRM device health feed (read-only MQTT subscription) in WATCH mode;
-the SME R02 review fixes. Standalone loops keep byte-identical results (frozen digests). Item #42 (voted / median /
-compensated PV calculation) is deferred: such loops are marked "Not supported yet".
+**What it adds:** cascade, ratio, split range, override and feedforward structures (Loop Registry), normal mode, required duty
+("Normal mode required"), loop class; role-aware gates, System Response and KPIs for structure members; instrument catalogue
+(Instrumental CSV import), loop-to-device links, the PRM device health feed (read-only MQTT subscription) in WATCH mode; the SME
+R02 review fixes (workstreams A-E) and the lab follow-ups CHG-440..446. Standalone loops keep their results (frozen digests;
+the gate result digest changes on purpose through CHG-416 / CHG-423: additive `eligibility`, null metrics of gates that did not
+run, disjoint persistence). Item #42 (voted / median / compensated PV calculation) is deferred: such loops are marked "Not
+supported yet".
 
-**Services updated:** `cplm-api`, `traverse-ingestion-service`, `ams-frontend` (images) and the Flink image / jar.
-No change to ams-api, gateway, edge node or the alarm path.
+**Services updated (images):** `cplm-api`, `traverse-ingestion-service`, `ams-frontend`, and the `ams-flink` image (new jar). No
+change to ams-api, gateway, edge node, historian-bff, asset-model or the alarm path. Shared contracts embedded in the jar and in
+cplm-api: `contracts/loop-roles/v1.json`, `contracts/mode-vocabulary/v1.json` (copies tested byte-identical). Fresh-install schema:
+`database/scripts/74_` .. `81_` and `migration/schema/03-traverse_cplm.sql`. Build-box tooling: `scripts/build-flink-jar.ps1`
+(writes `git.properties`; use it, a manual Docker build announces a stale `source_commit`). Lab-only tooling (not shipped as a
+step): `scripts/flink-upgrade-job.ps1`, `scripts/sim/looptypes/`.
 
-**SQL (run as postgres, in order, before the new cplm-api; each has a `.rollback.sql`):** `scripts/cpm-26-control-structures.sql`,
-`cpm-27-instruments.sql`, `cpm-28-cascade-response.sql`, `cpm-29-instrument-health-h2.sql`, `cpm-30-loop-types-phase4.sql`,
-`cpm-31-member-signal-roles.sql`, `cpm-32-loop-types-r02.sql`, `cpm-33-loop-class.sql` (fresh installs: `database/scripts/74`..`81`
-and `migration/schema/03-traverse_cplm.sql`).
+**SQL (all `traverse_cplm`, as postgres, online, idempotent, in this order, before the new cplm-api):**
 
-**Kafka:** no new topic to create (`traverse.cpa.instrument.health.v1`, `traverse.ingestion.health-dlq` are in
-`migration/kafka/topics.txt`). New consumer group `<response group>-health-in` (one member, the Response job).
+| Script | What it does | Prints | Rollback (roll cplm-api back first) | Lost on rollback |
+|---|---|---|---|---|
+| `scripts/cpm-26-control-structures.sql` | `cpm.control_structure`, `_member`, `_history`; `cpm.loop_registry.normal_mode` | `cpm-26 OK \| structures: ...` | `cpm-26-control-structures.rollback.sql` | structures, members, history, normal modes |
+| `scripts/cpm-27-instruments.sql` | `cpm.instrument`, `_history`, `_import`, `_state`, `_link` | `cpm-27 OK`, tables 5 of 5, both link constraints | `cpm-27-instruments.rollback.sql` (deactivate the MQTT_PRM source first) | catalogue, imports, links, device states (PRM ledger rows stay) |
+| `scripts/cpm-28-cascade-response.sql` | `analytics.cascade_response_pair` (empty) | `cpm-28 OK \| pair records: 0` | `cpm-28-cascade-response.rollback.sql` | stored pair records |
+| `scripts/cpm-29-instrument-health-h2.sql` | health mode tables, `cpm.instrument_health_effect`; 4 columns on `cpm.loop_health_context`; copies old binding rows (plant: none) | `cpm-29 OK \| tables: 3 of 3 \| context columns: 4 of 4 ...` | `cpm-29-instrument-health-h2.rollback.sql` (stop the new cplm-api first) | health mode and its history, health effect rows |
+| `scripts/cpm-30-loop-types-phase4.sql` | 4 cascade columns on `analytics.cplm_kpi_daily`, 5 pair columns on `analytics.cplm_event_frames`, index `idx_cplm_event_frames_affected` (CONCURRENTLY) | `cpm-30 OK \| ... 4 of 4 \| ... 5 of 5 \| affected index: ...`; `INVALID (re-run this script)` = run it again | `cpm-30-loop-types-phase4.rollback.sql` | pair columns of episodes, stored Cascade open counts |
+| `scripts/cpm-31-member-signal-roles.sql` | `cpm.loop_tag_map` role CHECK + WILD_FLOW, RATIO_SP, VP_B, SEL, FF, FF_ON | `cpm-31 OK` and the new CHECK | `cpm-31-member-signal-roles.rollback.sql` | member-signal tag rows |
+| `scripts/cpm-32-loop-types-r02.sql` | `cpm.loop_registry.required_duty`, `analytics.cplm_event_frames.linked_loop_id` | `cpm-32 OK \| loop_registry.required_duty: ...` | `cpm-32-loop-types-r02.rollback.sql` | declared required duties (note them first), episode links |
+| `scripts/cpm-33-loop-class.sql` | `cpm.loop_registry.loop_class` (empty = Standard) | `cpm-33 OK \| loop_registry.loop_class: ...` | `cpm-33-loop-class.rollback.sql` | declared loop classes (note them first) |
 
-**Flink:** Short, Long, Fusion, Condition by savepoint; Instrument Context, System Response, On-Demand fresh; then
-`POST /api/v1/cpm/instruments/republish-bindings` and `.../reseed-engine`; bulk re-publish evidence for all loops.
-Plant order: release notes, "Order of steps at the plant".
+All eight files and their rollbacks exist under `scripts/` (checked 21 Dec). Rollbacks run in reverse order (cpm-33 first). A
+`lock_timeout` (10 s) failure changes nothing: run the script again. cplm-api also self-heals most of this DDL at start-up, but not
+the KPI daily columns of cpm-30, so run every script.
 
-**Settings:** no `.env` change. PRM data source added on the Data Sources screen (subscribe-only broker user from the EMQX
-admin). Device health stays WATCH until an Admin switches a unit to ENFORCE (after 14 days of watching).
+**Kafka:** nothing to create. `traverse.cpa.instrument.health.v1`, `traverse.ingestion.health-dlq` (3 d) and
+`traverse.cpa.context.instrument-health.v1` (compacted) are in `migration/kafka/topics.txt` since v2.5. The Response job now reads
+the instrument-health context topic (CHG-308) with group id `<consumer group>-health-in`; at the plant that is
+`traverse-cpa-flink-cplm-health-in`, the id the Fusion job already uses (both jobs get `--consumer-group-id traverse-cpa-flink-cplm`
+from 04b). Flink sources assign partitions themselves and read this topic from the beginning at every start, so the two jobs do not
+split it.
 
-**Risks to plan for:** one longer KPI re-store pass (rule version 5); Long can take ~45 min after its restore; on the lab,
-Long lost the records of two 15-min marks after 14 restores in one day (CHG-444: marks of loops whose Kafka partition was read late after a restore fired before their backlog and were never recalculated; fixed - a late sample now recalculates its mark; release notes "Long marks lost after restores") — one restore at the plant, check the marks after it with the query there; System Response and partner marks read UNKNOWN until both
-partners have sent data after the fresh starts.
+**Flink:** Long and Fusion move by savepoint (POJO evolution of `Membership`; Long gains the keyed state `cplm-memory-horizon-ms`,
+CHG-444). Response, Instrument Context (machine state renamed `cplm-device-machine-v2`, CHG-301) and On-Demand start fresh. The
+release notes also move Short and Condition by savepoint (lab, 20 Dec, with the lab PowerShell scripts); the plant scripts
+`migration/flink-stop-with-savepoint.sh` and `04b` support `long` and `fusion` only, so at the plant Short and Condition start fresh
+unless the scripts are extended (owner decision, run sheet step 11b). Backfill / replay / on-demand jobs take the new jar at their
+next submission. No job argument to add: `--response-closed-loop-input-tests` defaults to `true` in the code
+(`ResponseJobConfig`), which is the owner's decision of 20 Dec.
 
-**Scripts to run (version):** build `python migration/deploy/build-release.py --release v2.11.0` (manifest and runbook still
-to be written, after the owner's yes); plant: `deploy.sh --prod --skip-migration` + the cpm-26..33 steps + the Flink steps above.
+**Settings:** no `.env` change, no compose change. After the release (not in the window): the PRM data source on the Data Sources
+screen (subscribe-only broker user from the EMQX admin, password typed on the screen only); device health stays WATCH until an Admin
+switches a unit to ENFORCE after 14 days of watching.
+
+**Changes (one line each; services in brackets):**
+
+| CHG | What |
+|---|---|
+| CHG-260 | One mode vocabulary contract, five copies tested against it; RCAS automatic; TRK, PRD, O/S, OOS not automatic (Flink, ingestion, frontend) |
+| CHG-261 | Engine carries `cplm.loop.structure` and typed links on the sample, not judged; no hash or run id moves (Flink) |
+| CHG-262 | Control structures: tables, rules, approval, API, envelope, automatic end when a member loop is retired or deleted (cplm-api, cpm-26) |
+| CHG-263 | Repairs B1 (registry edit / re-import / duplicate role), B3 (slave-SP loops not "valve missing"), B8 (shelved loops out of the priority list), B9 (G10 in 12 h / 24 h history) (cplm-api, frontend) |
+| CHG-264 | Cascade state per instant from both modes (slave decides), compound CENTUM modes, role exclusions (Flink) |
+| CHG-265 | Judged against the loop's declared normal mode: `normal_mode`, `normal_mode_pct`, note NOT_IN_NORMAL_MODE (Flink) |
+| CHG-266 | Check applicability by role: NOT_APPLICABLE gates, role disqualifiers (Flink) |
+| CHG-267 | Mode masks: while closed (master G3, G5/G6), while SP quiet (slave G4, G7-G9) (Flink) |
+| CHG-268 | Pair measures (closed share, link, follows, speed ratio, limited, cycles, who leads, slave VP, slave shape) (Flink) |
+| CHG-269 | Cause rules in the SME order; instrument-health hook `PairHealthInput` (Flink) |
+| CHG-270 | One problem per pair in the verdict (Flink) |
+| CHG-271 | Cascade partners in the peer fan-out (Flink) |
+| CHG-272 | Role defaults contract `contracts/loop-roles/v1.json` and `GET /api/v1/cpm/structures/role-defaults` (Flink, cplm-api) |
+| CHG-273 | Lab fix: a cascade window with no slave samples reads UNKNOWN, not CLOSED (Flink) |
+| CHG-274 | Lab fix: a closed cascade's slave valve shape judged while the slave controls (Flink, cplm-api contract copy) |
+| CHG-275 | Lab fix: slave limit time during the master's output swing counts toward master tuning; `master_swing_min_pp` 10 (Flink, cplm-api contract copy) |
+| CHG-280 | Instrument catalogue keyed by tag, with change history and imports (cplm-api, cpm-27) |
+| CHG-281 | CSV import of the Instrumental export: dry run, then apply in one transaction; never deletes (cplm-api) |
+| CHG-282 | Loop-signal-to-device links with kind and validity; database exclusion constraints (cplm-api, cpm-27) |
+| CHG-283 | Link suggestions per loop from tag number and device type (cplm-api) |
+| CHG-284 | PRM adapter: MQTT_PRM source, `ts_start` -03:30, duplicates by `event_id`, code 30 = No comm, code 50 = F, refused rows to the health DLQ; device state kept in cplm-api (ingestion, cplm-api) |
+| CHG-285 | Coverage list: loops without a device, devices never reported, unknown tags (cplm-api) |
+| CHG-286 | Lab fixes: structure message wording; `InstrumentStoreDbTests` cleans up its rows (cplm-api) |
+| CHG-290 | Response capture by cascade role: partner fan-out, master captured only while closed against the slave SP (SLAVE_SP_TO_PV), slave captured in CAS / RCAS (Flink) |
+| CHG-291 | `cascade` object on cascade response events (Flink) |
+| CHG-292 | Pair stage: inner then outer model, model-based speed ratio, pair record `CASCADE_PAIR_RESPONSE` (Flink) |
+| CHG-293 | Pair records stored, envelope `speedRatio`, `GET /api/v1/cpm/structures/{id}/response`, RESPONSE retention (cplm-api, cpm-28) |
+| CHG-294 | Long pair measures read the model speed ratio from the envelope (Flink) |
+| CHG-295 | Split range per-side and feedforward building blocks (wired in Phase 5) (Flink) |
+| CHG-296 | Response recalculation runs the cascade step without partner (completed by CHG-346) (Flink) |
+| CHG-300 | Device side: per-diagnostic flags, unknown outputs, PRM rows ordered by corrected time, no STALE / source-OFFLINE for the change-only PRM producer (Flink) |
+| CHG-301 | Instrument Context job: one lane per link clipped to its validity, NOT_CHECKED for silent devices; machine state `cplm-device-machine-v2` (Flink) |
+| CHG-302 | Fusion reads each health lane across the window; a late correction changes only the past (Flink) |
+| CHG-303 | Health effects per state and signal kind; a failed positioner disqualifies valve findings; pair health hook wired (Flink) |
+| CHG-304 | Watch-only switch per site / unit with history, 14-day guard, API; HEALTH_EFFECT records kept 90 days (Flink, cplm-api, cpm-29) |
+| CHG-305 | `cplm.loop.binding` v2 from `cpm.instrument_link`; old binding POST = 410; `POST /instruments/republish-bindings` (cplm-api, cpm-29) |
+| CHG-306 | The same health in backfill recalculation, historical replay, evidence reconstruction and on-demand evaluation (Flink) |
+| CHG-307 | `POST /instruments/reseed-engine` after a fresh Instrument Context start (cplm-api) |
+| CHG-308 | Live Response job reads instrument health: ENFORCE censors HEALTH_INELIGIBLE, WATCH adds `health_watch_note` (Flink) |
+| CHG-309 | The same in response recalculation (Flink) |
+| CHG-310..313 | API clients and hooks for structures, normal mode and instruments (frontend) |
+| CHG-314..316 | Words for structures and devices; NE107 code + word, "Not checked", "No comm" (frontend) |
+| CHG-317 | Loop Registry: tabs Loops / Structures / Instruments, Structure column, Loop structure filter (frontend) |
+| CHG-318 | Structures list with filters, counts, waiting notice, CSV export (frontend) |
+| CHG-319 | Structure page: members, period, history; Reject / Confirm / Change / End dialogs (frontend) |
+| CHG-320 | Import structures dialog (CSV, row by row through `POST /structures`) (frontend) |
+| CHG-321 / 323 | Loop form Structure tab; the Classification "Control structure" field removed, its stored value kept and re-sent (frontend) |
+| CHG-322 | Loop form Signals: the device of each signal; linking for Admin / SuperAdmin only (frontend) |
+| CHG-324 | Loop form review and after-save lines for normal mode, structure and devices (frontend) |
+| CHG-325 / 326 | Instruments tab: to-do tiles, one filter row, filters in the address (frontend) |
+| CHG-327 | Device page: state, linked loops, history, facts (frontend) |
+| CHG-328 | Import device list dialog: file, review, apply (Admin / SuperAdmin) (frontend) |
+| CHG-329 | Sub-pages and routes, End link dialog, narrow-table labels (frontend) |
+| CHG-330 | Gate matrix reads carry `cascade` and `normalMode`; fix: `GET /instruments/health-effects` returned 500 on Postgres (cplm-api, frontend) |
+| CHG-331 | Shared loop-relations hook and loop-type words / parts (frontend) |
+| CHG-332 | Loop header: type, role, partner link, cascade state (frontend) |
+| CHG-333 | Loop Explorer: Pair block, device line under PV / VP (frontend) |
+| CHG-334 | Historical cascade and device lanes; Trend partner pens (frontend) |
+| CHG-335 | Investigation cause line, Workbench "Not applicable for this role", Window Inspector cascade block (frontend) |
+| CHG-336 | Evidence Replay partner trend and states band (frontend) |
+| CHG-337 | Calculations "Pair measures"; System Response "Model pair" card (frontend) |
+| CHG-338 | Gate Configuration "Settings per role", read-only (frontend) |
+| CHG-339 | Data Sources PRM status; device health mode and "What health would change" pages (frontend) |
+| CHG-340 | KPI "in normal mode" by the declared normal mode; role exclusions as own reasons; KPI rule version 3 (cplm-api) |
+| CHG-341 | KPI "Cascade open", once per cascade, closed share of known time < 0.95 (cplm-api, cpm-30) |
+| CHG-342 | One problem per pair in every KPI count (cplm-api) |
+| CHG-343 | Pair events: cause loop, affected loops, partner, structure on the event frame (cplm-api, cpm-30) |
+| CHG-344 | Recalculation stamps each sample with the structure of its time and adds the partner's historian samples (Flink) |
+| CHG-345 | Structure periods sent with every recalculation and on-demand request (cplm-api) |
+| CHG-346 | Response recalculation with the partner's samples (Flink) |
+| CHG-347 | On-demand evaluation and historical replay judge a cascade member with the partner's samples (Flink) |
+| CHG-348 | Pair record `state_segments` (Flink) |
+| CHG-349 | `GET /api/v1/cpm/loops/{loopId}/windows/cascade` (cplm-api) |
+| CHG-350 | Role, partner, cascade state and cause in the gate matrix and exports (cplm-api) |
+| CHG-355 | Contract: Phase 5 roles, rules, 13 type thresholds, member signals, settings (Flink, cplm-api) |
+| CHG-356 | Member signals through ingestion, mapped by the data source `param_roles` (ingestion) |
+| CHG-357 | Readiness, kind shapes, settings validation, six registry roles, tag-map CHECK (cplm-api, cpm-31) |
+| CHG-358 | Envelope `settings`; readiness and member-signal endpoints (cplm-api) |
+| CHG-359 | Engine: member signals on the sample, settings on the structure, WILD_FLOW / VALVE loops in the fan-out (Flink) |
+| CHG-360 | Ratio rules: follow, ratio error, link; no ratio error at very low wild flow (Flink) |
+| CHG-361 | Split range rules: sides, crossings, per-valve follow / stuck; split point not a limit (Flink) |
+| CHG-362 | Override: judged only while selected; EXCLUDED_NOT_SELECTED (Flink) |
+| CHG-363 | Feedforward: effort on the feedback part, valve shape while FF quiet (Flink) |
+| CHG-364 | Fusion wiring for the Phase 5 types and the split valve finding (Flink) |
+| CHG-365 | System Response for ratio, split range (one model per side), override, feedforward (Flink) |
+| CHG-366 | Phase 4 hooks for the Phase 5 types listed, not built (none) |
+| CHG-375 | Fixes: fleet KPI reads returned 500 on Postgres; cpm-30 drops an invalid leftover index and says so; health-effects filters and `summary.linkedLoops` (cplm-api, cpm-30) |
+| CHG-376 | One rule for a cascade's closed time on screen; Overview "Cascade open" and "Device health" cards (frontend) |
+| CHG-377 | Performance: role and normal mode under the loop name, role filter, "Counted on <partner>" (frontend, cplm-api) |
+| CHG-378 | Loop Events: pair episode cause / affected lines (frontend) |
+| CHG-379 | KPI lists Cascade column; Window Inspector and Replay draw the engine's state runs (frontend) |
+| CHG-380 | Clients and hooks for readiness, member signals, structure settings (frontend) |
+| CHG-381 | Add / Change structure dialog for all five kinds with settings and live readiness (frontend) |
+| CHG-382 | Structure page readiness and settings; readiness on the Structures list (frontend) |
+| CHG-383 | Loop form "Structure signals" (WILD_FLOW, RATIO_SP, VP_B, SEL, FF, FF_ON); an edit keeps them (frontend) |
+| CHG-384 | Loop header badges and state chip for every kind (frontend) |
+| CHG-385 | Loop Explorer block for a confirmed Phase 5 member (frontend) |
+| CHG-386 | Performance role filter for the Phase 5 roles (frontend) |
+| CHG-387 | KPI Structure column; "Not selected: judged while selected" everywhere (frontend) |
+| CHG-388 | Workbench / Window Inspector words for Phase 5 roles and masks (frontend) |
+| CHG-389 | System Response structure block and censor words (frontend) |
+| CHG-390 | R02 H1: an instrument fault inhibits only the checks that use that signal; independent partner findings stay (Flink) |
+| CHG-391 | R02 H5: slave RCAS = SUPERVISORY_SP (no closed claim); no substring mode rules, unknown words = UNKNOWN (Flink) |
+| CHG-392 | R02 H6: a shape alone never gives the pair cause SLAVE_VALVE (Flink) |
+| CHG-393 | R02 E18 healthy-PI regression fixture (Flink tests) |
+| CHG-394 | R02 M1: speed ratio carries its method and authority; only validated identified models confirm TOO_CLOSE_IN_SPEED (Flink, cplm-api envelope) |
+| CHG-395 | R02 M2: "not following" / "at limit" are observations with candidate explanations (Flink) |
+| CHG-396 | R02 M3: hypotheses, observations and an explicit `unresolved` instead of first-rule-wins (Flink) |
+| CHG-397 | R02 H9: pair dynamics on eligible, homogeneous time only (Flink) |
+| CHG-398 | R02 L2 / L3: link check applies declared transforms; UNEXPLAINED_DEMAND_MISMATCH (Flink) |
+| CHG-399 | R02 follow-ups: no response capture on a loop declared not supported (`LOOP_NOT_SUPPORTED:<reason>`); reconstruction and bounded windows apply SupportScope; required duty in recalculation (Flink, cplm-api, frontend) |
+| CHG-400 | R02 H2: valve position used only when eligible; bad travel sensor / failed positioner = FEEDBACK_FAULT, never stuck (Flink) |
+| CHG-401 | R02 H3: one branch map, each valve compared with its own branch command; unconfirmed branch = no VP evidence (Flink) |
+| CHG-402 | R02 L3: VP lag tolerance `vp_lag_tolerance_s` 3 s (Flink) |
+| CHG-403 | R02 M4: ratio bias, basis, conversion, limits, reverse-flow policy; no basis = no ratio claim (Flink, cplm-api) |
+| CHG-404 | R02 M10: split range branches (2-8), availability, overlap / gap regimes (Flink, cplm-api) |
+| CHG-405 | R02 H7: override shared valve judged once; no tuning blame on an unselected controller (Flink) |
+| CHG-406 | R02 M11: feedforward leaves out clipped output samples; bad FF transmitter while active is shown (Flink) |
+| CHG-407 | Structure settings validation and contract keys for workstream B (cplm-api, Flink) |
+| CHG-408 | R02 M8: every structure membership of a loop is judged (Flink) |
+| CHG-409 | R02 L4: selector switch count, dwell, chatter (Flink) |
+| CHG-410 | R02 H4: NE107 C on the used PV removes that time, also in WATCH; `simulation_coverage: NOT_VERIFIED` (Flink) |
+| CHG-411 | R02 H10: the exact PRM diagnostic kept on the device interval (Flink) |
+| CHG-412 | R02 H8: health freshness at event time; observation and receipt time apart; instrument API freshness fields (Flink, cplm-api) |
+| CHG-413 | R02 H10: all active device conditions kept, worst first (Flink) |
+| CHG-414 | R02 12.4: F / C on a required signal removes that interval (no 50 % rule); `HealthMask`, `pv_mask` (Flink) |
+| CHG-415 | R02 L5 / #42 marking: loop class (measurement kind, operation class) and `cascadeLevels`; method-dependent gates NOT_SUPPORTED (Flink, cplm-api, cpm-33) |
+| CHG-416 | Absent is not zero: count fields of gates that did not run are null (Flink) |
+| CHG-417 | Cascade link settings end to end; the recalculation timeline carries settings and loop class (Flink, cplm-api) |
+| CHG-418 | Cleanups: unused `PositionerLag` removed; one lag check (Flink) |
+| CHG-419 | Windows excluded for instrument health feed no time-share KPI; KPI rule version 5 (cplm-api) |
+| CHG-420 | R02 M5: required duty per loop; normal mode / cascade closed judged over required-and-known time; KPI rule version 4 (Flink, cplm-api, cpm-32) |
+| CHG-421 | R02 M6 / L6: persistence counts disjoint windows; recalculation warm-up 72 h for P = 3 (Flink, cplm-api) |
+| CHG-422 | R02 M7: episodes stay open and linked when counted on the partner; DIAGNOSIS_CORRECTED, DEVICE_REPLACED / DEVICE_DECOMMISSIONED (cplm-api, cpm-32) |
+| CHG-423 | R02 M9: per-gate `eligibility`; metrics of gates that did not run are null (Flink) |
+| CHG-424 | R02 M12: time-weighted statistics for RBE / SAMPLE_HOLD data; the 5 s grid untouched (Flink) |
+| CHG-425 | R02 L6: a refired or replayed window opens no episode (cplm-api) |
+| CHG-426 | R02 L7: master `op_travel_meaning: SLAVE_DEMAND_MOVEMENT` (Flink) |
+| CHG-427 | Gate reads pass the R02 result fields to the screens (cplm-api) |
+| CHG-428 | Loop class row and dialog; cascade levels field (frontend) |
+| CHG-429 | Short-feature KPI reads leave out windows with a not-usable PV (cplm-api) |
+| CHG-430..434 | R02 results on the loop pages: cascade evidence, type figures, health masks, eligibility, KPIs, episodes (frontend; commit `d3e36ed4`, not described in the release notes) |
+| CHG-435..439 | R02 settings screens: required duty, ratio / split / cascade settings, instrument freshness (frontend; commit `e6a92f86`, not described in the release notes) |
+| (no CHG) | Lab browser fixes 20 Dec (frontend wording and widths) and lab tooling (`lt_batch.py`, switch scripts tolerate a JVM warning on stderr) |
+| CHG-440 | A closed cascade master opens set-point events only (SERVO_STEP, closed-loop fit); a fit with a parameter at its bound publishes no model (PARAMETER_AT_BOUND) (Flink) |
+| CHG-441 | Cascade cycle checks read the run with the master set point steady, so set-point steps do not read as cycling (Flink) |
+| CHG-442 | Cascade slave on a moving remote set point gets a ROUTINE_IDENTIFICATION window (600 s, `--g12-routine-window-s`) fitted closed loop: the pair's inner model (Flink) |
+| CHG-443 | Strict rule "no input tests on closed-loop output moves" behind `--response-closed-loop-input-tests`; owner 20 Dec: default `true` keeps decision 22 Nov item 1 (standalone results unchanged); master and slave on a remote set point use set-point events only in both settings (Flink) |
+| CHG-444 | Long recalculates a mark when its samples arrive late after a restore (Kafka partitions read unevenly); new keyed state, metric `lateMarkRecalcs` (Flink) |
+| CHG-445 | Closed-loop fits rank every dead time on one sample range; a best delay on the search edge or tau at its maximum = model not identified; a response faster than the samples gives no model (`RESPONSE_FASTER_THAN_SAMPLES`) (Flink) |
+| CHG-446 | Cascade speed ratio only from same-kind, identified models; a slave faster than its samples gives NOT_RESOLVABLE `SAMPLES_TOO_SLOW` with a lower bound (3 x the slave's sample grid) (Flink, frontend words) |
+
+**Placeholder (another session fills this in):** CHG-447 (partner mode held while catching up): in progress
+
+**Lab results (details in the release notes):**
+
+| Run | Date, jar | Result |
+|---|---|---|
+| Phase 1, H1, 6A | 18 Dec | SQL cpm-26 / cpm-27 apply, re-apply, rollback, apply: pass; API and screens pass |
+| Phase 2 savepoint drill | 18 Dec, `9f71b499` | Long + Fusion restored from the v2.10.1-line jar's savepoints (`4f7294e3`, the code of plant jar `8ba5d201`): pass. Long needed ~45 min to run again (1.12 GB full savepoint) |
+| 6B rounds 1 / 2a, browser round 20 Dec | 19-20 Dec | browser rounds pass; the 20 Dec round gave small wording / width fixes (release notes "Lab browser round fixes"); cpm-30 lab apply found and fixed the INVALID index case (CHG-375) |
+| Run 5 | 20 Dec | override and feedforward with member signals mapped: 4 of 4 PASS |
+| Run 6 | 20 Dec, `a33252b2` (CHG-440..444) | PASS: master set-point steps only, steps not read as cycling, slave routine windows, Long marks complete. OPEN: outer model (461 s / 317 s, plant ~90 s), inner model at the dead-time edge, speed ratio 1.17-1.26 "Poor" (wrong models) - led to CHG-445 / 446 |
+| Run 7 | 20 Dec, `3dc23b86` (CHG-445, 446) | PASS: slave windows give no edge model; no false "Poor" ratio. NOT VERIFIED LIVE: outer model (steps superseded by an unsettled PV, one censored CASCADE_NOT_CLOSED); proven offline on the run 6 samples (gain -0.47 to -0.99, dead time 7.5-17.5 s, tau 76-157 s vs simulator -0.60 / 17 s / 88 s) |
+| Run 8 | 20 Dec, `3dc23b86`, calmer load, 30 min | 4 of 4 PASS: outer model 17.5 s / 111 s (simulator 17 s / 88 s); inner model 0.3 s / 4.7 s; speed ratio NOT_RESOLVABLE `SAMPLES_TOO_SLOW`, at least 8.6 (true ~28); no step cut as "cascade not closed" |
+
+**Plant order (run sheet with commands, checks and rollbacks: `docs/next-release/loop-types-plant-commands.md`):**
+
+1. Read-only pre-checks: bundle checksums, plant at v2.10.3 with 8 jobs RUNNING, `count(*) FROM cpm.loop_registry WHERE command_path = 'OP_TO_SLAVE_SP'` = 0, health topics present, Long caught up.
+2. Rollback point: image list, jar, compose files, `traverse_cplm` and `traverse_ingestion` backups.
+3. Source tree extract and `RELEASE-COMMIT`.
+4. SQL cpm-26 .. cpm-33 in order (as postgres, online).
+5. Load the four images (ams-flink, cplm-api, ingestion-service, frontend).
+6. Stop Long and Fusion with a savepoint (`flink-stop-with-savepoint.sh`); Short and Condition: owner decision (plant scripts start them fresh).
+7. One `deploy.sh --prod --skip-migration` with `START_AMS_API=yes ALLOW_FLINK_SUBMIT=yes`: cplm-api, ingestion-service, frontend and the Flink containers on the new images; 04b restores Long and Fusion and starts the other six jobs fresh (Response, Instrument Context, On-Demand among them).
+8. Checks: 8 RUNNING, both restores, every worker on the new jar, cplm-api healthy, one member per cplm-api consumer group.
+9. Bulk re-publish evidence for all loops (`scripts/republish-all-loops.py --apply`).
+10. `POST /api/v1/cpm/instruments/republish-bindings`, then `POST /api/v1/cpm/instruments/reseed-engine`.
+11. Health mode reads SITE = WATCH; `--response-closed-loop-input-tests` stays at its code default `true` (nothing to set).
+12. After about 1 hour: the Long 15-minute marks query (CHG-444), the kept-windows query, then delete the savepoints.
+13. Later, not in the window: PRM data source, device import, 14 days of WATCH, cascade confirmations with a re-publish of each pair, Phase 5 signals once the DCS engineer names them.
+
+**Open risks:**
+
+- **Response fresh start and partition skew (run 7):** while the fresh Response job reads one Kafka partition ahead of another, a
+  cascade master's open event can be censored CASCADE_NOT_CLOSED although the cascade never opened (its partner copies are behind).
+  Affects confirmed cascades only, in the catch-up after the start. See CHG-447 (in progress).
+- **Long restore time:** ~45 min on the lab before Long ran again (full savepoint, buffer rewrite for the new POJO fields). Plan a
+  quiet slot; use the v2.10.1 "Long only slow" rule (up to 60 min) before treating it as a failed restore.
+- **No recorded rehearsal from the plant jar for the final code:** the 18 Dec drill restored the Phase 2 jar from savepoints of the
+  plant-code jar; later phases changed Long / Fusion state again (Phase 3 / 5 `Membership`, CHG-444 keyed state). The release notes
+  record the 20 Dec lab switch but not from which jar. Rehearse a strict restore from a savepoint of `8ba5d201` before the bundle.
+- **Long marks after the restore (CHG-444):** marks computed during the catch-up are recalculated when late samples arrive, so expect
+  repeated records for the catch-up hour; marks of a loop that sent nothing while the clock jumped stay skipped (only in a real feed
+  outage). Check with the query in the run sheet.
+- **KPI re-store:** rule versions 3, 4 and 5 move together: one longer daily pass after the swap.
+- **Persistence re-accumulates (CHG-421):** older history entries carry no window interval and are dropped; repeated verdicts need two
+  disjoint 12 h windows again (about 24 h) before they count as persistent.
+- **Backfill recalculation cost (CHG-421):** a 72 h warm-up instead of 24 h 45 min reads about 3x more historian data per job; the
+  plant-scale recalculation time is still unmeasured (data-gap backfill drill D10 was the open release risk of v2.10.1).
+- **Response load:** more response events per cascade (slave also in CAS, master while closed, slave routine windows), each with a
+  fit. Watch BUDGET_EXCEEDED censors (20 s budget) in the first days.
+- **Stored wrong values stay until replaced:** pinned outer models and the lab's POOR pair record (no such records at the plant:
+  no confirmed cascades yet).
+- **Short and Condition by savepoint:** in the release notes, not supported by the plant scripts (decision needed, step 6).
+- **Pending-lab lists without a recorded result:** the release notes' H2, Phase 3, Phase 4 and Phase 5 "pending the lab" tables (for
+  example ENFORCE on one lab unit, a gap backfill over a confirmed cascade, cpm-29 / cpm-31 apply-rollback on the lab) have no
+  result recorded in the notes.
+- **Source archive:** `src/flink/.attach_pid75` and `.attach_pid76` (JVM attach files, committed in `b87d71cc`) would ship in the
+  `git archive` source tarball; remove them before the build.
+
+**Scripts to run (version):**
+- Build box, only after the owner's yes: write `migration/deploy/releases/v2.11.0.txt` (four images, jar rebuilt, `ops/` = cpm-26..33
+  and their rollbacks), then `python migration/deploy/build-release.py --release v2.11.0`.
+- Plant VM: `docs/next-release/loop-types-plant-commands.md` in order; `deploy.sh --prod --skip-migration` (R-21 rule); SQL by hand.
+- Rollback: run sheet section R (images re-tagged, previous jar, Long / Fusion from the pre-swap savepoints within 240 min, else
+  fresh; SQL rollbacks optional, reverse order).
