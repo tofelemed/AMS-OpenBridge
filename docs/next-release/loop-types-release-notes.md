@@ -1350,3 +1350,27 @@ copy, no new stamp key); the no-partner bounded path still opens no master event
 | `CascadeInputsTest` | 5 |
 | `CascadeResponseRulesTest` | 5 |
 | `LoopTypesPhase3StateTest` | 5 |
+
+### Lab run 9 (21 Dec 2026): catch-up after a fresh start, jar 5e91d73e (CHG-447 merged, 3f82071a)
+
+On-Demand restarted on the new jar. The Response job was stopped, `cascade-sp-steps` (30 min, calmed load) started, and the
+Response job started fresh at minute 14 from its own reader group (`traverse-cpa-flink-cplm-response`), so it caught up a
+14 min backlog of every lab loop, two master steps included - the plant restart case.
+
+| Check | Result | |
+|---|---|---|
+| No step cut off as "cascade not closed" (CHG-447) | none | PASS |
+| Live master step after the catch-up (21:18 UTC) | COMPLETE, path SLAVE_SP_TO_PV, candidate model | PASS |
+| Backlog master steps (21:02, 21:10 UTC) | handled as a standalone loop: 21:02 COMPLETE on OP_TO_PV, 21:10 CENSORED CONTEXT_CHANGED | FINDING (below) |
+
+**Finding (pre-existing since CHG-261, not caused by CHG-447):** the samples carry no structure; every job attaches it (and
+the loop's resolved profile) in the shared profile broadcast join (`CplmParameterSetBroadcastSupport.SampleProfileBroadcastFn`)
+from the loop-settings stream. A freshly started job reads backlog samples before that stream has arrived, so for the first
+minutes every loop is standalone with default settings; when the structure arrives an open cascade event is censored
+CONTEXT_CHANGED. Affects only jobs started without state (Response, Instrument Context, On-Demand) and only their catch-up
+window. Open: fix in the shared join (hold samples until the settings stream is read) or record as a known limitation -
+owner decision.
+
+Frozen-result classes once on the merged branch (3f82071a), one Maven run: `LoopTypesPhase3ParityTest` 2 (live digest
+74fbb103, unchanged), `LoopTypesPhase4ResponseParityTest` 2, `ResponseHealthGateTest` 6, `StandaloneInputTestRuleTest` 7,
+`TypeResponseSplitTest` 3, `TypeResponseTest` 10: "Tests run: 30, Failures: 0, Errors: 0, Skipped: 0", BUILD SUCCESS.
