@@ -1026,3 +1026,18 @@ Follow-up run (lead, merged branch): `ResponseHealthGateTest` 6 + `TypeResponseT
 Lab data source (lab only, not a release step): the lab MQTT loop source maps the Phase 5 leaves
 `{"VPB":"vp_b","SEL":"sel","FF":"ff"}` in `param_roles`. At the plant, the same mapping is added only when the DCS
 publishes those leaves (DCS inputs pending).
+
+### Lab run 5 (20 Dec 2026): override and feedforward with the member signals mapped
+
+Lab data source `param_roles` += `{"VPB":"vp_b","SEL":"sel","FF":"ff"}`; `lt_batch.py run LT=override-normal+ff-step
+LTN=override-constraint+ff-off-step --minutes 35 --extra-signals` (88,200 messages). Long 4 h records at the 03:45Z mark:
+
+| Scenario | Result | Expected | |
+|---|---|---|---|
+| override-normal (LT) | flow loop selected, judged (`actuator_state` VP_FOLLOWS); pressure loop `own_exclusion` NOT_SELECTED | pressure loop not judged | PASS |
+| override-constraint (LTN) | selector switched once (`OVERRIDE_SWITCHED`); pressure loop selected 97 %, judged; flow loop NOT_SELECTED (selected 3 %) | flow loop not judged while not selected | PASS |
+| ff-step (LT) | `FF_DRIVES_OUTPUT`, feedforward explains 97 % of the output movement, feedback effort factor 0.18 | no excessive effort for the feedforward move | PASS |
+| ff-off-step (LTN) | feedforward quiet 100 %, explains 0 %, effort judged on the whole output (factor 1.0) | judged as a feedback loop | PASS |
+
+Signal share is 1.0 on the LTN copies (registered for this run) and partial on the main LT loops (their 4 h window
+started before the signals were mapped). Fused verdicts read "not enough data" for these short runs, as expected.
