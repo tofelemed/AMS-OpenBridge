@@ -1180,3 +1180,51 @@ frozen digests (Phase 3 parity, H2 watch, Fusion step) do not run the Long opera
 | Speed ratio | 1.17-1.26 "Poor" (provisional, from the two models above): wrong because the models are wrong | OPEN |
 | Steps not read as cycling (CHG-441) | pair cause NO_PAIR_PROBLEM (before: MASTER_TUNING_OR_DISTURBANCE) | PASS |
 | Long marks during the run (CHG-444) | 11:15, 11:30, 11:45 present for both loops at 12 h / 24 h, 4 h from 11:30 (first 4 h slice below the minimum samples), each once | PASS |
+
+## R02 lab follow-ups - closed-loop fit ranking (CHG-445)
+
+Lab run 6 follow-up (wrong outer and inner model values). Branch `feat/loop-types-r02k`. Engine only (Flink, System Response
+estimation package); no SQL, no contract key, no new topic or state field, no job argument, method versions unchanged.
+
+**Cause (proved by replaying the lab's own samples from `traverse.cpa.loop.samples.v1` through the estimator: the replay gives
+the published values to the last digit, e.g. master gain -31.40 / dead time 316.51 s / tau 461.29 s).** The closed-loop
+prediction-error fit (`ClosedLoopPemEstimator`, and the same code in `ClosedLoopIntegratingEstimator`) fits every candidate
+dead time `nk` on the samples its regressors reach, from `nk + 3`, and ranked the candidates on that fit's sum of squared
+one-step errors. A longer dead time sums fewer errors, so the candidate near the end of the event won whatever the data
+said: master servo steps 296-526 s dead time on events of 210-435 s (gains -4.6 to -31; plant -0.6); slave routine windows
+550-602 s on 600 s windows (gains -50 to +9; plant +1.9). Not the cause: input / output choice, scaling or sign (the same
+fit ranked correctly gives the plant's sign and gain), the 600 s dead-time limit or the 2.5 s grid.
+
+| Change | What |
+|---|---|
+| Ranking on one sample range | Each dead time's fit is unchanged; the candidates are now ranked on the same samples (from the 3rd, where the zero-delay fit starts; the input before the record is its first, pre-support value), and the ambiguity check uses the same score. For a zero delay the score is its objective (`DelaySearch`) |
+| Search edge | A best dead time on the last delay searched (the dead-time limit, or the last one the event can fit), or a time constant at the declared maximum, is marked at its bound: "model not identified" / PARAMETER_AT_BOUND, as CHG-440 does for the open-loop fit |
+| First-order form | A first-order fit whose two input terms deliver more of the gain in the first grid step than a first-order lag can (by more than a quarter of the gain), or start against the gain, has a zero that cancels its pole: the response arrives within one sample and the pole is the disturbance's. It is no FOPDT. When the best fit is of that kind and no first-order fit scores within the ambiguity tolerance (5 %) of it, the event gets no model: `RESPONSE_FASTER_THAN_SAMPLES` (or `NOT_FIRST_ORDER_FORM`) |
+
+**Run 6 replayed offline (before -> after, FOPDT gain / dead time / tau):**
+
+| Event | Before | After |
+|---|---|---|
+| Master servo 11:16:55 | -11.5 / 296 s / 266 s | -0.75 / 17.5 s / 132 s |
+| Master servo 11:24:55 (the pair's outer model) | -31.4 / 317 s / 461 s | -0.47 / 10 s / 76 s |
+| Master servo 11:32:55 | -4.6 / 526 s / 403 s | -0.99 / 7.5 s / 157 s |
+| Slave windows 11:13 .. 11:52 (five) | 332-602 s dead time, tau 35-2994 s | no model, RESPONSE_FASTER_THAN_SAMPLES (the 3 s flow lag read every 5 s, with master-driven slow excitation, is not identifiable) |
+
+**What the lab should show after redeploy (same scenario):** master SERVO_STEP models with gain about -0.5 to -1.0 degC/%,
+dead time under 20 s, tau about 75-160 s; slave ROUTINE_IDENTIFICATION windows COMPLETE without a model (subgate D
+NOT_ESTIMATED, reason RESPONSE_FASTER_THAN_SAMPLES); the pair speed ratio NOT_RESOLVABLE / INNER_MODEL_MISSING instead of
+the wrong 1.17-1.26 "Poor". Inner models already stored stay in the database until replaced.
+
+**Frozen results:** the frozen standalone scenario (`LoopTypesPhase3ParityTest`, seven servo steps fitted with this
+estimator) keeps its recorded digests (live 74fbb103..., evidence 33d38123..., replay 45ce19af...): its best fits have short
+dead times, are not on the search edge and are of first-order form, so ranking on the common range picks the same candidates.
+No frozen result moved.
+
+**Tests (Docker Maven, one run, 20 Dec):** new `ClosedLoopDelayRankingTest` 6 (the lab's master servo step and slave routine
+window as fixtures, `src/test/resources/cplm/response/run6-*.csv`: outer model near the plant, slave window not identified;
+a 600 s delay search still finds a 10 s dead time; a best delay on the last searched delay is at its bound; the bound and
+first-order-form rules), `ClosedLoopPemEstimatorTest` 7, `FitDeadlineTest` 5, `ResponseIntegratingServoTest` 2,
+`ResponseUniformGridTest` 3, `ResponsePredictionBandTest` 7, `ResponseCaptureEvaluatorTest` 15, `CascadeMasterOuterModelTest` 3,
+`CascadeSlaveRoutineWindowTest` 5, `CascadeResponseLiveTest` 4, `StandaloneInputTestRuleTest` 7, `ResponseHealthGateTest` 6,
+`TypeResponseTest` 10, `TypeResponseSplitTest` 3, `LoopTypesPhase4ResponseParityTest` 2, `LoopTypesPhase3ParityTest` 2:
+"Tests run: 87, Failures: 0, Errors: 0, Skipped: 0".

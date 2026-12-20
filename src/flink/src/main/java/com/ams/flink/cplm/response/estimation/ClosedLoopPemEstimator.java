@@ -26,6 +26,11 @@ import java.util.Set;
  * state (the PV lags the input by theta + tau), so centring on them biased the gain and left every free run offset by about
  * K du (theta + tau) / T. The candidate's y0 is the PV level the model holds at the free run's input baseline u0:
  * y0 = yPre - K (uPre - u0). Fewer than {@link #MIN_PRE_STEP_SAMPLES} valid pre-step samples: centred on the event means.
+ *
+ * <p>CHG-445 (lab run 6): the orders and delays are ranked on one common sample range ({@link DelaySearch}), not on objectives
+ * summed over fewer samples the longer the delay; a best delay on the search's last delay, or a time constant at the declared
+ * maximum, is marked at its bound; an order-1 fit whose input terms deliver far more of the gain in the first grid step than a
+ * first-order lag can is not a first-order model ({@link #MAX_FIRST_STEP_EXCESS}).
  */
 public final class ClosedLoopPemEstimator implements ModelEstimator {
     public static final String METHOD_ID = "PEM_ARMAX_INNOVATION";
@@ -67,8 +72,10 @@ public final class ClosedLoopPemEstimator implements ModelEstimator {
         int maxOrder = family == ModelFamily.FOPDT ? 1 : 2;
         List<Trial> trials = new ArrayList<>();
         int nkMax = (int) Math.max(1, Math.round(s.thetaMaxS / ts));
+        int[] edgeNk = new int[maxOrder + 1];                                   // CHG-445: the last delay each order could fit
         for (int order = 1; order <= maxOrder; order++) {
             for (int nk = 0; nk <= nkMax; nk++) {
+                if (n - start(order, nk) >= 4 * order + 4) edgeNk[order] = nk;
                 try {                                                          // CHG-075: the deadline stops the order/delay scan
                     FitBudgetExceeded.check(s.deadlineNanos);
                     Trial t = fit(d, yRef, uRef, order, nk, ts, s);
@@ -79,13 +86,15 @@ public final class ClosedLoopPemEstimator implements ModelEstimator {
             }
         }
         if (trials.isEmpty()) return EstimationResult.none(EstimationResult.State.NOT_ESTIMATED, "NO_STABLE_INVERTIBLE_FIT");
-        trials.sort((a, b) -> Double.compare(a.objective, b.objective));
+        trials.sort((a, b) -> Double.compare(a.score, b.score));                // CHG-445: one common sample range
         Trial best = trials.get(0);
         boolean ambiguous = false;
         for (Trial t : trials) {
             if (t == best) continue;
-            if (t.objective <= best.objective * (1 + s.ambiguityTolerance) && t.order != best.order) ambiguous = true;
+            if (t.score <= best.score * (1 + s.ambiguityTolerance) && t.order != best.order) ambiguous = true;
         }
+        String notFirstOrder = notFirstOrder(trials, s);
+        if (notFirstOrder != null) return EstimationResult.none(EstimationResult.State.NOT_ESTIMATED, notFirstOrder);
         List<EstimationResult.Candidate> out = new ArrayList<>();
         for (Trial t : trials) {
             if (t.model == null) continue;
@@ -95,7 +104,8 @@ public final class ClosedLoopPemEstimator implements ModelEstimator {
             double y0 = yRef - t.model.gain * (uRef - u0);
             // final review M5: the dead-time uncertainty is one grid step. CHG-217: on resampled data the grid is half the read spacing
             // and the remaining bias (about 1.5 s at 4-6 s reads) is inside it
-            out.add(new EstimationResult.Candidate(t.model, y0, 0, t.objective, n, se, false, false, false, t.condition, ts, new double[0], new double[0]));
+            boolean atBound = DelaySearch.atBound(t.nk, edgeNk[t.order], t.model.tau, s);   // CHG-445
+            out.add(new EstimationResult.Candidate(t.model, y0, 0, t.objective, n, se, atBound, false, false, t.condition, ts, new double[0], new double[0]));
             if (out.size() >= 3) break;
         }
         if (out.isEmpty()) return EstimationResult.none(EstimationResult.State.NOT_ESTIMATED, "NO_CONTINUOUS_EQUIVALENT");
@@ -128,17 +138,62 @@ public final class ClosedLoopPemEstimator implements ModelEstimator {
 
     static final class Trial {
         final int order, nk;
-        final double objective, condition, gainSe;
+        /** objective: the fit's own sum of squares (from start(order, nk)); score: the same fit's on the common range (CHG-445). */
+        final double objective, score, condition, gainSe;
         final ProcessModel model;
+        /** CHG-445: why a stable order-1 fit is no first-order model (firstOrderForm), else null. */
+        final String formReason;
 
-        Trial(int order, int nk, double objective, double condition, double gainSe, ProcessModel model) {
+        Trial(int order, int nk, double objective, double score, double condition, double gainSe, ProcessModel model, String formReason) {
             this.order = order;
             this.nk = nk;
             this.objective = objective;
+            this.score = score;
             this.condition = condition;
             this.gainSe = gainSe;
             this.model = model;
+            this.formReason = formReason;
         }
+    }
+
+    /**
+     * CHG-445: the best fit's reason when it is a stable order-1 fit outside the first-order form and no first-order model scores
+     * within the ambiguity tolerance of it - the next first-order fit would explain the data clearly worse (lab run 6: a delay of
+     * 422 s and a gain of -10 behind the valve-to-flow window's best fit), so there is no model; else null (rank order applies).
+     */
+    static String notFirstOrder(List<Trial> ranked, EstimatorSettings s) {
+        Trial best = ranked.get(0);
+        if (best.formReason == null) return null;
+        for (Trial t : ranked) {
+            if (t.score > best.score * (1 + s.ambiguityTolerance)) break;
+            if (t.model != null) return null;
+        }
+        return best.formReason;
+    }
+
+    /** The first sample a (order, delay) fit has every regressor for. */
+    static int start(int order, int nk) {
+        return Math.max(order, nk + inputTerms(order)) + 1;
+    }
+
+    /**
+     * The one-step innovations of an ARMAX(order, inputTerms, 1) parameter vector from sample {@code from}; an input index before
+     * the record reads the first sample (DelaySearch.input), which a fit from start(order, nk) never needs.
+     */
+    static double[] residuals(EventDataset d, double yRef, double uRef, int order, int nk, double[] p, int from) {
+        int n = d.size(), nb = inputTerms(order), np = order + nb + 1;
+        double[] r = new double[n - from];
+        double ePrev = 0;
+        for (int t = from; t < n; t++) {
+            double yhat = 0;
+            for (int i = 1; i <= order; i++) yhat += p[i - 1] * (d.y[t - i] - yRef);
+            for (int j = 1; j <= nb; j++) yhat += p[order + j - 1] * (DelaySearch.input(d.u, t - nk - j) - uRef);
+            yhat += p[np - 1] * ePrev;
+            double e = (d.y[t] - yRef) - yhat;
+            r[t - from] = e;
+            ePrev = e;
+        }
+        return r;
     }
 
     /**
@@ -153,7 +208,7 @@ public final class ClosedLoopPemEstimator implements ModelEstimator {
     private static Trial fit(EventDataset d, double yRef, double uRef, int order, int nk, double ts, EstimatorSettings s) {
         int n = d.size();
         int nb = inputTerms(order);
-        int start = Math.max(order, nk + nb) + 1;
+        int start = start(order, nk);
         if (n - start < 4 * order + 4) return null;
         // regressor condition (excitation rank) on the ARX part
         double[][] phi = new double[n - start][order + nb];
@@ -186,20 +241,7 @@ public final class ClosedLoopPemEstimator implements ModelEstimator {
         lo[np - 1] = -0.98;
         hi[np - 1] = 0.98;                                                       // c: invertible noise filter
         final int st = start;
-        BoundedLm.Residuals res = p -> {
-            double[] r = new double[n - st];
-            double ePrev = 0;
-            for (int t = st; t < n; t++) {
-                double yhat = 0;
-                for (int i = 1; i <= order; i++) yhat += p[i - 1] * (d.y[t - i] - yRef);
-                for (int j = 1; j <= nb; j++) yhat += p[order + j - 1] * (d.u[t - nk - j] - uRef);
-                yhat += p[np - 1] * ePrev;
-                double e = (d.y[t] - yRef) - yhat;
-                r[t - st] = e;
-                ePrev = e;
-            }
-            return r;
-        };
+        BoundedLm.Residuals res = p -> residuals(d, yRef, uRef, order, nk, p, st);
         BoundedLm.Fit fit = BoundedLm.fit(res, p0, lo, hi, s.maxIterations, s.maxEvaluations, s.boundsHitFraction, s.illConditioned, s.deadlineNanos);
         if (!Double.isFinite(fit.objective)) return null;
         ProcessModel model = toContinuous(fit.p, order, nk, ts);
@@ -208,7 +250,9 @@ public final class ClosedLoopPemEstimator implements ModelEstimator {
         double bSe = order == 1 && inputTerms(1) == 2 && Double.isFinite(fit.stdErr[1]) && Double.isFinite(fit.stdErr[2])
                 ? Math.hypot(fit.stdErr[1], fit.stdErr[2]) : fit.stdErr[order];
         double gainSe = Double.isNaN(bSe) || denom == 0 ? Double.NaN : Math.abs(bSe / denom);
-        return new Trial(order, nk, fit.objective, cond, gainSe, model);
+        double score = DelaySearch.sumOfSquares(residuals(d, yRef, uRef, order, nk, fit.p, DelaySearch.COMMON_START));
+        String form = order == 1 && fit.p[0] > 0 && fit.p[0] < 1 ? firstOrderForm(fit.p[0], fit.p[1], fit.p[2]) : null;
+        return new Trial(order, nk, fit.objective, score, cond, gainSe, model, form);
     }
 
     /**
@@ -225,12 +269,35 @@ public final class ClosedLoopPemEstimator implements ModelEstimator {
         return Double.isFinite(f) ? Math.max(0, Math.min(1, f)) : 0;
     }
 
+    /**
+     * CHG-445: the most by which an order-1 fit's first-step share of its gain, b1 (1 - a) / (b1 + b2), may leave the range a
+     * first-order lag with a fractional delay allows, [0, 1 - a]. Further out, the input terms carry a zero that cancels the
+     * pole: most of the response arrives within one grid step and the pole is the disturbance's, not the process's (lab run 6,
+     * the slave's valve-to-flow windows: a first-step share 0.44-0.88 with tau 30-115 s for a 3 s flow lag).
+     */
+    static final double MAX_FIRST_STEP_EXCESS = 0.25;
+
+    /** CHG-445: the reason a best fit outside the first-order form gives no model: most of the response within one grid step. */
+    public static final String FASTER_THAN_SAMPLES = "RESPONSE_FASTER_THAN_SAMPLES";
+    /** CHG-445: ... or a first step against the gain's direction (an inverse response, no first-order model). */
+    public static final String NOT_FIRST_ORDER = "NOT_FIRST_ORDER_FORM";
+
+    /** CHG-445: null when the order-1 input terms fit the first-order form within {@link #MAX_FIRST_STEP_EXCESS}, else why not. */
+    static String firstOrderForm(double a, double b1, double b2) {
+        double b = b1 + b2;
+        if (b == 0) return NOT_FIRST_ORDER;
+        double share = b1 * (1 - a) / b;
+        if (share > (1 - a) + MAX_FIRST_STEP_EXCESS) return FASTER_THAN_SAMPLES;
+        return share < -MAX_FIRST_STEP_EXCESS ? NOT_FIRST_ORDER : null;
+    }
+
     /** Discrete ARX part -> continuous family; null when unstable or not representable (never a fake FOPDT). */
     static ProcessModel toContinuous(double[] p, int order, int nk, double ts) {
         double theta = nk * ts;
         if (order == 1) {
             double a = p[0], b1 = p[1], b2 = inputTerms(1) == 2 ? p[2] : 0;
             if (!(a > 0 && a < 1)) return null;
+            if (firstOrderForm(a, b1, b2) != null) return null;                // CHG-445: a pole-zero cancellation, no FOPDT
             double tau = -ts / Math.log(a);
             return ProcessModel.fopdt("OP_TO_PV", (b1 + b2) / (1 - a), (nk + fractionalDelay(a, b1, b2)) * ts, tau);
         }
