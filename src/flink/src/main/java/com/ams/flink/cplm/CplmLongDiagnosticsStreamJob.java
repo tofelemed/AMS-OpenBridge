@@ -196,6 +196,10 @@ public class CplmLongDiagnosticsStreamJob {
         private transient ValueState<Long> coverageFromMs;
         /** CHG-231: backfilled samples dropped on arrival because they are already past the memory's horizon. */
         private transient Counter backfillSamplesTooOld;
+        /** CHG-444: per loop, the highest eviction bound applied - the oldest time the memory surely still holds. */
+        private transient ValueState<Long> memoryHorizonMs;
+        /** CHG-444: marks calculated again for late samples (LongLateMarks). */
+        private transient Counter lateMarkRecalcs;
 
         LongDiagnosticsProcessFunction() {
             this(new EvidencePolicy(EvidencePolicy.Mode.EPISODES));
@@ -248,6 +252,23 @@ public class CplmLongDiagnosticsStreamJob {
             coverageFromMs = getRuntimeContext().getState(
                     new ValueStateDescriptor<>("cplm-buffer-coverage-from-ms", Long.class));
             backfillSamplesTooOld = getRuntimeContext().getMetricGroup().counter("backfillSamplesTooOld");
+            // CHG-444: a new state name, so a checkpoint or savepoint from an older jar restores with it empty
+            memoryHorizonMs = getRuntimeContext().getState(
+                    new ValueStateDescriptor<>("cplm-memory-horizon-ms", Long.class));
+            lateMarkRecalcs = getRuntimeContext().getMetricGroup().counter("lateMarkRecalcs");
+        }
+
+        /**
+         * CHG-444: a late live sample (own or a peer's copy) schedules its mark again, see LongLateMarks. Package-private
+         * so a test can switch it off and show the loss it prevents (LongRestoreLateMarksTest).
+         */
+        void scheduleRecalc(Context ctx, long sampleTs) throws Exception {
+            if (LongLateMarks.ownMark(sampleTs) > ctx.timerService().currentWatermark()) return;   // not late: no state read
+            Long chainNext = nextTimerTs.value();
+            if (chainNext == null) return;
+            long horizon = LongLateMarks.horizon(memoryHorizonMs.value(), chainNext, BUFFER_RETENTION_MS);
+            Long timer = LongLateMarks.recalcTimer(sampleTs, chainNext, ctx.timerService().currentWatermark(), horizon);
+            if (timer != null) ctx.timerService().registerEventTimeTimer(timer);
         }
 
         /** CHG-231: the backfillSamplesTooOld count (read by the tests). */
@@ -274,6 +295,7 @@ public class CplmLongDiagnosticsStreamJob {
             if (sample.peerOfLoopId != null) {
                 // a peer's sample (live or backfilled): buffered for G13, never a timer trigger (the loop's own cadence drives)
                 peerBuffer.add(sample);
+                if (!sample.historical) scheduleRecalc(ctx, sample.eventTsMs);    // CHG-444: G13 / pair windows too
                 return;
             }
             // Add sample to rolling buffer
@@ -295,14 +317,75 @@ public class CplmLongDiagnosticsStreamJob {
             if (currentNext == null || alignedNext > currentNext) {
                 ctx.timerService().registerEventTimeTimer(alignedNext);
                 nextTimerTs.update(alignedNext);
+            } else {
+                scheduleRecalc(ctx, sample.eventTsMs);                          // CHG-444: its mark passed without it
             }
         }
 
         @Override
         public void onTimer(long timestamp, OnTimerContext ctx,
                             Collector<CplmLongDiagnosticsResult> out) throws Exception {
-            String loopId = ctx.getCurrentKey();
+            if (LongLateMarks.isRecalcTimer(timestamp)) {
+                recalculate(LongLateMarks.markOf(timestamp), ctx, out);
+                return;
+            }
+            List<CplmLongDiagnosticsResult> results = evictAndCompute(ctx.getCurrentKey(), timestamp);
+            // CHG-444: the memory's horizon, which only moves forward
+            Long horizon = memoryHorizonMs.value();
+            if (horizon == null || timestamp - BUFFER_RETENTION_MS > horizon) memoryHorizonMs.update(timestamp - BUFFER_RETENTION_MS);
+            for (CplmLongDiagnosticsResult r : results) {
+                out.collect(r);
+                emitEvidence(ctx, r, timestamp);
+            }
 
+            // Register the next cadence timer. CRITICAL: skip ahead when the
+            // watermark has already moved past it. Stepping strictly +15 min
+            // means an event-time gap (a historical backfill, or any idle
+            // period) forces one firing per 15 minutes of gap - an 11-day gap
+            // is ~1,056 sequential firings, each rescanning the whole 24h
+            // buffer. The job then cannot complete a checkpoint, restarts, and
+            // replays the same timers forever, so no window past the gap is
+            // ever emitted. Jumping to the watermark collapses that to one.
+            // CHG-444: a mark skipped here for a loop whose samples were still
+            // unread (a restore's backlog) is calculated again when they arrive.
+            long next = timestamp + TIMER_INTERVAL_MS;
+            long watermark = ctx.timerService().currentWatermark();
+            if (watermark >= next) {
+                next = ((watermark / TIMER_INTERVAL_MS) + 1) * TIMER_INTERVAL_MS;
+            }
+            ctx.timerService().registerEventTimeTimer(next);
+            nextTimerTs.update(next);
+        }
+
+        /**
+         * CHG-444: a mark calculated again because late samples of it arrived (LongLateMarks). The slices complete in
+         * memory are emitted again - the API keeps the last record per loop, kind and window end - with evidence only
+         * for a plant-boundary window (the throttle's state is left alone); the timer chain is not touched.
+         */
+        private void recalculate(long mark, OnTimerContext ctx, Collector<CplmLongDiagnosticsResult> out) throws Exception {
+            Long stored = memoryHorizonMs.value();
+            Long chainNext = nextTimerTs.value();
+            long horizon = Math.max(mark - BUFFER_RETENTION_MS,
+                    LongLateMarks.horizon(stored, chainNext == null ? mark : chainNext, BUFFER_RETENTION_MS));
+            List<CplmLongDiagnosticsResult> results = evictAndCompute(ctx.getCurrentKey(), mark);
+            // the eviction just applied moves a known horizon; an unknown one stays unknown (its estimate stays valid)
+            if (stored != null && mark - BUFFER_RETENTION_MS > stored) memoryHorizonMs.update(mark - BUFFER_RETENTION_MS);
+            lateMarkRecalcs.inc();
+            for (CplmLongDiagnosticsResult r : results) {
+                if (!LongLateMarks.complete(r, horizon)) continue;
+                out.collect(r);
+                if (policy.boundary(r.windowKind, mark)) {
+                    EvidenceEmission.emit(EvidenceEmission.longArtifacts(r, true, mark, policy), MAPPER, mark,
+                            record -> ctx.output(EVIDENCE, record));
+                }
+            }
+        }
+
+        /**
+         * The memory at {@code timestamp}: evicted at timestamp - 24 h 10 min, a repeated timestamp kept once, then the
+         * 4h / 12h / 24h slices (CHG-444: shared by the chain's marks and the re-calculated ones).
+         */
+        private List<CplmLongDiagnosticsResult> evictAndCompute(String loopId, long timestamp) throws Exception {
             // Evict samples older than timestamp - 24h - 10min cushion
             long evictBefore = timestamp - BUFFER_RETENTION_MS;
             List<CplmNormalizedSample> retained = new ArrayList<>();
@@ -336,26 +419,7 @@ public class CplmLongDiagnosticsStreamJob {
             // CHG-232: the 4h / 12h / 24h slices are LongMarkCalculator's - the same code the bounded recalculation
             // job runs. The buffer goes in arrival order, as it always did (the engine sorts each slice); the results
             // keep their intermediates, so the evidence is built from them right after each one leaves.
-            for (CplmLongDiagnosticsResult r : LongMarkCalculator.compute(loopId, retained, peerRetained, timestamp, null, coverage)) {
-                out.collect(r);
-                emitEvidence(ctx, r, timestamp);
-            }
-
-            // Register the next cadence timer. CRITICAL: skip ahead when the
-            // watermark has already moved past it. Stepping strictly +15 min
-            // means an event-time gap (a historical backfill, or any idle
-            // period) forces one firing per 15 minutes of gap - an 11-day gap
-            // is ~1,056 sequential firings, each rescanning the whole 24h
-            // buffer. The job then cannot complete a checkpoint, restarts, and
-            // replays the same timers forever, so no window past the gap is
-            // ever emitted. Jumping to the watermark collapses that to one.
-            long next = timestamp + TIMER_INTERVAL_MS;
-            long watermark = ctx.timerService().currentWatermark();
-            if (watermark >= next) {
-                next = ((watermark / TIMER_INTERVAL_MS) + 1) * TIMER_INTERVAL_MS;
-            }
-            ctx.timerService().registerEventTimeTimer(next);
-            nextTimerTs.update(next);
+            return LongMarkCalculator.compute(loopId, retained, peerRetained, timestamp, null, coverage);
         }
     }
 }

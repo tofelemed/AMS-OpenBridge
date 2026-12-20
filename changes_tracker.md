@@ -7274,7 +7274,7 @@ Plant order: release notes, "Order of steps at the plant".
 admin). Device health stays WATCH until an Admin switches a unit to ENFORCE (after 14 days of watching).
 
 **Risks to plan for:** one longer KPI re-store pass (rule version 5); Long can take ~45 min after its restore; on the lab,
-Long lost the records of two 15-min marks after 14 restores in one day (cause NOT yet known: the engine sinks are at-least-once, which can repeat records but should not lose them; to investigate before the release) — one restore at the plant, check the marks after it; System Response and partner marks read UNKNOWN until both
+Long lost the records of two 15-min marks after 14 restores in one day (CHG-444: marks of loops whose Kafka partition was read late after a restore fired before their backlog and were never recalculated; fixed - a late sample now recalculates its mark; release notes "Long marks lost after restores") — one restore at the plant, check the marks after it with the query there; System Response and partner marks read UNKNOWN until both
 partners have sent data after the fresh starts.
 
 **Scripts to run (version):** build `python migration/deploy/build-release.py --release v2.11.0` (manifest and runbook still

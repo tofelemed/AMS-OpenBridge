@@ -1061,3 +1061,58 @@ Frozen digests that may move (the lead's merged-branch run): fixtures where an o
 publish no model (Response parity / recalculation digests); cascade fixtures whose master set point steps (LoopSim cascade,
 Phase 2 / 3 parity) read their cycle checks on the steady run. A fixture with a constant master set point and no bound hit
 is unchanged.
+
+## Long marks lost after restores on the lab (CHG-444)
+
+Branch `feat/loop-types-r02j`. Engine only (Flink, Long job); no SQL, no contract key, no new topic. One new keyed state
+(`cplm-memory-horizon-ms`, restores empty from an older savepoint) and one new metric (`lateMarkRecalcs`).
+
+**What the lab showed (19-20 Dec, read from the topics and the JobManager log).** Only the test feed was on the input
+topic (runs 22:28-23:03, 23:25-23:56, 00:01-00:18, 00:21-00:25, 03:13-03:48 UTC). The Long job failed at 22:34:55
+(ZooKeeper leadership loss) and was restored 15 times from checkpoint 1724, taken at 22:26:56 - before the feed began -
+until it ran again at 23:05:22. Each restart read the whole feed again as a backlog. Result for the 22:45 and 23:00 marks:
+LTH..LTJ (new loops) complete; LTA..LTG (loops that already had a timer in the checkpoint) no record, LTB_FIC10102
+only 23:00; the LT_ loops a 24 h record only, without the feed's samples. The 23:15 mark was complete everywhere.
+Nothing was lost in Kafka: the sink is at-least-once and the 23:45 / 03:15 repeats are its replays.
+
+**Cause.** Flink's Kafka source creates a partition's watermark output only when that partition delivers its first
+record. After a restore with a backlog, the partitions read first move the job's clock to their newest sample; the
+partitions not read yet hold nothing back. A loop on a later partition has its restored mark timer fire on a memory
+without the backlog (a partial record, or none under 32 samples), the timer chain skips ahead to the clock, and the
+loop's samples arrive late: they joined the memory, but no mark was calculated again for them
+(`CplmLongDiagnosticsStreamJob` `processElement`: a timer only when the sample's mark is past the pending one;
+`onTimer`: the skip-ahead). Loops without a restored timer register theirs on arrival and come out complete.
+
+**Fix.** A late live sample (own or a peer's copy) whose mark has already been due and is not the pending chain timer
+schedules that mark again (`LongLateMarks`, a timer 1 ms before the mark, one per loop and mark). The re-calculation
+emits the slices that are complete in memory (window start at or after the memory's horizon), never moves the timer
+chain, and writes evidence only for a plant-boundary window. The API keeps the last record per loop, kind and window
+end (upsert), so the complete record replaces the partial one. An in-order feed has no late sample: its output is
+unchanged (frozen `LongMarkCalculatorTest` digest).
+
+Not changed, by design: when a loop sends nothing for a while and the clock then jumps (the lab's bursty feed: 23:30
+for LTH..LTJ, 00:15 for the loops silent from 00:00, 00:45-03:00 for all), the chain skips the marks of that silent time
+(the CPU guard of the skip-ahead). At the plant every loop sends continuously, so this happens only in a real feed outage.
+
+**Plant procedure.** The one Long restore by savepoint stays as planned; with this jar, marks calculated during the
+catch-up are corrected when the late samples arrive. Expect some repeated records for the marks of the catch-up hour.
+
+**Plant check after the restore** (cplm database), once the job runs again and has caught up:
+
+```sql
+SELECT window_end, count(DISTINCT loop_id) AS loops, round(avg(sample_count)) AS avg_samples
+FROM analytics.cplm_long_feature_results
+WHERE window_kind = '4h' AND window_end >= now() - interval '6 hours'
+GROUP BY window_end ORDER BY window_end;
+```
+
+Every 15-minute mark from before the stop to now has about the same loop count and average sample count; a mark with
+fewer loops, or a lower average right after the restore, is a lost or partial mark (report it with the time).
+
+**Tests (Docker Maven, one run, 20 Dec):** `LongRestoreLateMarksTest` 4 (new: the lab restore replayed with snapshot /
+restore - with the re-calculation switched off the late loop's 22:45 mark is lost and its 22:30 record lacks its
+backlog, as on the lab; with it every mark of both loops equals the direct calculation; an in-order feed emits each
+mark once; the timer rules), `LongMarkCalculatorTest` 2 (frozen digest unchanged), `LongWarmupCoverageTest` 6,
+`LongBackfillCatchUpTest` 8, `LongBackfillProfileTest` 3, `LongBoundaryEmissionTest` 3, `LiveEvidenceEmissionTest` 2,
+`LongJobTopologyTest` 8, `LongCheckpointingTest` 1: "Tests run: 37, Failures: 0, Errors: 0, Skipped: 0". The other
+frozen digests (Phase 3 parity, H2 watch, Fusion step) do not run the Long operator and cannot move.
