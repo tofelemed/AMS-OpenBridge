@@ -1299,3 +1299,54 @@ AUT for the whole window, every 5 s, no gap. The master's key judges the cascade
 (`PartnerTrack`, no partner sample within 30 s = not closed); the two loops sit in different Kafka partitions (12 and 0), so
 when the job reads one partition ahead of the other (catching up after its fresh start, as in run 7) an open master event is
 censored although the cascade never opened. Open release risk: the release starts the Response job fresh at the plant.
+
+## R02 lab follow-up - partner mode held while catching up (CHG-447)
+
+**Cause (lab run 7, 20 Dec 2026).** A cascade master's open set-point step was censored CASCADE_NOT_CLOSED although the
+cascade never opened (samples topic: slave LTA_FIC10102 in CAS, master LTA_TIC10101 in AUT, every 5 s, no gap). The master's
+key learns the slave's mode only from partner copies (`CascadePartnerFanout` -> `PartnerTrack`). `PartnerTrack.modeAt` gives
+null when no slave sample at or before the instant is within 30 s (`RoleDefaults.PARTNER_MAX_AGE_S`); `CascadeResponseRules`
+then read "not CLOSED", the master's `RoleInput` had `capture = false`, and `ResponseCapture.onSample` (`role.cascadeLeave`
+-> `machine.onCascadeNotClosed`) censored the open event. The two loops sit in different Kafka partitions (12 and 0), so this
+happens whenever the job reads the master's partition more than 30 s (event time) ahead of the slave's - typical while
+catching up after a fresh start or a restart, which the release does at the plant. Run 8 (caught up) had no such censor.
+
+**Change (Response job only).**
+
+| Case | Before | Now |
+|---|---|---|
+| Master event open, no slave sample within 30 s | not CLOSED: censored CASCADE_NOT_CLOSED | the last known slave mode holds (the newest slave sample kept, whatever its age, else the mode the event opened under): the event stays open |
+| Master event open, slave seen not closed (AUT, MAN, RCAS, ...) | censored CASCADE_NOT_CLOSED | the same |
+| Slave copy arriving AFTER the master's own samples of that time, showing not closed inside the open event | never judged (the master had moved on) | kept on the master's context; the master's next own sample censors the event CASCADE_NOT_CLOSED at the copy's instant, if still open |
+| No slave sample within 30 s at the master's step | no event | the same (unknown at open = no event) |
+
+- `PartnerTrack.lastModeAt` (newest kept sample, no age limit); `CascadeResponseStep` holds the mode for an open master event,
+  counts held samples, and `onPartnerSample` / `lateCensor` handle the late copy; `ResponseCapture.onCascadeNotClosed(atS)`;
+  the live operator's partner branch and `BoundedResponseReplay.onPartner` call `onPartnerSample` (in-order replay: no-op).
+- `CascadeResponseContext` (keyed POJO state) gains `heldSamples`, `lastOwnTsMs`, `lateNotClosedTsMs`, `lateNotClosedMode`:
+  added fields, restored as 0 / null by POJO schema evolution.
+- **Closed share:** a held sample counts as closed when the held state is CLOSED (the slave was last seen in CAS and nothing
+  showed it leave). So that the share stays honest, an event with held samples carries `partner_held_samples` (count) and
+  `partner_held_at_end` in its `cascade` stamp; an event without any has neither key (stamps of in-time runs unchanged).
+- A set-point move that supersedes the held event (the same set-point chain, `ResponseCapture.supersedeOnChange`) opens the
+  merged event under the held state; a fresh event (detector) never opens on a held sample.
+- **Bound:** no new timeout. A slave that truly goes silent cannot hold an event open beyond the existing rules: settle
+  (COMPLETE), the master's own source gap (`maxGapS` 60 s, SOURCE_GAP) or the capture maximum (`maxCaptureS` 4 h, CAPTURE_MAX).
+  A held event can therefore complete with the slave silent; `partner_held_samples` shows it.
+- Unchanged: the slave side, the standalone path, the settings hash and configuration, the Long job's `PairTimeline`.
+- Late copies are handled for instants up to the master's newest own sample. A copy newer than that is read by the next own
+  sample as before (within 30 s), or held if older - its not-closed mode still censors because `lastModeAt` returns it.
+
+**Frozen digests.** None can move: the parity fixtures deliver the partner every second in time (no held sample, no late
+copy, no new stamp key); the no-partner bounded path still opens no master event. Not rerun here (lead runs them once).
+
+**Tests** (one Maven run, targeted): Tests run: 27, Failures: 0, Errors: 0, Skipped: 0, BUILD SUCCESS.
+
+| Class | Tests |
+|---|---|
+| `CascadePartnerCatchUpTest` (new): 60 s without slave samples inside the open event - not censored, same events / ends as in time, 31 held samples named, closed share 1.0; slave seen in AUT after the gap - censored CASCADE_NOT_CLOSED at 700.1 s; slave 60 s behind - the first event completes as in time, the 2400 s step opens no event; late AUT copy - censored at its instant (700.000 s); `onPartnerSample` keeps only a late not-closed copy inside the event (earliest), never on the slave side | 5 |
+| `CascadeResponseLiveTest` | 4 |
+| `CascadeMasterOuterModelTest` | 3 |
+| `CascadeInputsTest` | 5 |
+| `CascadeResponseRulesTest` | 5 |
+| `LoopTypesPhase3StateTest` | 5 |

@@ -260,6 +260,9 @@ public final class CplmResponseAnalysisJob {
                 if (t == null) t = new PartnerTrack();
                 t.add(s);
                 partner.update(t);
+                // CHG-447: a late copy showing the cascade not closed inside the master's open event censors it on the next own sample
+                CascadeResponseContext lc = cascadeContext.value();
+                if (CascadeResponseStep.onPartnerSample(s, lc)) cascadeContext.update(lc);
                 return;
             }
             ResponseCapture c = captureFor(s, capture.value());

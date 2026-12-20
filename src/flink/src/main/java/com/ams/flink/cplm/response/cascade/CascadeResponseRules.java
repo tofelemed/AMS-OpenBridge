@@ -19,7 +19,9 @@ import com.ams.flink.cplm.structure.CompoundMode;
  *   <li><b>Master (outer model):</b> only while the cascade is CLOSED ({@link CascadeState}: slave CAS / RCAS, master
  *       AUT / CAS / RCAS). Its output is the slave's set-point target, not a valve: input path SLAVE_SP_TO_PV with the
  *       master's own OP as the applied input (CENTUM scaling makes it the slave SP), never a VP. Leaving CLOSED during an
- *       event censors it CASCADE_NOT_CLOSED. An unknown slave mode (no partner sample within 30 s) is not CLOSED.
+ *       event censors it CASCADE_NOT_CLOSED. An unknown slave mode (no partner sample within 30 s) is not CLOSED:
+ *       no event opens on it. CHG-447: under an event already open it holds the last known slave mode instead
+ *       ({@link CascadeResponseStep}) - only a slave mode seen not closed censors.
  *       CHG-440: only its set-point steps open events ({@link RoleInput#referenceOnly}) - while closed the master is in
  *       automatic and its OP moves are feedback, so an OP move is never an input test there.</li>
  * </ul>

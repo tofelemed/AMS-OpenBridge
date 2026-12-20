@@ -22,6 +22,20 @@ public class CascadeResponseContext implements Serializable {
     public long startTsMs;
     /** The open event's samples since it opened, and those that saw the cascade CLOSED. */
     public int samples, closedSamples;
+    /**
+     * CHG-447 (lab run 7, 20 Dec): a master's open-event samples whose slave mode was HELD - no partner sample within the 30 s
+     * age limit (the job read the master's partition ahead of the slave's, as while catching up after a start), so the last
+     * known mode stood in. Counted in {@link #closedSamples} too when the held state was CLOSED; the stamp names the count.
+     */
+    public int heldSamples;
+    /** CHG-447: this loop's newest own sample time - a partner copy at or before it arrived late. */
+    public long lastOwnTsMs;
+    /**
+     * CHG-447: a late partner copy showing the cascade not closed inside the open event - its instant (0 = none) and mode; the
+     * next own sample censors the event CASCADE_NOT_CLOSED at that instant if it is still open.
+     */
+    public long lateNotClosedTsMs;
+    public String lateNotClosedMode;
 
     public CascadeResponseContext() {
     }
@@ -33,7 +47,7 @@ public class CascadeResponseContext implements Serializable {
         partnerLoopId = r.partnerLoopId;
     }
 
-    void start(String eventId, long tsMs, String ownMode, String partnerMode, String state, boolean closed) {
+    void start(String eventId, long tsMs, String ownMode, String partnerMode, String state, boolean closed, boolean held) {
         openEventId = eventId;
         startTsMs = tsMs;
         startOwnMode = ownMode;
@@ -41,6 +55,8 @@ public class CascadeResponseContext implements Serializable {
         startState = state;
         samples = 1;
         closedSamples = closed ? 1 : 0;
+        heldSamples = held ? 1 : 0;
+        clearLate();
     }
 
     void forgetEvent() {
@@ -51,6 +67,13 @@ public class CascadeResponseContext implements Serializable {
         startTsMs = 0;
         samples = 0;
         closedSamples = 0;
+        heldSamples = 0;
+        clearLate();
+    }
+
+    void clearLate() {
+        lateNotClosedTsMs = 0;
+        lateNotClosedMode = null;
     }
 
     boolean master() {

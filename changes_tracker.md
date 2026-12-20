@@ -7460,7 +7460,7 @@ switches a unit to ENFORCE after 14 days of watching.
 | CHG-445 | Closed-loop fits rank every dead time on one sample range; a best delay on the search edge or tau at its maximum = model not identified; a response faster than the samples gives no model (`RESPONSE_FASTER_THAN_SAMPLES`) (Flink) |
 | CHG-446 | Cascade speed ratio only from same-kind, identified models; a slave faster than its samples gives NOT_RESOLVABLE `SAMPLES_TOO_SLOW` with a lower bound (3 x the slave's sample grid) (Flink, frontend words) |
 
-**Placeholder (another session fills this in):** CHG-447 (partner mode held while catching up): in progress
+- CHG-447: a cascade master step is no longer cut off as "cascade not closed" when the slave's samples arrive late (the job reading the slave's Kafka partition behind the master's, e.g. while catching up after a start): the last known slave mode is held while the step is open; only a slave mode seen out of CAS / RCAS censors it. Engine only (Response job); new optional state fields, no hash change. Tests: CascadePartnerCatchUpTest + 5 cascade classes, 27 run, 0 failures.
 
 **Lab results (details in the release notes):**
 
@@ -7494,7 +7494,7 @@ switches a unit to ENFORCE after 14 days of watching.
 
 - **Response fresh start and partition skew (run 7):** while the fresh Response job reads one Kafka partition ahead of another, a
   cascade master's open event can be censored CASCADE_NOT_CLOSED although the cascade never opened (its partner copies are behind).
-  Affects confirmed cascades only, in the catch-up after the start. See CHG-447 (in progress).
+  Affects confirmed cascades only, in the catch-up after the start. Fixed by CHG-447.
 - **Long restore time:** ~45 min on the lab before Long ran again (full savepoint, buffer rewrite for the new POJO fields). Plan a
   quiet slot; use the v2.10.1 "Long only slow" rule (up to 60 min) before treating it as a failed restore.
 - **No recorded rehearsal from the plant jar for the final code:** the 18 Dec drill restored the Phase 2 jar from savepoints of the

@@ -77,6 +77,11 @@ public class PartnerTrack implements Serializable {
 
     /** The index of the partner's newest sample at or before {@code tMs}, no older than the partner age limit; -1 = none. */
     int indexAt(String partnerLoopId, long tMs) {
+        return indexAt(partnerLoopId, tMs, (long) (RoleDefaults.PARTNER_MAX_AGE_S * 1000));
+    }
+
+    /** The index of the partner's newest sample at or before {@code tMs}, no older than {@code maxAgeMs}; -1 = none. */
+    private int indexAt(String partnerLoopId, long tMs, long maxAgeMs) {
         if (partnerLoopId == null || !partnerLoopId.equals(loopId)) return -1;
         int found = -1;
         for (int i = ts.length - 1; i >= 0; i--) {
@@ -85,13 +90,23 @@ public class PartnerTrack implements Serializable {
                 break;
             }
         }
-        if (found < 0 || tMs - ts[found] > (long) (RoleDefaults.PARTNER_MAX_AGE_S * 1000)) return -1;
+        if (found < 0 || tMs - ts[found] > maxAgeMs) return -1;
         return found;
     }
 
     /** The partner's mode at {@code tMs} (see {@link #indexAt}); null when none is young enough. */
     public String modeAt(String partnerLoopId, long tMs) {
         int i = indexAt(partnerLoopId, tMs);
+        return i < 0 ? null : mode[i];
+    }
+
+    /**
+     * CHG-447: the partner's last known mode at {@code tMs} - its newest kept sample at or before it, whatever its age (the
+     * track keeps the newest {@link #HORIZON_MS}); null when the track holds none at or before it. Only for an event that is
+     * already open ({@link CascadeResponseStep}): a missing or late partner sample is not evidence that the cascade changed.
+     */
+    public String lastModeAt(String partnerLoopId, long tMs) {
+        int i = indexAt(partnerLoopId, tMs, Long.MAX_VALUE);
         return i < 0 ? null : mode[i];
     }
 }
