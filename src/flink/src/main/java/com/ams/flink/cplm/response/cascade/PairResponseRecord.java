@@ -68,6 +68,8 @@ public final class PairResponseRecord {
         o.put("method_run_id", m.methodRunId);
         o.put("model_state", m.modelState);
         o.put("family", m.family);
+        o.put("path_id", m.pathId);                                              // CHG-446: which kind of model (R02 G04)
+        if (m.fasterThanSamples) o.put("faster_than_samples", true);            // CHG-446: no model, too fast for the samples
         num(o, "dead_time_s", m.deadTimeS);
         num(o, "time_constant_s", m.timeConstantS);
         num(o, "effective_time_s", effectiveS);

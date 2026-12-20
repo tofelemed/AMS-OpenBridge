@@ -17,17 +17,30 @@ public class PairModelNote implements Serializable {
 
     public String structureId, role, loopId, partnerLoopId;
     public String eventId, methodRunId, modelState, family;
+    /** CHG-446: the result's input path - which kind of model this is (the slave: OP_TO_PV / VP_TO_PV; the master: SLAVE_SP_TO_PV). */
+    public String pathId;
     public double deadTimeS = Double.NaN, timeConstantS = Double.NaN, t63S = Double.NaN, sampleGridS = Double.NaN;
     public boolean integrating;
+    /**
+     * CHG-446: the event gave no model because its response is faster than its samples (subgate D reason
+     * {@value #FASTER_THAN_SAMPLES}, CHG-445): the loop is known to be fast, only not how fast - the pair reports a lower bound.
+     */
+    public boolean fasterThanSamples;
+    /** CHG-446: the estimator's no-model reason (CHG-445) for a response faster than the event's samples. */
+    public static final String FASTER_THAN_SAMPLES = "RESPONSE_FASTER_THAN_SAMPLES";
     public long t0Ms, tEndMs;
 
     public PairModelNote() {
     }
 
-    /** The note of a stamped result with a model; null when the result has none (no model, rejected, censored). */
+    /**
+     * The note of a stamped result with a model; null when the result has none (no model, rejected, censored) - except, CHG-446,
+     * an uncensored result whose fit found the response faster than its samples ({@link #fasterThanSamples}, no parameters).
+     */
     public static PairModelNote of(G12Result g, String structureId, String role, String partnerLoopId) {
         if (g == null || structureId == null || role == null) return null;
-        if (!"CANDIDATE".equals(g.modelState) && !"VALIDATED".equals(g.modelState)) return null;
+        boolean fast = fasterThanSamples(g);
+        if (!fast && !"CANDIDATE".equals(g.modelState) && !"VALIDATED".equals(g.modelState)) return null;
         PairModelNote n = new PairModelNote();
         n.structureId = structureId;
         n.role = role;
@@ -36,6 +49,7 @@ public class PairModelNote implements Serializable {
         n.eventId = g.eventId;
         n.methodRunId = g.methodRunId;
         n.modelState = g.modelState;
+        n.pathId = g.pathId;
         n.t0Ms = g.windowStartMs;
         n.tEndMs = g.windowEndMs;
         n.deadTimeS = value(g, "dead_time");
@@ -45,12 +59,20 @@ public class PairModelNote implements Serializable {
         n.timeConstantS = second ? zero(tau1) + zero(tau2) : tau;
         n.integrating = Double.isFinite(value(g, "integrating_gain"));
         n.t63S = value(g, "t63");
+        n.fasterThanSamples = fast;
         Object grid = g.subgates.containsKey("A") ? g.subgates.get("A").outputs.get("sample_grid_s") : null;
         n.sampleGridS = grid instanceof Number ? ((Number) grid).doubleValue() : Double.NaN;
         // the family as cplm-api names the stored model (ResponseResultStore: the identified parameters decide)
         n.family = Double.isFinite(value(g, "damping_ratio")) ? "SO_UNDERDAMPED" : second ? "SOPDT"
                 : n.integrating ? (Double.isFinite(tau) ? "INTEGRATOR_LAG" : "IPDT") : "FOPDT";
         return n;
+    }
+
+    /** CHG-446: no model, not censored, and subgate D names a response faster than the samples. */
+    static boolean fasterThanSamples(G12Result g) {
+        if ("CANDIDATE".equals(g.modelState) || "VALIDATED".equals(g.modelState) || "CENSORED".equals(g.evaluationState)) return false;
+        G12Result.Subgate d = g.subgates.get("D");
+        return d != null && FASTER_THAN_SAMPLES.equals(d.outputs.get("reason"));
     }
 
     static double value(G12Result g, String id) {

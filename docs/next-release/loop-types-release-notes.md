@@ -1228,3 +1228,40 @@ first-order-form rules), `ClosedLoopPemEstimatorTest` 7, `FitDeadlineTest` 5, `R
 `CascadeSlaveRoutineWindowTest` 5, `CascadeResponseLiveTest` 4, `StandaloneInputTestRuleTest` 7, `ResponseHealthGateTest` 6,
 `TypeResponseTest` 10, `TypeResponseSplitTest` 3, `LoopTypesPhase4ResponseParityTest` 2, `LoopTypesPhase3ParityTest` 2:
 "Tests run: 87, Failures: 0, Errors: 0, Skipped: 0".
+
+## R02 lab follow-up - the cascade pair stage refuses edge and mixed models (CHG-446)
+
+Follow-up to lab run 6 (`cascade-sp-steps`). Branch `feat/loop-types-r02l`. Engine (Flink, pair stage of the Response job)
+plus four reason words in the frontend (`cascadeWords.ts`); no SQL, no contract key, no new topic. Two new fields on the
+pair-stage POJO state (`PairModelNote.pathId`, `fasterThanSamples`; the Response job starts without state, as always).
+
+**Finding.** The slave's events and routine windows were on path VP_TO_PV and fitted with the closed-loop method
+(`PEM_REQUIRED_FOR_CLOSED_LOOP`): that is the documented inner model (`loop-types-phase3-design.md` 2.3: the slave's own
+output, VP where usable, to its PV; 2.6: effective time = dead time + lags of that model). The path is right; the values
+were not: inner dead time 582.5 s on a 605 s window, outer 316.5 s on a 235 s window. The offline replay of the run traced
+both to the PEM delay scan picking the last delay (CHG-445). The pair stage then divided the two edge models and published
+POOR 1.26: it combined whatever it held, of any kind and at any dead time.
+
+| Rule (`SpeedRatio`) | As built |
+|---|---|
+| Like with like | The inner model must be the slave's own process (`OP_TO_PV`, `VP_TO_PV` or an approved test `EXOGENOUS_TEST`), the outer one the master against the slave set point (`SLAVE_SP_TO_PV`); any other kind, or a note without a path: NOT_RESOLVABLE `INNER_MODEL_KIND_MISMATCH` / `OUTER_MODEL_KIND_MISMATCH` (R02 G04: never mix model kinds under one ratio) |
+| No edge models | A model whose dead time is half its event window or more is no identified model: NOT_RESOLVABLE `INNER_MODEL_NOT_IDENTIFIED` / `OUTER_MODEL_NOT_IDENTIFIED`, no number. The lab's record would have read `INNER_MODEL_NOT_IDENTIFIED` |
+| Faster than the samples | A slave event that ends with no model because its response is faster than its samples (CHG-445 reason `RESPONSE_FASTER_THAN_SAMPLES`, uncensored) now reaches the pair stage as a note without parameters: NOT_RESOLVABLE `SAMPLES_TOO_SLOW` with `ratio_lower_bound` = outer effective time / (3 x the slave event's sample grid), the bound a model shorter than 3 samples already gives, instead of `INNER_MODEL_MISSING`. The same on the master gives SAMPLES_TOO_SLOW without a bound |
+| Record | Each model in the pair record carries its `path_id`; a note without a model carries `faster_than_samples: true` |
+| Unchanged | Capture paths of every loop (slave, master, standalone, ratio slave); the existing order (inner missing, outer missing, effective time, samples too slow) and the bands |
+
+**Lab expectation after the swap** (with CHG-445): the slave's windows end with no model, `RESPONSE_FASTER_THAN_SAMPLES`
+(true dead time + lag about 3.7 s on a 5 s grid), so the pair reads NOT_RESOLVABLE `SAMPLES_TOO_SLOW` with
+`ratio_lower_bound` = outer / 15 s (about 6-11 for an outer effective time of 85-165 s; true ratio about 28), the Long job
+keeps its proxy for the band. Without CHG-445 the pair reads `..._MODEL_NOT_IDENTIFIED` instead of a false POOR.
+The stored POOR record stays until the next pair record replaces it.
+
+**Tests (Docker Maven, 20 Dec):** new `PairModelKindTest` 6 (the run-6 edge models give `INNER_MODEL_NOT_IDENTIFIED`,
+not POOR; corrected models give the lower bound 7; only the documented kinds combine; the half-window edge; a too-fast slave
+gives `SAMPLES_TOO_SLOW` with the bound and a too-fast master none; only an uncensored `RESPONSE_FASTER_THAN_SAMPLES` result
+becomes a note without a model; the note carries the path). Run 1, before the lower-bound rule: `LoopTypesPhase3StateTest` 5,
+`PairModelKindTest` 4, `SpeedRatioTest` 7 (helper notes now carry their paths), `CascadeResponseLiveTest` 4,
+`CascadeSlaveRoutineWindowTest` 5 (its outer stub names its path): "Tests run: 25, Failures: 0, Errors: 0, Skipped: 0". Run 2,
+the changed pair-stage classes: `LoopTypesPhase3StateTest` 5, `PairModelKindTest` 6, `SpeedRatioTest` 7: "Tests run: 18,
+Failures: 0, Errors: 0, Skipped: 0". No frozen digest covers the pair record; capture and fit are unchanged, so the Phase 3 /
+Phase 4 parity digests cannot move.
