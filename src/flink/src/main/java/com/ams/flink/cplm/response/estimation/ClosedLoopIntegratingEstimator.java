@@ -22,6 +22,9 @@ import java.util.Set;
  * time, as in {@link ClosedLoopPemEstimator}. Excitation must come from the reference, never from feedback-driven input
  * motion. Needs a uniform grid. The free run starts on the pre-step line: y0 = that line at t0, v0 = the drift it implies at
  * the input baseline u0 (rPre - Ki (uPre - u0)).
+ *
+ * <p>CHG-445: the delays are ranked on one common sample range and a best delay on the search's last delay (or a lag at the
+ * declared maximum) is marked at its bound, as in {@link ClosedLoopPemEstimator} ({@link DelaySearch}).
  */
 public final class ClosedLoopIntegratingEstimator implements ModelEstimator {
     public static final String METHOD_ID = "PEM_ARMAX_RATE";
@@ -66,7 +69,9 @@ public final class ClosedLoopIntegratingEstimator implements ModelEstimator {
         int order = family == ModelFamily.INTEGRATOR_LAG ? 1 : 0;
         List<Trial> trials = new ArrayList<>();
         int nkMax = (int) Math.max(1, Math.round(s.thetaMaxS / ts));
+        int edgeNk = 0;                                                         // CHG-445: the last delay that could be fitted
         for (int nk = 0; nk <= nkMax; nk++) {
+            if (n - start(order, nk) >= 4 * (order + 2) + 4) edgeNk = nk;
             try {
                 FitBudgetExceeded.check(s.deadlineNanos);
                 Trial t = fit(d, rate, ok, pre, order, nk, ts, s);
@@ -76,13 +81,14 @@ public final class ClosedLoopIntegratingEstimator implements ModelEstimator {
             }
         }
         if (trials.isEmpty()) return EstimationResult.none(EstimationResult.State.NOT_ESTIMATED, "NO_STABLE_INVERTIBLE_FIT");
-        trials.sort((a, b) -> Double.compare(a.objective, b.objective));
+        trials.sort((a, b) -> Double.compare(a.score, b.score));                // CHG-445: one common sample range
         List<EstimationResult.Candidate> out = new ArrayList<>();
         for (Trial t : trials) {
             Map<String, Double> se = new LinkedHashMap<>();
             se.put("process_gain", t.gainSe);
             double v0 = pre.rate - t.model.gain * (pre.u - u0);
-            out.add(new EstimationResult.Candidate(t.model, pre.yAtT0, v0, t.objective, n, se, false, false, false, t.condition, ts, new double[0], new double[0]));
+            boolean atBound = DelaySearch.atBound(t.nk, edgeNk, t.model.tau, s);   // CHG-445
+            out.add(new EstimationResult.Candidate(t.model, pre.yAtT0, v0, t.objective, n, se, atBound, false, false, t.condition, ts, new double[0], new double[0]));
             if (out.size() >= 3) break;
         }
         return new EstimationResult(EstimationResult.State.ESTIMATED, "", out);
@@ -120,21 +126,45 @@ public final class ClosedLoopIntegratingEstimator implements ModelEstimator {
 
     static final class Trial {
         final int nk;
-        final double objective, condition, gainSe;
+        /** objective: the fit's own sum of squares; score: the same fit's on the common range (CHG-445). */
+        final double objective, score, condition, gainSe;
         final ProcessModel model;
 
-        Trial(int nk, double objective, double condition, double gainSe, ProcessModel model) {
+        Trial(int nk, double objective, double score, double condition, double gainSe, ProcessModel model) {
             this.nk = nk;
             this.objective = objective;
+            this.score = score;
             this.condition = condition;
             this.gainSe = gainSe;
             this.model = model;
         }
     }
 
+    /** The first sample a delay's fit has every regressor for (rate[0] does not exist). */
+    static int start(int order, int nk) {
+        return Math.max(order + 1, nk + 2) + 1;
+    }
+
+    /** The one-step rate innovations from sample {@code from}; an input index before the record reads the first sample (CHG-445). */
+    static double[] residuals(EventDataset d, double[] rate, boolean[] ok, PreStep pre, int order, int nk, double[] p, int from) {
+        int n = d.size(), nb = 2, np = order + nb + 1;
+        double[] r = new double[n - from];
+        double ePrev = 0;
+        for (int t = from; t < n; t++) {
+            double yhat = 0;
+            for (int i = 1; i <= order; i++) yhat += p[i - 1] * (rate[t - i] - pre.rate);
+            for (int j = 1; j <= nb; j++) yhat += p[order + j - 1] * (DelaySearch.input(d.u, t - nk - j) - pre.u);
+            yhat += p[np - 1] * ePrev;
+            double e = ok[t] ? (rate[t] - pre.rate) - yhat : 0;
+            r[t - from] = e;
+            ePrev = e;
+        }
+        return r;
+    }
+
     private static Trial fit(EventDataset d, double[] rate, boolean[] ok, PreStep pre, int order, int nk, double ts, EstimatorSettings s) {
         int n = d.size(), nb = 2;
-        int start = Math.max(order + 1, nk + nb) + 1;                           // rate[0] does not exist
+        int start = start(order, nk);
         if (n - start < 4 * (order + nb) + 4) return null;
         double[][] phi = new double[n - start][order + nb];
         for (int t = start; t < n; t++) {
@@ -155,20 +185,7 @@ public final class ClosedLoopIntegratingEstimator implements ModelEstimator {
         for (int j = 0; j < nb; j++) { p0[order + j] = j == 0 ? 0.01 : 0; lo[order + j] = -100; hi[order + j] = 100; }
         p0[np - 1] = 0; lo[np - 1] = -0.98; hi[np - 1] = 0.98;
         final int st = start;
-        BoundedLm.Residuals res = p -> {
-            double[] r = new double[n - st];
-            double ePrev = 0;
-            for (int t = st; t < n; t++) {
-                double yhat = 0;
-                for (int i = 1; i <= order; i++) yhat += p[i - 1] * (rate[t - i] - pre.rate);
-                for (int j = 1; j <= nb; j++) yhat += p[order + j - 1] * (d.u[t - nk - j] - pre.u);
-                yhat += p[np - 1] * ePrev;
-                double e = ok[t] ? (rate[t] - pre.rate) - yhat : 0;
-                r[t - st] = e;
-                ePrev = e;
-            }
-            return r;
-        };
+        BoundedLm.Residuals res = p -> residuals(d, rate, ok, pre, order, nk, p, st);
         BoundedLm.Fit fit = BoundedLm.fit(res, p0, lo, hi, s.maxIterations, s.maxEvaluations, s.boundsHitFraction, s.illConditioned, s.deadlineNanos);
         if (!Double.isFinite(fit.objective)) return null;
         ProcessModel model = toModel(fit.p, order, nk, ts);
@@ -176,7 +193,8 @@ public final class ClosedLoopIntegratingEstimator implements ModelEstimator {
         double denom = order == 1 ? 1 - fit.p[0] : 1;
         double bSe = Double.isFinite(fit.stdErr[order]) && Double.isFinite(fit.stdErr[order + 1]) ? Math.hypot(fit.stdErr[order], fit.stdErr[order + 1]) : Double.NaN;
         double gainSe = Double.isNaN(bSe) || denom == 0 ? Double.NaN : Math.abs(bSe / denom);
-        return new Trial(nk, fit.objective, cond, gainSe, model);
+        double score = DelaySearch.sumOfSquares(residuals(d, rate, ok, pre, order, nk, fit.p, DelaySearch.COMMON_START));
+        return new Trial(nk, fit.objective, score, cond, gainSe, model);
     }
 
     /** The rate-domain fit as an integrating model; null when the lag is not a stable real pole or there is no gain. */
