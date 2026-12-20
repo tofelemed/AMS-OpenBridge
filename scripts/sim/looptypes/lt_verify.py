@@ -8,10 +8,13 @@
   iotdb      `select last *` per LT_ device under the lab loop root (root.hdpev2.cpm) via the IoTDB REST port 8181.
   registry   the LT_ loops, normal modes and structures as the API returns them.
   prm        subscribes to prm/data/+/device_diagnostics on the OT broker stand-in for --seconds and lists the rows.
+  results    the newest Long record and fused gate result per LT loop (and lt_batch copies LTA_.., --prefix) from the last
+             --minutes: the cascade pair record, the Phase 5 structure object, the diagnosis, flags and NOT_EVALUATED gates.
 
   python lt_verify.py samples --minutes 10     # after (or during) a run
   python lt_verify.py all --minutes 10
   python lt_verify.py prm --seconds 60         # start it, then run prm_sim.py
+  python lt_verify.py results --minutes 45 --prefix LT_,LTA_,LTB_ [--window 12h] [--full]
 """
 from __future__ import annotations
 
@@ -184,6 +187,66 @@ def cmd_registry(args):
     return 0
 
 
+LONG = "traverse.cpa.clpm.feature.long.v1"
+GATES = "traverse.cpa.clpm.gate.results.v1"
+DROP = ("state_segments", "samples_detail")      # long arrays, not needed to read the verdict
+
+
+def _compact(obj, full):
+    if not isinstance(obj, dict):
+        return json.dumps(obj)
+    obj = {k: v for k, v in obj.items() if k not in DROP and v not in (None, [], {})}
+    text = json.dumps(obj, separators=(",", ":"))
+    return text if full or len(text) <= 1400 else text[:1400] + " ..."
+
+
+def _newest(topic, minutes, prefixes, window):
+    newest = {}
+    for key, value in consume_prefixes(topic, minutes, prefixes):
+        try:
+            v = json.loads(value)
+        except ValueError:
+            continue
+        kind = v.get("window_kind") or v.get("windowKind")
+        if window and kind != window:
+            continue
+        end = v.get("window_end_ms") or v.get("windowEndMs") or 0
+        k = (key, kind)
+        if k not in newest or end >= newest[k][0]:
+            newest[k] = (end, v)
+    return newest
+
+
+def cmd_results(args):
+    import datetime as dt
+    prefixes = tuple(p.strip().upper() for p in args.prefix.split(",") if p.strip())
+    for title, topic in (("Long records", LONG), ("Fused gate results", GATES)):
+        print(f"== {title} ({topic}), last {args.minutes:g} min", flush=True)
+        for (key, kind), (end, v) in sorted(_newest(topic, args.minutes, prefixes, args.window).items()):
+            when = dt.datetime.fromtimestamp(end / 1000, dt.timezone.utc).strftime("%H:%M") if end else "?"
+            head = (f"{key:14} {kind} end {when}Z n={v.get('sample_count', v.get('sampleCount', ''))}"
+                    f" diag={v.get('diagnosis') or v.get('primary_diagnosis') or ''} flags={v.get('flags') or ''}")
+            print(head)
+            elig = v.get("eligibility")
+            if isinstance(elig, dict) and elig:
+                print("    eligibility " + _compact(elig, args.full))
+            for part in ("cascade", "structure", "normal_mode_detail"):
+                if v.get(part):
+                    print(f"    {part} " + _compact(v[part], args.full))
+    return 0
+
+
+def consume_prefixes(topic, minutes, prefixes):
+    """consume() for several loop-id prefixes in one pass (str.startswith takes a tuple)."""
+    global PREFIX
+    old = PREFIX
+    PREFIX = tuple(prefixes)
+    try:
+        yield from consume(topic, minutes)
+    finally:
+        PREFIX = old
+
+
 def cmd_prm(args):
     import time
     from lt_common import mqtt_connect
@@ -207,13 +270,18 @@ def cmd_prm(args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=("samples", "metadata", "iotdb", "registry", "prm", "all"))
+    ap.add_argument("what", choices=("samples", "metadata", "iotdb", "registry", "prm", "results", "all"))
     ap.add_argument("--minutes", type=float, default=10.0, help="samples: how far back to read")
     ap.add_argument("--seconds", type=int, default=60, help="prm: how long to listen")
+    ap.add_argument("--prefix", default="LT_", help="results: comma list of loop-id prefixes")
+    ap.add_argument("--window", default="", help="results: only this window kind (12h / 24h)")
+    ap.add_argument("--full", action="store_true", help="results: do not shorten the objects")
     args = ap.parse_args(argv)
     steps = {"samples": cmd_samples, "metadata": cmd_metadata, "iotdb": cmd_iotdb, "registry": cmd_registry}
     if args.what == "prm":
         return cmd_prm(args)
+    if args.what == "results":
+        return cmd_results(args)
     order = list(steps) if args.what == "all" else [args.what]
     rc = 0
     for name in order:

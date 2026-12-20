@@ -90,6 +90,8 @@ def _cascade(name, title, events, p2, p3=None, p4=None, h2=None, minutes=10.0, p
 
 
 M, S = "LT_TIC10101", "LT_FIC10102"
+# master set-point steps (degC) so System Response has outer events to model (Phase 3)
+MASTER_STEPS = [(240, sp(M, 92)), (720, sp(M, 85)), (1200, sp(M, 90))]
 SCENARIOS = [
     Scenario("baseline", "plant", "Every loop in its normal mode, healthy", 15.0, (), [],
              {"P1": "All 14 LT_ loops deliver samples every grid step; modes match the normal modes",
@@ -106,15 +108,20 @@ SCENARIOS = [
              {"P1": SAME_AS_TODAY, "P2": "Valve finding exactly as today", "P4": SAME_AS_TODAY}),
     # cascade
     _cascade("cascade-closed", "Cascade closed, healthy (slave CAS, master AUT)", [],
-             "Cascade state Closed; both loops judged; no pair findings",
+             "Cascade state Closed; both loops judged; no pair findings"),
+    _cascade("cascade-sp-steps", "Cascade closed, healthy; master set-point steps at 4, 12 and 20 min (System Response)",
+             MASTER_STEPS,
+             "Cascade state Closed. Lab 20 Dec: the step sequence itself reads as a shared cycle - candidate "
+             "MASTER_TUNING_OR_DISTURBANCE, unresolved (SME question: should servo steps count as a cycle?)",
              p3="Master set-point steps give outer events (path SLAVE_SP_TO_PV) with both modes stored; slave events inner; "
-                "pair record with the speed ratio from the two models well above 3 (GET /structures/{id}/response)"),
+                "pair record with the speed ratio from the two models well above 3 (GET /structures/{id}/response)", minutes=25.0),
     _cascade("cascade-open", "Slave put in AUT: cascade open, master drops to IMAN and tracks the slave SP",
              [(60, mode(S, "AUT"))],
              "Cascade state Open; master 'waiting for slave' (not judged); slave 'not in normal mode'",
              p3="A master event open at the change is censored CASCADE_NOT_CLOSED; no master events while open; the slave is "
                 "captured in AUT as before, its events store partner mode IMAN",
-             p4="'Cascade open' KPI counts the open time; one event for the pair, not two",
+             p4="R02 D (no required duty declared, D10): the Cascade open KPI shows the known closed time, measured = false, "
+                "the cascade is not counted open; one event for the pair, not two",
              p1="Slave MODE 1, master MODE 4 from the change; master OP equals the slave SP (in %); results as today"),
     _cascade("cascade-slave-man", "Slave put in MAN: cascade open, one problem (the slave's)",
              [(60, mode(S, "MAN"))],
@@ -129,22 +136,28 @@ SCENARIOS = [
              p1="Master MODE 2, slave MODE 3; slave SP steps with the operator's output at 4 min; results as today"),
     _cascade("cascade-slave-sticky", "Sticking slave valve (stick-slip: sticks 8 %, jumps 3 %; VP lags OP)",
              [(60, stiction(S, 8.0, 0.0, jump=3.0))],
-             "Cause 'slave valve'; master 'affected'; the problem counted once",
+             "Cause SLAVE_VALVE from valve-position evidence (slave VP VP_NOT_FOLLOWING; R02: a shape alone is only a "
+             "candidate), counted on the slave, master affected; the problem counted once",
              p4="One event on the slave, linked to the master; KPI counts one problem", minutes=15.0),
     _cascade("cascade-slave-at-limit", "Slave valve at its limit (cooling water supply drops, slave OP pinned at 100 %)",
              [(60, capacity(S, 0.55))],
-             "Cause 'slave at limit'; master 'affected' (cannot reach its SP), not blamed for tuning"),
+             "R02: observations SLAVE_AT_LIMIT (+ SLAVE_NOT_FOLLOWING); cause code SLAVE_LIMITED_OR_NOT_FOLLOWING with "
+             "unresolved = true and candidate causes (supply / capacity, upstream demand, valve, slave tuning); counted on "
+             "the slave; master affected, not blamed for tuning"),
     _cascade("cascade-master-tuning", "Master badly tuned (oscillates), slave follows well",
              [(60, retune(M, 5.0, 25.0))],
-             "Cause 'master tuning'; slave judged healthy", minutes=20.0,
+             "Cause MASTER_TUNING_OR_DISTURBANCE counted on the master (master swing drives the slave to its limit, "
+             "CHG-275); R02: unresolved, candidates MASTER_TUNING / SHARED_DISTURBANCE; slave not blamed", minutes=20.0,
              p3="Outer model shows the oscillation; inner model unchanged"),
     _cascade("cascade-speed-close", "Slave too slow: speed ratio master / slave at or below 3",
-             [(60, slow_process(S, 30.0, 6.0)), (60, retune(S, 120.0, 35.0))],
-             "Cause 'too close in speed' on the pair", minutes=20.0,
+             [(60, slow_process(S, 30.0, 6.0)), (60, retune(S, 120.0, 35.0))] + MASTER_STEPS,
+             "R02 M1: TOO_CLOSE_IN_SPEED only from two VALIDATED identified models; the simulator sends no integral time, "
+             "so the speed ratio is UNAVAILABLE (MASTER_TI_MISSING_OR_ZERO), not a fault - no speed cause", minutes=20.0,
              p3="Speed ratio from the inner and outer models <= 3"),
     _cascade("cascade-slave-tx-failed", "Slave PV transmitter failed (value frozen, quality BAD)",
              [(60, tx_fail(S))],
-             "Slave excluded for data quality; no tuning or valve cause on either loop",
+             "Cause INSTRUMENT on the slave (instrument_loop_ids = slave), counted on the slave; R02 H1: only the checks "
+             "using the slave PV are inhibited (inhibited_checks); no tuning or valve cause on either loop",
              h2="Instrument cause on the slave (with PRM device LT_FT10102 in F); master 'limited'",
              p1="Slave PV quality BAD and frozen from the change; results as today (data-quality exclusion)"),
     # slave whose SP comes from outside (normal mode CAS, no master loop)
@@ -160,39 +173,42 @@ SCENARIOS = [
     Scenario("ratio-normal", "ratio", "Butene follows ethylene at ratio 0.08", 10.0, ("LT_FIC10401", "LT_FIC10403"),
              [(60, sp("LT_FIC10401", 24)), (300, sp("LT_FIC10401", 20))],
              {"P1": "Wild flow MODE 1, ratio slave MODE 3; ratio structure PROPOSED only (not sent to the engine)",
-              "P5": "Ratio slave judged on following the ratio; wild flow judged as a single loop"}),
+              "P5": "Ratio slave judged on following the ratio (ratio_error_state OK; R02: needs ratioBasis + ratioBias, "
+                    "else basis_state NOT_DECLARED and no ratio claim); wild flow judged as a single loop"}),
     Scenario("ratio-wild-near-zero", "ratio", "Wild flow (ethylene) cut to near zero", 10.0, ("LT_FIC10401", "LT_FIC10403"),
              [(60, sp("LT_FIC10401", 0.4))],
              {"P1": "Ratio slave SP falls to about 0.03 t/h; results as today",
-              "P5": "No ratio-error finding while the wild flow is near zero"}),
+              "P5": "No ratio-error finding while the wild flow is near zero (RATIO_NOT_EVALUABLE_LOW_WILD_FLOW)"}),
     # split range
     Scenario("split-normal", "split-range", "Pressure on valve A (gas in), vent B closed", 10.0,
              ("LT_PIC30320", "LT_PV30320A", "LT_PV30320B"), [],
              {"P1": "Controller and both valve blocks (MODE 3) deliver; split structure PROPOSED only",
-              "P5": "Controller judged; per-valve checks on A"}),
+              "P5": "Controller judged; per-valve checks on A (valve A from its member loop, VP_FOLLOWS)"}),
     Scenario("split-at-split-point", "split-range", "Controller output sits at the split point (50 %)", 12.0,
              ("LT_PIC30320", "LT_PV30320A", "LT_PV30320B"), [(60, load("LT_PIC30320", 5.0))],
              {"P1": "Controller OP hovers around 50 %, both valves near closed; results as today",
-              "P5": "Not 'at limit'; per-valve checks see each valve near its closed end"}),
+              "P5": "Not 'at limit' (no flag; at_split_share high); per-valve checks see each valve near its closed end"}),
     Scenario("split-valve-b-stuck", "split-range", "Vent valve B stuck while venting, then the load rises", 15.0,
              ("LT_PIC30320", "LT_PV30320A", "LT_PV30320B"),
              [(0, load("LT_PIC30320", 12.0)), (120, stuck("LT_PV30320B")), (240, load("LT_PIC30320", 16.0))],
              {"P1": "Valve B position frozen; controller OP saturates low; results as today",
-              "P5": "Valve finding names valve B (per-valve check), not valve A"}, lead_s=120.0),
+              "P5": "Valve finding names valve B (per-valve check on its member loop position), not valve A"}, lead_s=120.0),
     # override
     Scenario("override-normal", "override", "Flow controller selected, pressure limit not selected", 10.0,
              ("LT_FIC10601", "LT_PIC10601"), [],
              {"P1": "Both loops MODE 1; override structure PROPOSED only",
-              "P5": "Pressure loop (not selected): no control, tuning or valve finding"}),
+              "P5": "Pressure loop (not selected): no control, tuning or valve finding. Needs the SEL leaf in the data source "
+                    "param_roles; without it the selection is unknown (INSUFFICIENT_STRUCTURE_CONTEXT, R02 D08)"}),
     Scenario("override-constraint", "override", "Flow set point raised until the pressure limit takes over", 15.0,
              ("LT_FIC10601", "LT_PIC10601"), [(60, sp("LT_FIC10601", 95))],
              {"P1": "Selected loop changes from flow to pressure (SEL leaf when --extra-signals); results as today",
-              "P5": "While not selected the flow loop is not judged; the pressure loop is"}),
+              "P5": "While not selected the flow loop is not judged; the pressure loop is (needs SEL in param_roles)"}),
     # feedforward
     Scenario("ff-step", "feedforward", "Feed flow step with feedforward on", 12.0, ("LT_FIC10501", "LT_TIC10501"),
              [(60, sp("LT_FIC10501", 52)), (420, sp("LT_FIC10501", 40))],
              {"P1": "Temperature OP jumps with the feed; PV barely moves; results as today",
-              "P5": "No 'excessive effort' on the temperature loop for the feedforward move"}),
+              "P5": "No 'excessive effort' on the temperature loop for the feedforward move (needs FF in param_roles; "
+                    "without it FEEDFORWARD_SIGNAL_MISSING, judged as feedback)"}),
     Scenario("ff-off-step", "feedforward", "Same feed step with feedforward switched off (reference)", 12.0,
              ("LT_FIC10501", "LT_TIC10501"),
              [(0, plant_attr("ff_enabled", False)), (60, sp("LT_FIC10501", 52)), (420, sp("LT_FIC10501", 40))],

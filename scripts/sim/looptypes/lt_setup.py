@@ -35,7 +35,9 @@ STRUCTURES = [
      "note": "Lab test plant (plan item 0.8)",
      "members": [{"loopId": "LT_TIC10101", "role": "MASTER", "outputDrives": "SLAVE_SP"},
                  {"loopId": "LT_FIC10102", "role": "SLAVE", "outputDrives": "VALVE"}]},
-    {"kind": "RATIO", "name": "LT ratio: butene / ethylene", "parameters": {"ratio": 0.08},
+    {"kind": "RATIO", "name": "LT ratio: butene / ethylene",
+     # R02 B (D07): without a declared basis and bias the engine makes no ratio claim ("basis not declared")
+     "parameters": {"ratio": 0.08, "ratioBasis": "MASS", "ratioBias": 0},
      "note": "Lab test plant (plan item 0.8)",
      "members": [{"loopId": "LT_FIC10403", "role": "RATIO_SLAVE", "outputDrives": "VALVE"},
                  {"loopId": "LT_FIC10401", "role": "WILD_FLOW", "outputDrives": "VALVE"}]},
