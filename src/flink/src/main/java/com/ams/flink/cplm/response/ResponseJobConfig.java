@@ -63,14 +63,15 @@ public final class ResponseJobConfig implements Serializable {
     public double routineWindowS = ROUTINE_WINDOW_S_DEFAULT;
     static final double ROUTINE_WINDOW_S_DEFAULT = 600;
     /**
-     * CHG-443 (lab follow-up 20 Dec 2026; reverses owner decision 22 Nov item 1 "output moves in Auto are kept"): false =
+     * CHG-443 (lab follow-up 20 Dec 2026). DEFAULT true: owner 20 Dec 2026 kept decision 22 Nov item 1 ("output moves in
+     * Auto are kept", the only source of models at Marun), so by default the previous behaviour stands. false (strict rule) =
      * the controller's own output moves open no INPUT_TEST and an INPUT_TEST the capture made is not legal. Every capture mode is automatic
      * (closed loop: {@link #capturesIn} never takes a manual word, an unknown mode captures nothing), so those moves are
-     * feedback, not an exogenous test (spec §2.4). true = the previous behaviour exactly (a rollback switch, job argument
-     * {@code --response-closed-loop-input-tests true}); deliberately not in {@link #bundleHash()}, so results under it are the
-     * previous release's, byte for byte.
+     * feedback, not an exogenous test (spec §2.4); job argument {@code --response-closed-loop-input-tests false}. true = the
+     * previous behaviour exactly; deliberately not in {@link #bundleHash()}, so results under the default are the previous
+     * release's, byte for byte.
      */
-    public boolean closedLoopInputTests = false;
+    public boolean closedLoopInputTests = true;
     /**
      * CHG-204: the loop's declared PV span (EU), NaN when the profile declares no usable range (today's values).
      * Set per loop by {@link #withProfileRanges}; the PV-side tolerances scale with it through {@link ResponseScale}.
@@ -155,7 +156,7 @@ public final class ResponseJobConfig implements Serializable {
         c.captureModes = modes(args, "response-capture-modes", c.captureModes);
         c.controllerScanS = num(args, "g12-controller-scan-s", c.controllerScanS);
         c.routineWindowS = num(args, "g12-routine-window-s", c.routineWindowS);
-        c.closedLoopInputTests = "true".equalsIgnoreCase(text(args, "response-closed-loop-input-tests", "false").trim());
+        c.closedLoopInputTests = "true".equalsIgnoreCase(text(args, "response-closed-loop-input-tests", "true").trim());
         String rule = text(args, "g12-lambda-rule", c.lambdaRule).trim().toUpperCase(java.util.Locale.ROOT);
         if ("DEAD_TIME".equals(rule) || "APPROVED_ONLY".equals(rule)) c.lambdaRule = rule;
         return c;

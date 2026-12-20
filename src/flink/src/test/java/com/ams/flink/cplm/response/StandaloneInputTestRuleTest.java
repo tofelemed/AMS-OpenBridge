@@ -161,20 +161,20 @@ public class StandaloneInputTestRuleTest {
     @Test
     public void theSwitchIsAJobArgumentOutsideTheHashAndReachesTheRecalculation() {
         ResponseJobConfig d = ResponseJobConfig.fromArgs(new String[0]);
-        assertFalse(d.closedLoopInputTests);
-        ResponseJobConfig on = ResponseJobConfig.fromArgs(new String[] {"--response-closed-loop-input-tests", "true"});
-        assertTrue(on.closedLoopInputTests);
-        assertTrue(on.copy().closedLoopInputTests);
-        assertTrue(on.underBundle("b1", Collections.emptyMap()).closedLoopInputTests);
-        assertEquals("results under the switch are the previous release's", d.bundleHash(), on.bundleHash());
+        assertTrue("default: owner 20 Dec kept the 22 Nov rule", d.closedLoopInputTests);
+        ResponseJobConfig off = ResponseJobConfig.fromArgs(new String[] {"--response-closed-loop-input-tests", "false"});
+        assertFalse(off.closedLoopInputTests);
+        assertFalse(off.copy().closedLoopInputTests);
+        assertFalse(off.underBundle("b1", Collections.emptyMap()).closedLoopInputTests);
+        assertEquals("the switch is outside the hash", d.bundleHash(), off.bundleHash());
 
         String loops = "[{\"loop_id\":\"FIC1\",\"site\":\"hdpe\",\"loop_type\":\"FIC\",\"iotdb_device\":\"root.hdpe.cpm.FIC1\"}]";
         long firstMark = LoopSim.T0_MS + 15 * 60_000L, day = 24 * 3_600_000L;
         String args = "--analysis-run-id run-x --loops-b64 " + Base64.getEncoder().encodeToString(loops.getBytes(StandardCharsets.UTF_8))
                 + " --read-from-ms " + (firstMark - day) + " --first-mark-ms " + firstMark + " --last-mark-ms " + (firstMark + 3_600_000L);
-        assertFalse(RecalcPlan.fromArgs(ParameterTool.fromArgs(args.split(" ")), Collections.emptyMap()).responseConfig.closedLoopInputTests);
-        String withSwitch = args + " --response-closed-loop-input-tests true";
-        assertTrue(RecalcPlan.fromArgs(ParameterTool.fromArgs(withSwitch.split(" ")), Collections.emptyMap()).responseConfig.closedLoopInputTests);
+        assertTrue(RecalcPlan.fromArgs(ParameterTool.fromArgs(args.split(" ")), Collections.emptyMap()).responseConfig.closedLoopInputTests);
+        String withSwitch = args + " --response-closed-loop-input-tests false";
+        assertFalse(RecalcPlan.fromArgs(ParameterTool.fromArgs(withSwitch.split(" ")), Collections.emptyMap()).responseConfig.closedLoopInputTests);
     }
 
     /**
@@ -187,14 +187,15 @@ public class StandaloneInputTestRuleTest {
         String[] rollback = {"--g12-fit-budget-ms", "600000", "--response-closed-loop-input-tests", "true"};
         List<CplmNormalizedSample> samples = LoopSim.standalone("FIC20401", 4 * 3600);
         LoopTypesPhase3ParityTest.Live before = LoopTypesPhase3ParityTest.live(samples, rollback);
-        LoopTypesPhase3ParityTest.Live now = LoopTypesPhase3ParityTest.live(LoopSim.standalone("FIC20401", 4 * 3600));
+        LoopTypesPhase3ParityTest.Live now = LoopTypesPhase3ParityTest.live(LoopSim.standalone("FIC20401", 4 * 3600),
+                new String[] {"--g12-fit-budget-ms", "600000", "--response-closed-loop-input-tests", "false"});
         System.out.println("CHG443_ROLLBACK " + summary(before.results));
         System.out.println("CHG443_DEFAULT  " + summary(now.results));
         assertEquals(LoopTypesPhase3ParityTest.LIVE_RESULTS_SHA256, LoopTypesPhase3ParityTest.digest(before.results));
         assertEquals(LoopTypesPhase3ParityTest.LIVE_EVIDENCE_SHA256, LoopTypesPhase3ParityTest.digest(before.evidence));
         assertEquals(LoopTypesPhase3ParityTest.REPLAY_RESULTS_SHA256,
                 LoopTypesPhase3ParityTest.digest(LoopTypesPhase3ParityTest.replay(LoopSim.standalone("FIC20401", 4 * 3600), rollback)));
-        for (String j : now.results) assertFalse("no input test by default", j.contains("\"INPUT_TEST\""));
+        for (String j : now.results) assertFalse("no input test under the strict rule", j.contains("\"INPUT_TEST\""));
         assertEquals(LoopTypesPhase3ParityTest.LIVE_RESULTS_SHA256, LoopTypesPhase3ParityTest.digest(now.results));
     }
 

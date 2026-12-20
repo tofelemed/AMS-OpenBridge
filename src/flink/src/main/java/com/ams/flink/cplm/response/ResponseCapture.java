@@ -234,7 +234,9 @@ public final class ResponseCapture implements Serializable {
 
         if (machine.open() == null) {
             // no authority, no capture (spec §2.4); CHG-443: OP moves open input tests only under the rollback switch
-            boolean referenceOnly = role != null && role.referenceOnly || !cfg.closedLoopInputTests;
+            // owner 20 Dec: the default keeps AUT output moves (22 Nov item 1); a cascade member on a remote set point (slave in
+            // CAS / RCAS) is closed loop like the master, so it opens set-point events only (CHG-442 routine windows)
+            boolean referenceOnly = role != null && (role.referenceOnly || role.remoteReference) || !cfg.closedLoopInputTests;
             if (auto && good) closed.addAll(detect(vpMapped, tS, role != null && role.remoteReference, referenceOnly));
         } else {
             // NR-007 (lab finding: the streaming capture never looked for a second step while one was open, so an interrupted

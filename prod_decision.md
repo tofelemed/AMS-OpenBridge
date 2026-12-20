@@ -763,4 +763,5 @@ prod_decision.md" table. The settings of record:
 | Health mode | WATCH by default (results carry a note only). ENFORCE per unit or site by Admin, after 14 days of watching |
 | Retention | PRM ledger well under 10 MB a year (about 540 devices, at most one row per device per hour); `analytics.cascade_response_pair` under RESPONSE retention; health topics 3 d |
 | KPI rules | Rule version 5: the kept KPI days are re-stored once after the swap; windows excluded for an unusable measurement are left out of time-based KPIs |
+| System Response in automatic | Owner 20 Dec 2026 kept decision 22 Nov item 1: a standalone loop's own output moves in automatic still give response models (default `--response-closed-loop-input-tests true`). `false` = strict rule (set-point events only), also on the recalculation. Cascade master and a slave on a remote set point use set-point events only; a fit at a parameter bound is "model not identified" |
 | Restores | One Flink restore per release at the plant; check the 15-min marks after it (lab: two marks lost after 14 restores in one day) |

@@ -75,7 +75,11 @@ public class CascadeMasterOuterModelTest {
      * proportional kick (OP 48), the PV follows the set point. Returns the events the capture opened.
      */
     private static List<ResponseEvent> capture(RoleInput role, List<ResponseCapture.Closed> closed) {
-        ResponseCapture cap = new ResponseCapture("TIC1", cfg());
+        return capture(role, closed, cfg());
+    }
+
+    private static List<ResponseEvent> capture(RoleInput role, List<ResponseCapture.Closed> closed, ResponseJobConfig c) {
+        ResponseCapture cap = new ResponseCapture("TIC1", c);
         cap.setCommandPath("OP_TO_VALVE");
         for (double t = 0; t <= 1200; t += 5) {
             double sp = t < 400 ? 50 : 55, op = t < 370 ? 40 : t < 400 ? 43 : 48;
@@ -102,11 +106,16 @@ public class CascadeMasterOuterModelTest {
                 1_797_000_000_000L, "LIVE", "", 0).result;
         assertEquals("the closed-loop method", "PEM_REQUIRED_FOR_CLOSED_LOOP", g.subgates.get("D").outputs.get("legality"));
 
-        // CHG-443: the standalone rule in automatic opens no input test either (the same samples with no role); the slave's role
-        // flag is unchanged - it opens none because every capture mode is closed loop (StandaloneInputTestRuleTest)
+        // CHG-443: by default (owner 20 Dec: the 22 Nov rule) a standalone loop in automatic still opens the input test at
+        // 370 s; under the strict rule (--response-closed-loop-input-tests false) the set-point step at 400 s is the event
         List<ResponseEvent> alone = capture(null, new ArrayList<>());
-        assertEquals("standalone: the set-point step is the event", EventType.SERVO_STEP, alone.get(0).type);
-        assertEquals(400_000.0, alone.get(0).t0Ms, 0);
+        assertEquals("standalone, default: the output move is the event", EventType.INPUT_TEST, alone.get(0).type);
+        assertEquals(370_000.0, alone.get(0).t0Ms, 0);
+        ResponseJobConfig strict = cfg();
+        strict.closedLoopInputTests = false;
+        List<ResponseEvent> aloneStrict = capture(null, new ArrayList<>(), strict);
+        assertEquals("standalone, strict rule: the set-point step is the event", EventType.SERVO_STEP, aloneStrict.get(0).type);
+        assertEquals(400_000.0, aloneStrict.get(0).t0Ms, 0);
         assertFalse(CascadeResponseRules.input(SLAVE, "CAS", "AUT", cfg).referenceOnly);
     }
 

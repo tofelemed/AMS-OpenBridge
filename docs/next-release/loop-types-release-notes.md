@@ -1104,3 +1104,10 @@ event in a replay without warm-up; by default that cannot happen any more (now a
 | Rollback | `--response-closed-loop-input-tests true` on the Response job submit (and the recalculation's arguments, which forward it): the previous release's results, same hashes and ids. Default false |
 | Cascade slave | A slave in CAS / RCAS whose set point keeps moving gets a ROUTINE_IDENTIFICATION window (600 s, `--g12-routine-window-s`) from its first step, fitted closed loop: this is the inner model of the pair and the speed ratio. A clean step that settles stays a CASCADE_SP_STEP |
 | Swap | Response job resubmitted without state, as always; no other job affected |
+
+**Owner decision 20 Dec 2026 (CHG-443 default):** keep decision 22 Nov item 1. The release default is
+`--response-closed-loop-input-tests true`: a standalone loop in automatic still gets models from its controller's output
+moves, as in v2.10.x, so standalone System Response results do not change. The strict closed-loop rule above is available
+with `--response-closed-loop-input-tests false` (job argument, outside the settings hash; put it on the recalculation's
+arguments too). Independent of the switch: a cascade master, and a slave on a remote set point (CAS / RCAS), open
+set-point events only (CHG-440 / CHG-442), and a fit at a parameter bound is "model not identified" (CHG-440).
