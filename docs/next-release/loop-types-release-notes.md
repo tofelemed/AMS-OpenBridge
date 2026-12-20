@@ -1000,3 +1000,27 @@ Tests (targeted, Docker Maven `-Dtest=<list>`, dotnet `--filter`):
 
 Digests: none expected to change - no frozen fixture declares a loop class, a multi-stage cascade or a required duty, and
 `FusionStep` is untouched.
+
+Follow-up run (lead, merged branch): `ResponseHealthGateTest` 6 + `TypeResponseTest` 10 run, 0 failures (container
+`-m 3500m`, `-Xmx2000m`; the default 1200m heap is too small for those two simulations).
+
+## R02 fixes - API pass-through, loop class screen, KPI masking (CHG-427..429)
+
+| CHG | Service | What changed |
+|---|---|---|
+| CHG-427 | cplm-api | `GateMatrixCascade` passes the new R02 result fields to the screens: `eligibility`, `normalModeDetail`, `statBasis` + `observedTimeS`, `opTravelMeaning`, `healthLanes` (only when configured), and `unresolved` in the compact fields. Each key appears only when the engine wrote a non-empty value, so a standalone loop's response is unchanged |
+| CHG-428 | frontend | Edit loop → Structure tab: **Loop class** row ("Standard", or e.g. "Compensated measurement, Batch / recipe") with a Change dialog (Measurement and Operation dropdowns, one "?" each). Cascade structure form: **Cascade levels** (whole number 2-6), shown on the structure page. Saves through `PUT /api/v1/cpm/loops/{loopId}/loop-class` (workstream E) |
+| CHG-429 | cplm-api | KPI reads leave out windows excluded for an unusable measurement (`PvHealthMask`, `KpiSql` short masked), so time-based KPIs match the engine's exclusions. No KPI rule version change |
+
+## Lab browser round fixes and tooling (20 Dec 2026)
+
+| Item | What changed |
+|---|---|
+| Browser fixes (frontend) | KPI table width; partner list reads "with A, B"; required-duty dialog and pill widths; cascade mode words use the same words as the required-duty dialog; the extra "Normal modes are set in each loop's form" note removed from the structure form; System Response shows "Loop not supported yet" for `LOOP_NOT_SUPPORTED:*` |
+| Lab switch scripts | `scripts/sim/looptypes/lab-engine-switch.ps1` and `scripts/flink-upgrade-job.ps1`: a harmless JVM warning on stderr ("Unknown module: jdk.compiler") no longer aborts the script in Windows PowerShell 5.1 |
+| Test fix | `LoopTypesP4DbTests`: cascade probes declare a required duty and expect no normal-mode verdict without a measured required-time share (the R02 rule) |
+| Lab scenario scripts | `lt_batch.py` (many scenarios in one run on renamed copies), `lt_verify results`, ratio basis MASS, R02 expected texts, new `cascade-sp-steps` scenario |
+
+Lab data source (lab only, not a release step): the lab MQTT loop source maps the Phase 5 leaves
+`{"VPB":"vp_b","SEL":"sel","FF":"ff"}` in `param_roles`. At the plant, the same mapping is added only when the DCS
+publishes those leaves (DCS inputs pending).
