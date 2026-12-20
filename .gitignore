@@ -380,3 +380,4 @@ scripts/validation/*-out/
 docs/theme/**/screenshots/
 docs/theme/**/annotated/
 **/.tooling/
+.attach_pid*

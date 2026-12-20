@@ -1101,7 +1101,7 @@ event in a replay without warm-up; by default that cannot happen any more (now a
 |---|---|
 | Input tests | No loop opens an INPUT_TEST on its controller's own output moves (every capture mode is automatic = closed loop). System Response models come only from set-point events (servo steps, cascade set-point steps, ramps) and slave routine windows. **Standalone loops that had models only from output moves in AUT get none from now on** (their stored models stay until replaced) |
 | Unknown mode | Not open loop: no capture at all (as before), so no input test |
-| Rollback | `--response-closed-loop-input-tests true` on the Response job submit (and the recalculation's arguments, which forward it): the previous release's results, same hashes and ids. Default false |
+| Switch | `--response-closed-loop-input-tests` on the Response job submit (the recalculation forwards it). Default **true** (owner decision 20 Dec, below): the previous release's rule, same hashes and ids. `false` = the strict rule in the row above |
 | Cascade slave | A slave in CAS / RCAS whose set point keeps moving gets a ROUTINE_IDENTIFICATION window (600 s, `--g12-routine-window-s`) from its first step, fitted closed loop: this is the inner model of the pair and the speed ratio. A clean step that settles stays a CASCADE_SP_STEP |
 | Swap | Response job resubmitted without state, as always; no other job affected |
 
