@@ -24,11 +24,24 @@ public final class EstimatorRegistry {
      * other path exactly as {@link #legality(InputPathResolver.Path, EventType, ModelFamily)}.
      */
     public static String legality(InputPathResolver.Path path, EventType type, ModelFamily family, boolean uAppliedAvailable) {
+        if (masterInputTest(path, type, family, uAppliedAvailable)) return MASTER_OP_IS_FEEDBACK;
         return legality(asApplied(path, uAppliedAvailable), type, family);
     }
 
     public static ModelEstimator forPath(InputPathResolver.Path path, EventType type, ModelFamily family, boolean uAppliedAvailable) {
+        if (masterInputTest(path, type, family, uAppliedAvailable)) return null;
         return forPath(asApplied(path, uAppliedAvailable), type, family);
+    }
+
+    /**
+     * CHG-440: the legality of an input test on a closed cascade master. Closed means the master is in automatic, so its OP
+     * moves are its controller's feedback - never an exogenous excitation - and an open-loop fit of them is no outer model
+     * (lab 20 Dec: tau pinned at 7200 s). Its outer model comes from its set-point steps (the closed-loop method).
+     */
+    public static final String MASTER_OP_IS_FEEDBACK = "CASCADE_MASTER_OP_IS_FEEDBACK_WHILE_CLOSED";
+
+    private static boolean masterInputTest(InputPathResolver.Path path, EventType type, ModelFamily family, boolean uAppliedAvailable) {
+        return path == InputPathResolver.Path.SLAVE_SP_TO_PV && uAppliedAvailable && type == EventType.INPUT_TEST && family.supported();
     }
 
     private static InputPathResolver.Path asApplied(InputPathResolver.Path path, boolean uAppliedAvailable) {

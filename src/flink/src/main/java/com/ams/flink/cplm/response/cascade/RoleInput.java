@@ -22,6 +22,13 @@ public final class RoleInput {
      * event NOT_SELECTED (else MODE_TRANSFER, as today).
      */
     public final boolean selectorLeave;
+    /**
+     * CHG-440 (lab 20 Dec, cascade-sp-steps): only set-point (reference) events open; the applied input's moves open none. A
+     * cascade master captures only while closed, i.e. in automatic, so every move of its OP is the controller's feedback, never
+     * an exogenous test: an input-test event there was fitted open loop on closed-loop data (outer tau pinned at the 7200 s
+     * bound) and, while open, hid the master's set-point steps - the outer model's real events.
+     */
+    public final boolean referenceOnly;
 
     public RoleInput(boolean capture, boolean forceOp, boolean remoteReference, boolean cascadeLeave, String commandPath) {
         this(capture, forceOp, remoteReference, cascadeLeave, commandPath, false);
@@ -29,11 +36,17 @@ public final class RoleInput {
 
     public RoleInput(boolean capture, boolean forceOp, boolean remoteReference, boolean cascadeLeave, String commandPath,
                      boolean selectorLeave) {
+        this(capture, forceOp, remoteReference, cascadeLeave, commandPath, selectorLeave, false);
+    }
+
+    public RoleInput(boolean capture, boolean forceOp, boolean remoteReference, boolean cascadeLeave, String commandPath,
+                     boolean selectorLeave, boolean referenceOnly) {
         this.capture = capture;
         this.forceOp = forceOp;
         this.remoteReference = remoteReference;
         this.cascadeLeave = cascadeLeave;
         this.commandPath = commandPath;
         this.selectorLeave = selectorLeave;
+        this.referenceOnly = referenceOnly;
     }
 }

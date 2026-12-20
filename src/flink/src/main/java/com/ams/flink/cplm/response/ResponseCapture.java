@@ -221,7 +221,7 @@ public final class ResponseCapture implements Serializable {
         if (healthIneligible || unsupported != null) return closed;
 
         if (machine.open() == null) {
-            if (auto && good) closed.addAll(detect(vpMapped, tS, role != null && role.remoteReference));               // no authority, no capture (spec §2.4)
+            if (auto && good) closed.addAll(detect(vpMapped, tS, role != null && role.remoteReference, role != null && role.referenceOnly));   // no authority, no capture (spec §2.4)
         } else {
             // NR-007 (lab finding: the streaming capture never looked for a second step while one was open, so an interrupted
             // step read COMPLETE): a sustained change of the open event's driving signal supersedes it - the first event is
@@ -292,7 +292,8 @@ public final class ResponseCapture implements Serializable {
         return true;
     }
 
-    private List<Closed> detect(boolean vpMapped, double nowS, boolean remoteReference) {
+    /** CHG-440: {@code referenceOnly} (a cascade master) opens set-point events only - its OP moves are feedback, not tests. */
+    private List<Closed> detect(boolean vpMapped, double nowS, boolean remoteReference, boolean referenceOnly) {
         int n = ring.size();
         if (n < 4) return Collections.emptyList();
         int from = 0;
@@ -310,7 +311,7 @@ public final class ResponseCapture implements Serializable {
         }
         ResponseEventDetector.Candidate ref = ResponseEventDetector.detect(t, sp, valid, CaptureDetectorSettings.reference(cfg));
         if (ref != null && alreadyCaptured(t[ref.index])) ref = null;
-        ResponseEventDetector.Candidate inp = ref == null ? ResponseEventDetector.detect(t, u, valid, CaptureDetectorSettings.input(cfg)) : null;
+        ResponseEventDetector.Candidate inp = ref == null && !referenceOnly ? ResponseEventDetector.detect(t, u, valid, CaptureDetectorSettings.input(cfg)) : null;
         if (inp != null && alreadyCaptured(t[inp.index])) inp = null;
         ResponseEventDetector.Candidate c = ref != null ? ref : inp;
         if (c == null) return Collections.emptyList();

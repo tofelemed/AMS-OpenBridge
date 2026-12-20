@@ -29,6 +29,8 @@ final class CascadePlantSim {
         double capacity = 1.0;                        // slave valve capacity (supply)
         boolean publishVp = true;
         long seed = 260;
+        /** CHG-441: master set-point steps (servo test) from spStepFromS, every spStepEveryS: 92, 85, 92, ... degC (0 = none). */
+        double spStepEveryS = 0, spStepFromS = 0;
     }
 
     static final class DeadTime {
@@ -165,6 +167,10 @@ final class CascadePlantSim {
                 v.stickBand = st.stickBand;
                 v.jump = st.jump;
                 v.capacity = st.capacity;
+            }
+            if (st.spStepEveryS > 0 && k >= settleSteps && (k - settleSteps) * DT >= st.spStepFromS) {
+                long step = (long) (((k - settleSteps) * DT - st.spStepFromS) / st.spStepEveryS);
+                mSp = (step % 2 == 0 ? 92.0 : 85.0) / 150.0 * 100.0;
             }
             double d1 = dm.step(DT), d2 = ds.step(DT);
             mOp = cm.step(DT, mSp, mPv, mOp);                         // master in AUT
