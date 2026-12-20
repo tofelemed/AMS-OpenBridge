@@ -45,10 +45,11 @@ public sealed class LoopTypesP4DbTests : IClassFixture<LoopTypesP4CplmDb>
         await using (var conn = await Db.OpenConnectionAsync())
         {
             await conn.ExecuteAsync("TRUNCATE analytics.cplm_kpi_daily, analytics.cplm_kpi_daily_run; DELETE FROM analytics.cplm_gate_results; DELETE FROM cpm.loop_registry;");
+            // R02 (CHG-420): "cascade open" is a duty verdict, so the cascade probes declare a required duty of ALWAYS
             var probes = new (string Loop, string Payload)[]
             {
-                ("P4_FIC", """{"auto_pct":1.0,"normal_mode":"CAS","normal_mode_pct":0.97,"cascade":{"structure_id":"6f1c2a5e-0000-4000-8000-000000000001","role":"SLAVE","partner_loop_id":"P4_TIC","state_shares":{"CLOSED":0.5,"UNKNOWN":0.0}}}"""),
-                ("P4_TIC", """{"auto_pct":1.0,"cascade":{"structure_id":"6f1c2a5e-0000-4000-8000-000000000001","role":"MASTER","partner_loop_id":"P4_FIC","state_shares":{"CLOSED":0.5,"UNKNOWN":0.0}}}"""),
+                ("P4_FIC", """{"auto_pct":1.0,"normal_mode":"CAS","normal_mode_pct":0.97,"normal_mode_detail":{"required_duty":"ALWAYS"},"cascade":{"structure_id":"6f1c2a5e-0000-4000-8000-000000000001","role":"SLAVE","partner_loop_id":"P4_TIC","state_shares":{"CLOSED":0.5,"UNKNOWN":0.0}}}"""),
+                ("P4_TIC", """{"auto_pct":1.0,"normal_mode_detail":{"required_duty":"ALWAYS"},"cascade":{"structure_id":"6f1c2a5e-0000-4000-8000-000000000001","role":"MASTER","partner_loop_id":"P4_FIC","state_shares":{"CLOSED":0.5,"UNKNOWN":0.0}}}"""),
                 ("P4_ALONE", """{"auto_pct":1.0,"saturation_pct":0.0}"""),
             };
             foreach (var (loop, payload) in probes)
@@ -83,7 +84,8 @@ public sealed class LoopTypesP4DbTests : IClassFixture<LoopTypesP4CplmDb>
         var stored = await FleetKpiDaily.ReadDayAtAsync(Db, "12h", end, Site, null, null, CancellationToken.None);
         stored.Should().NotBeNull();
         stored!.Loops.Count(l => FleetKpiClassifier.Matches(l, FleetKpiCascade.OpenKey)).Should().Be(1, "once per cascade, on the slave");
-        stored.Loops.Single(l => l.Row.LoopId == "P4_FIC").InNormalMode.Should().BeTrue("CAS 97 %");
+        // R02 (CHG-420): with a declared duty the normal-mode verdict uses the engine's required-time share; none is measured here
+        stored.Loops.Single(l => l.Row.LoopId == "P4_FIC").InNormalMode.Should().BeFalse("no required-time share measured, so no normal-mode verdict");
         var flags = await FleetKpiDaily.ReadFlagsAsync(Db, "12h", day, day, Site, null, null, CancellationToken.None);
         flags[day].Count(l => FleetKpiClassifier.Matches(l, FleetKpiCascade.OpenKey)).Should().Be(1, "the trend counts the stored flags");
     }
