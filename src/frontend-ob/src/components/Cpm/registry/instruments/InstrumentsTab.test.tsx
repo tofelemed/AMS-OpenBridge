@@ -1,6 +1,8 @@
 // CHG-325..328 (owner-approved sample loop-types-instruments.html): the Instruments tab. Three to-do tiles with the coverage
 // counts (a click presses the tile and shows its view; Never reported filters the list); the state counts only in the State
 // dropdown; a row opens the device's own page (CHG-329, no side drawers) and its back link keeps the list's filters; Import device list is an administrator's (an Engineer reads the reason, no Apply).
+// CHG-450 (UI cleanup): the counts are the Overview's KPI cards; Health settings, Health effects and Import end the filter row;
+// the list is Device · Type · State · Linked loop · Last report; the device page has no id, lifecycle or last change.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -62,39 +64,40 @@ vi.mock('../../../../hooks/useLoopTypes', () => ({
   useImportDevices: () => ({ mutate: importMutate, isPending: false }),
 }));
 
-// CHG-339: the device-health line under the tiles reads the switch; it is tested in health/Health.test.tsx
-vi.mock('../../../../hooks/useLoopRelations', () => ({
-  useHealthMode: () => ({ data: undefined, isLoading: true, isError: false, isSuccess: false, error: null, refetch: vi.fn() }),
-  useHealthEffects: () => ({ data: undefined, isLoading: true, isError: false, isSuccess: false, error: null, refetch: vi.fn() }),
-}));
-
 import { InstrumentsTab } from './InstrumentsTab';
 import { DevicePage } from './DevicePage';
 
 const as = (role: string) => useAuthStore.setState({ user: { user_id: '1', username: 'u', email: 'u@x', role, is_active: true, permissions: ['cpm.manage'] } });
-const show = (importOpen = false, at = '/cpm/registry?tab=instruments') =>
-  render(<MemoryRouter initialEntries={[at]}><InstrumentsTab importOpen={importOpen} onImportClose={() => undefined} /></MemoryRouter>);
-const tile = (cap: string) => [...document.querySelectorAll<HTMLButtonElement>('.lt-tile')].find(b => b.querySelector('.lt-tile__cap')?.textContent === cap)!;
+const show = (at = '/cpm/registry?tab=instruments') =>
+  render(<MemoryRouter initialEntries={[at]}><InstrumentsTab /></MemoryRouter>);
+const tile = (cap: string) => [...document.querySelectorAll<HTMLButtonElement>('.in-cards > .cpm-kpicard')].find(b => b.querySelector('.cpm-kpicard__label')?.textContent === cap)!;
+const openImport = () => { show(); fireEvent.click(screen.getByRole('button', { name: 'Import' })); };
 const rowTags = () => screen.getAllByRole('row').slice(1).map(r => within(r).getAllByRole('cell')[0].querySelector('strong')?.textContent);
 
 beforeEach(() => { importMutate.mockReset(); as('Admin'); });
 afterEach(cleanup);
 
 describe('InstrumentsTab', () => {
-  it('shows the three to-do counts and a click presses the tile and shows its view', () => {
+  it('shows the three to-do counts as KPI cards and a click presses the card and shows its view', () => {
     show();
-    expect(tile('Loops without a device').textContent).toContain('2');
-    expect(tile('Never reported').textContent).toContain('1');
-    expect(tile('Never reported').textContent).toContain('0 of them linked to a loop');
-    expect(tile('Tags not in the list').textContent).toContain('1');
+    expect(tile('Loops without a device').querySelector('.cpm-kpicard__value')!.textContent).toBe('2');
+    expect(tile('Loops without a device').className).toContain('cpm-kpicard--warn');
+    expect(tile('No live message').textContent).toBe('No live message1');
+    expect(tile('Tags not in the list').textContent).toBe('Tags not in the list1');
+    expect(document.querySelector('.lt-tile, .lt-tile__sub')).toBeNull();
     expect(rowTags()).toEqual(['FT10405', 'FT10406', 'PT60278', 'LT_40101']);
-    expect(screen.getByRole('columnheader', { name: /Last report/ })).toBeTruthy();   // CHG-439
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Device', 'Type', 'State', 'Linked loop', 'Last report', 'Open the device']);
+    expect(within(screen.getByText('FT10405').closest('td')!).queryByText(/Yokogawa/)).toBeNull();
+    expect(screen.getByText('FT10406').closest('tr')!.querySelector('td[data-label="Linked loop"]')!.textContent).toBe('—');   // not linked
+    const filters = screen.getByRole('group', { name: 'Device filters' });
+    expect(Array.from(filters.querySelectorAll('button')).map(b => b.textContent)).toEqual(['Export CSV', 'Health settings', 'Health effects', 'Import']);
+    expect((screen.getByLabelText('Find device') as HTMLInputElement).placeholder).toBe('Search devices');
 
-    fireEvent.click(tile('Never reported'));
-    expect(tile('Never reported').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(tile('No live message'));
+    expect(tile('No live message').getAttribute('aria-pressed')).toBe('true');
     expect(rowTags()).toEqual(['LT_40101']);
-    fireEvent.click(tile('Never reported'));
-    expect(tile('Never reported').getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(tile('No live message'));
+    expect(tile('No live message').getAttribute('aria-pressed')).toBe('false');
     expect(rowTags()).toHaveLength(4);
 
     fireEvent.click(tile('Tags not in the list'));
@@ -105,12 +108,16 @@ describe('InstrumentsTab', () => {
 
     fireEvent.click(tile('Loops without a device'));
     expect(screen.getByText('Valve positioner')).toBeTruthy();
-    const link = screen.getAllByRole('link', { name: 'Link devices' })[0] as HTMLAnchorElement;
-    expect(link.getAttribute('href')).toMatch(/^\/cpm\/registry\/FIC10406\?.*edit=signals/);
+    expect(screen.queryByText('Hydrogen feed')).toBeNull();   // the loop cell is the tag only
+    expect(screen.getByText('FIC10406').getAttribute('title')).toBe('Hydrogen feed');
+    const links = screen.getAllByRole('link', { name: 'Link devices' }) as HTMLAnchorElement[];
+    expect(links[0].getAttribute('href')).toMatch(/^\/cpm\/registry\/FIC10406\?.*link=VP/);   // only the positioner is missing
+    expect(links[1].getAttribute('href')).toMatch(/^\/cpm\/registry\/TIC30401\?.*link=PV/);
+    expect(links[0].getAttribute('href')).not.toContain('edit=');
   });
 
   it('scopes the loops without a device by the plant selector’s unit', () => {
-    show(false, '/cpm/registry?tab=instruments&view=nodev&site=hdpe&unit=u1001');
+    show('/cpm/registry?tab=instruments&view=nodev&site=hdpe&unit=u1001');
     expect(tile('Loops without a device').textContent).toContain('1');
     expect(screen.getByText('FIC10406')).toBeTruthy();
     expect(screen.queryByText('TIC30401')).toBeNull();
@@ -133,7 +140,7 @@ describe('InstrumentsTab', () => {
     render(
       <MemoryRouter initialEntries={['/cpm/registry?tab=instruments']}>
         <Routes>
-          <Route path="/cpm/registry" element={<InstrumentsTab importOpen={false} onImportClose={() => undefined} />} />
+          <Route path="/cpm/registry" element={<InstrumentsTab />} />
           <Route path="/cpm/registry/instruments/:tag" element={<DevicePage />} />
         </Routes>
       </MemoryRouter>,
@@ -145,12 +152,15 @@ describe('InstrumentsTab', () => {
     expect(screen.getByText('Pressure transmitter · Rosemount 2088 · HART')).toBeTruthy();
     expect(screen.getByText('Process pressure above the limit')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'PIC60278' })).toBeTruthy();
-    expect(screen.getByText('DEV-0412')).toBeTruthy();
+    expect(screen.queryByText('DEV-0412')).toBeNull();   // CHG-450: no technical id, lifecycle or last change
+    expect(screen.queryByText('Lifecycle')).toBeNull();
+    expect(screen.queryByText('from file')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'State history' })).toBeTruthy();   // it has a live message
     // CHG-439: the last report, how freshness is known, and the exact diagnostic on the state chip
     expect(screen.getByText('Changes only')).toBeTruthy();
     expect(screen.getByText(/^16 Dec · \d\d:\d\d · .+ ago$/)).toBeTruthy();
     expect(document.querySelector('.lt-ne[title="62 (S): Sensor value out of range"]')).toBeTruthy();
-    expect(screen.getByText(/model 3051 → 2088, from the device list file/)).toBeTruthy();
+    expect(screen.queryByText(/from the device list file/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /End link/ }));
     expect(screen.getByRole('dialog', { name: 'End link' })).toBeTruthy();
     fireEvent.click(within(screen.getByRole('dialog', { name: 'End link' })).getByRole('button', { name: 'Cancel' }));
@@ -161,18 +171,18 @@ describe('InstrumentsTab', () => {
     expect(rowTags()).toEqual(['PT60278']);
   });
 
-  it('lets an Engineer read the device but neither end a link nor apply an import', () => {
+  it('lets an Engineer read the list but not import', () => {
     as('Engineer');
-    show(true);
+    show();
+    expect((screen.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('Needs an administrator')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /^Apply/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Next/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect((screen.getByRole('button', { name: 'Health settings' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('runs the dry run, filters the review by its counts, then applies', async () => {
     importMutate.mockImplementation((_a: unknown, o: { onSuccess: (r: unknown) => void }) => o.onSuccess({ applied: false, plan }));
-    show(true);
+    openImport();
+    expect(screen.queryByText(/The file is read as Instrumental exports it/)).toBeNull();
     const dialog = screen.getByRole('dialog', { name: 'Import device list' });
     const file = new File(['tag_name,device_id\nTT20604,D1\nPT60278,D2\n'], 'devices.csv', { type: 'text/csv' });
     await act(async () => { fireEvent.change(within(dialog).getByTestId('device-file'), { target: { files: [file] } }); });

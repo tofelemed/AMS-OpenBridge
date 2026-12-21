@@ -17,10 +17,11 @@
  * The structures are ONE read for the whole list (useStructures), never a read per row. Each tab has its own header actions:
  * Structures: Import CSV, Add structure; Instruments: Import device list (owner Q5: Admin / SuperAdmin only, an Engineer sees
  * it disabled with the reason).
+ * CHG-450 (UI cleanup, owner review 21 Dec): How to read is gone; the three tabs sit at the header's top right; each tab's own
+ * buttons sit at the end of its filter row (Loops: Bulk import, Add loop; Instruments: its own, in InstrumentsTab).
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import { EmptyState, QueryError, WorkspaceHeader } from './shared';
 import { useCpmLoops, useFleetSummary } from '../../hooks/useCpm';
 import { useAuthStore } from '../../store/authStore';
@@ -33,14 +34,13 @@ import BulkImportDialog from './BulkImportDialog';
 import ReasonedButton from './ReasonedButton';
 import RegistryFilters from './registry/RegistryFilters';
 import RegistryList from './registry/RegistryList';
-import RegistryHowToRead from './registry/RegistryHowToRead';
 import { placeOf } from './registry/loopFacts';
 import { loopPageHref } from './registry/registryUrl';
 import { inView, setView, viewCounts, viewOf, type RegistryView } from './registry/registryView';
 import { exportFileName, registryCsv } from './registry/registryExport';
 import { Tabs, tabPanelProps } from '../../ui/Tabs';
 import { useStructures } from '../../hooks/useLoopTypes';
-import { isElevated, matchesStructure, membershipsByLoop, parseStructureFilter, structureOptions, type StructureFilter } from './registry/structures/structureWords';
+import { matchesStructure, membershipsByLoop, parseStructureFilter, structureOptions, type StructureFilter } from './registry/structures/structureWords';
 import { StructuresTab } from './registry/structures/StructuresTab';
 import { InstrumentsTab } from './registry/instruments/InstrumentsTab';
 
@@ -61,12 +61,10 @@ export const LoopRegistry: React.FC = () => {
   const navigate = useNavigate();
   const [wizardOpen, setWizardOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [guide, setGuide] = useState(false);
   const canManage = useAuthStore(s => s.hasPermission('cpm.manage'));
-  const elevated = useAuthStore(s => isElevated(s.user));
   const tab = tabOf(params.get('tab'));
   const structureFilter = parseStructureFilter(params.get('structure'));
-  const [ltDialog, setLtDialog] = useState<'add' | 'import' | 'devices' | null>(null);
+  const [ltDialog, setLtDialog] = useState<'add' | 'import' | null>(null);
   const structures = useStructures();
   const memberships = useMemo(() => (structures.data ? membershipsByLoop(structures.data) : undefined), [structures.data]);
 
@@ -122,26 +120,21 @@ export const LoopRegistry: React.FC = () => {
   const hrefFor = (id: string) => loopPageHref(id, params);
 
   const narrowed = !!search || view !== 'current' || !!structureFilter;
-  const actions = tab === 'structures' ? (
+  // The Structures tab's own buttons stay beside the tabs until its filter row takes them (the structures phase).
+  const actions = (
     <>
-      <ReasonedButton variant="normal" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setLtDialog('import')}>Import CSV</ReasonedButton>
-      <ReasonedButton variant="raised" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setLtDialog('add')}>Add structure</ReasonedButton>
-    </>
-  ) : tab === 'instruments' ? (
-    <ReasonedButton variant="raised" disabled={!canManage || !elevated} reason="Needs an administrator" onClick={() => setLtDialog('devices')}>Import device list</ReasonedButton>
-  ) : (
-    <>
-      <ObcButton variant="flat" onClick={() => setGuide(true)}>How to read</ObcButton>
-      <ReasonedButton variant="normal" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setImportOpen(true)}>Bulk import</ReasonedButton>
-      <ReasonedButton variant="raised" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setWizardOpen(true)}>Add loop</ReasonedButton>
+      {tab === 'structures' && (
+        <>
+          <ReasonedButton variant="normal" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setLtDialog('import')}>Import CSV</ReasonedButton>
+          <ReasonedButton variant="raised" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setLtDialog('add')}>Add structure</ReasonedButton>
+        </>
+      )}
+      <Tabs idBase="cpm-registry" label="Loop Registry" value={tab} options={TABS} onChange={onTab} />
     </>
   );
   return (
     <div className="cpm-screen cpm-registry">
       <WorkspaceHeader page="/cpm/registry" title="Loop Registry" copy="" actions={actions} />
-      <div className="lt-tabs">
-        <Tabs idBase="cpm-registry" label="Loop Registry" value={tab} options={TABS} onChange={onTab} />
-      </div>
       {tab === 'structures' && (
         <div {...tabPanelProps('cpm-registry', 'structures')}>
           <StructuresTab loops={loops} addOpen={ltDialog === 'add'} importOpen={ltDialog === 'import'} onDialogClose={() => setLtDialog(null)} />
@@ -149,8 +142,7 @@ export const LoopRegistry: React.FC = () => {
       )}
       {tab === 'instruments' && (
         <div {...tabPanelProps('cpm-registry', 'instruments')}>
-          <InstrumentsTab importOpen={ltDialog === 'devices'} onImportClose={() => setLtDialog(null)}
-            onImport={canManage && elevated ? () => setLtDialog('devices') : undefined} />
+          <InstrumentsTab />
         </div>
       )}
       {tab === 'loops' && (
@@ -158,7 +150,13 @@ export const LoopRegistry: React.FC = () => {
         <RegistryFilters search={search} onSearch={onSearch} view={view} onView={onView} counts={counts}
           structure={structureChoices ? { value: structureFilter, options: structureChoices, onChange: onStructure } : undefined}
           limitsError={summary.isError && !summary.data ? { retry: () => void summary.refetch() } : null}
-          onExport={() => downloadTextFile(exportFileName(), registryCsv(filtered))} />
+          onExport={() => downloadTextFile(exportFileName(), registryCsv(filtered))}
+          end={(
+            <>
+              <ReasonedButton variant="normal" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setImportOpen(true)}>Bulk import</ReasonedButton>
+              <ReasonedButton variant="raised" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setWizardOpen(true)}>Add loop</ReasonedButton>
+            </>
+          )} />
         {isLoading && <EmptyState title="Loading registry…" />}
         {isError && <QueryError title="Registry unavailable" error={error} retry={() => void refetch()} />}
         {!isLoading && !isError && loops.length === 0 && (
@@ -169,7 +167,7 @@ export const LoopRegistry: React.FC = () => {
           <EmptyState title={search ? `No loop matches “${search}”` : structureFilter ? 'No loop has this structure' : 'No loop matches this filter and plant scope'}
             action={narrowed ? { label: 'Show all loops', onClick: showAll } : undefined} />
         )}
-        {rows.length > 0 && <RegistryList rows={rows} locations={locations} hrefFor={hrefFor} onOpen={id => navigate(hrefFor(id))} structures={memberships} />}
+        {rows.length > 0 && <RegistryList rows={rows} hrefFor={hrefFor} onOpen={id => navigate(hrefFor(id))} structures={memberships} />}
         {pageCount > 1 && (
           <div className="cpm-events-pager">
             <Pagination page={page} pageCount={pageCount} onChange={goPage} label="Loop pages" />
@@ -178,7 +176,6 @@ export const LoopRegistry: React.FC = () => {
       </section>
       )}
 
-      <RegistryHowToRead open={guide} onClose={() => setGuide(false)} summary={summary.data} />
       {wizardOpen && <AddLoopWizard existing={loops} onClose={() => setWizardOpen(false)} />}
       {importOpen && <BulkImportDialog existing={loops} onClose={() => setImportOpen(false)} />}
     </div>

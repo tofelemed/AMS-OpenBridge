@@ -5,12 +5,15 @@
  * summary cannot be read; the limit options then carry no number. CHG-201: the search's hint is the approved mockup's.
  * CHG-317 (loop types, owner Q3): a second dropdown, Loop structure, beside today's (the two cannot be combined into one),
  * each option with its count of loops.
+ * CHG-450 (UI cleanup, owner review 21 Dec): the tab's own buttons (Bulk import, Add loop) at the row's end; the search's hint is
+ * "Search loop" (it still matches the description, unit and type).
  */
 import React from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import type { RegistryView, ViewCounts } from './registryView';
 import { viewOptions } from './registryView';
 import type { StructureFilter } from './structures/structureWords';
+import './looptypes/looptypes.css';
 
 export const RegistryFilters: React.FC<{
   search: string;
@@ -23,9 +26,11 @@ export const RegistryFilters: React.FC<{
   onExport: () => void;
   /** CHG-317: the Loop structure dropdown; absent while the structures are being read. */
   structure?: { value: StructureFilter; options: Array<{ value: StructureFilter; label: string }>; onChange: (v: StructureFilter) => void };
-}> = ({ search, onSearch, view, onView, counts, limitsError, onExport, structure }) => (
+  /** CHG-450: the tab's own buttons, at the row's end. */
+  end?: React.ReactNode;
+}> = ({ search, onSearch, view, onView, counts, limitsError, onExport, structure, end }) => (
   <div className="cpm-compact cpm-reg-filters" role="group" aria-label="Loop filters">
-    <input className="cpm-input" type="search" aria-label="Find loop" placeholder="Search loop, description or unit"
+    <input className="cpm-input" type="search" aria-label="Find loop" placeholder="Search loop"
       value={search} onChange={e => onSearch(e.target.value)} />
     <select className="cpm-select" aria-label="Loops shown" value={view} onChange={e => onView(e.target.value as RegistryView)}>
       {viewOptions(counts).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -42,6 +47,7 @@ export const RegistryFilters: React.FC<{
       </span>
     )}
     <ObcButton variant="normal" onClick={onExport}>Export CSV</ObcButton>
+    {end && <span className="lt-row-end">{end}</span>}
   </div>
 );
 

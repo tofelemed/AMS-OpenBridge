@@ -9,13 +9,16 @@
  * ride in the address (dq, dstate, dtype, dlinked, dpage) so "‹ Instruments" returns to the same list.
  * CHG-439 (loop types R02, workstream C H8): Last report, after Since: when the device last reported a real state and how long
  * ago, the ? saying it sends only on a change. Absent while cplm-api does not send the field.
+ * CHG-450 (UI cleanup, owner review 21 Dec): Device (tag, Decommissioned) · Type · State · Linked loop ("—" when none) · Last
+ * report (the date; how long ago and "changes only" on hover) · ›. Protocol, Plant unit, Since and the maker / model line left
+ * (the device page shows them; the CSV export keeps every field). No ? in the heads. The tab's own buttons sit at the end of the
+ * filter row (`actions`).
  */
 import React, { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import type { InstrumentListItem } from '../../../../api/cpm/instruments';
 import { useInstruments } from '../../../../hooks/useLoopTypes';
-import { Toggletip } from '../../../../ui/Toggletip';
 import { DataTable, type Column } from '../../../../ui/DataTable';
 import { Pagination } from '../../../../ui/forms/Pagination';
 import { downloadTextFile } from '../../../../utils/csv';
@@ -28,15 +31,19 @@ import { DeviceState, LtPill } from '../looptypes/LtParts';
 import { fmtWhen } from '../looptypes/ltTime';
 import {
   countBy, devicesCsv, deviceTypeWord, filterDevices, inScope, isDecommissioned, LINK_KIND_WORD, STATE_OPTIONS, stateKey,
-  unitWord, type DeviceFilters, type StateFilter,
+  type DeviceFilters, type StateFilter,
 } from './deviceWords';
-import { CHANGES_ONLY, CHANGES_ONLY_HELP, hasFreshness, lastReportAt, reportAge } from './freshness';
+import { CHANGES_ONLY, CHANGES_ONLY_HELP, freshnessWord, hasFreshness, lastReportAt, reportAge } from './freshness';
 import './instruments.css';
 
 const PAGE_SIZE = 25;
 type LocalFilters = Omit<DeviceFilters, 'only'>;
 const LIST_DEFAULTS = { dq: '', dstate: '', dtype: '', dlinked: '', dpage: '1' };
 const CLEARED = { dq: '', dstate: '', dtype: '', dlinked: '', dpage: '1' };
+
+/** The Last report cell's hover: how long ago, and that the device sends only on a change. */
+const reportTip = (i: InstrumentListItem): string =>
+  [reportAge(i.health), freshnessWord(i.health) === CHANGES_ONLY ? `${CHANGES_ONLY}: ${CHANGES_ONLY_HELP}` : null].filter(Boolean).join('. ');
 
 const exportName = () => `devices_${new Date().toISOString().slice(0, 10)}.csv`;
 
@@ -47,7 +54,9 @@ export const DeviceList: React.FC<{
   onShowAll?: () => void;
   /** Opens the import dialog from the empty catalogue (administrators only; absent = no action). */
   onImport?: () => void;
-}> = ({ only = null, onShowAll, onImport }) => {
+  /** CHG-450: the tab's own buttons, at the end of the filter row. */
+  actions?: React.ReactNode;
+}> = ({ only = null, onShowAll, onImport, actions }) => {
   const list = useInstruments();
   const scope = useCpmScope();
   const units = usePlantLocations().data?.units;
@@ -88,24 +97,18 @@ export const DeviceList: React.FC<{
     {
       key: 'device', header: 'Device',
       cell: i => (
-        <>
-          <span className="cpm-reg-tagline">
-            <strong>{i.device.tagName}</strong>
-            {isDecommissioned(i.device.lifecycleStatus) && <LtPill tone="muted" glyph="⊘">Decommissioned</LtPill>}
-          </span>
-          {(i.device.manufacturerName || i.device.modelNumber) && (
-            <span className="cpm-reg-desc">{[i.device.manufacturerName, i.device.modelNumber].filter(Boolean).join(' ')}</span>
-          )}
-        </>
+        <span className="cpm-reg-tagline">
+          <strong>{i.device.tagName}</strong>
+          {isDecommissioned(i.device.lifecycleStatus) && <LtPill tone="muted" glyph="⊘">Decommissioned</LtPill>}
+        </span>
       ),
     },
     { key: 'type', header: 'Type', cell: i => deviceTypeWord(i.device.deviceTypeCode) },
-    { key: 'protocol', header: 'Protocol', cell: i => i.device.protocol || '—' },
-    { key: 'unit', header: 'Plant unit', cell: i => unitWord(i.device.unitId, units) },
+    { key: 'state', header: 'State', cell: i => <DeviceState health={i.health} /> },
     {
-      key: 'links', header: 'Linked to',
+      key: 'links', header: 'Linked loop',
       cell: i => (i.links.length === 0
-        ? <span className="lt-muted">Not linked</span>
+        ? <span className="lt-muted">—</span>
         : (
           <span className="in-links">
             {i.links.map(l => (
@@ -119,21 +122,10 @@ export const DeviceList: React.FC<{
           </span>
         )),
     },
-    { key: 'state', header: 'State', cell: i => <DeviceState health={i.health} /> },
-    { key: 'since', header: 'Since', cell: i => <span className="cpm-nowrap">{fmtWhen(i.health?.stateSince)}</span> },
     ...(items.some(i => hasFreshness(i.health)) ? [{
-      key: 'report', label: 'Last report',
-      header: (
-        <span className="cpm-title-row">
-          Last report
-          <Toggletip variant="how-to" label="Last report"><p>{`${CHANGES_ONLY}: ${CHANGES_ONLY_HELP}`}</p></Toggletip>
-        </span>
-      ),
+      key: 'report', header: 'Last report',
       cell: (i: InstrumentListItem) => (
-        <>
-          <span className="cpm-nowrap">{fmtWhen(lastReportAt(i.health))}</span>
-          {reportAge(i.health) && <span className="lt-sub">{reportAge(i.health)}</span>}
-        </>
+        <span className="cpm-nowrap" title={reportTip(i) || undefined}>{fmtWhen(lastReportAt(i.health))}</span>
       ),
     }] : []),
     { key: 'open', header: <span className="ui-sr">Open the device</span>, cell: () => <span className="cpm-reg-chev" aria-hidden>{'›'}</span> },
@@ -142,7 +134,7 @@ export const DeviceList: React.FC<{
   return (
     <>
       <div className="cpm-compact cpm-reg-filters in-filters" role="group" aria-label="Device filters">
-        <input className="cpm-input" type="search" aria-label="Find device" placeholder="Search tag, model or loop"
+        <input className="cpm-input" type="search" aria-label="Find device" placeholder="Search devices"
           value={f.q} onChange={e => set({ q: e.target.value })} />
         <select className="cpm-select" aria-label="State" value={f.state} onChange={e => set({ state: e.target.value as StateFilter })}>
           {STATE_OPTIONS.map(([v, label]) => (
@@ -161,12 +153,12 @@ export const DeviceList: React.FC<{
         <ObcButton variant="normal" disabled={rows.length === 0} onClick={() => downloadTextFile(exportName(), devicesCsv(rows, units))}>
           Export CSV
         </ObcButton>
+        {actions && <span className="lt-row-end">{actions}</span>}
       </div>
       {list.isLoading && <EmptyState title="Loading devices…" />}
       {list.isError && <QueryError title="Devices unavailable" error={list.error} retry={() => void list.refetch()} />}
       {list.isSuccess && items.length === 0 && (
-        <EmptyState title="No devices yet" copy="Import the device list exported from Instrumental."
-          action={onImport ? { label: 'Import device list', onClick: onImport } : undefined} />
+        <EmptyState title="No devices yet" action={onImport ? { label: 'Import', onClick: onImport } : undefined} />
       )}
       {items.length > 0 && rows.length === 0 && (
         <EmptyState title={f.q ? `No device matches “${f.q}”` : 'No device matches these filters and plant scope'}

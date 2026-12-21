@@ -7,11 +7,14 @@
  * for less than 14 days (or not at all), "Use in results" needs the "I confirm the shorter watch" tick, sent as
  * acknowledgeShortWatch. A refusal stays in the dialog in the server's own words. Admin / SuperAdmin only (the page disables the
  * buttons for others).
+ * CHG-450 (UI cleanup, owner review 21 Dec): no subtitle (Where says it); the two modes are told apart by the one ? beside
+ * "Device health" instead of a line under each choice; a shorter confirmation tick.
  */
 import React, { useId, useMemo, useState } from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import { Dialog } from '../../../../../ui/Dialog';
 import { Button } from '../../../../../ui/Button';
+import { Toggletip } from '../../../../../ui/Toggletip';
 import type { HealthMode, HealthModeOverview, HealthModeResult } from '../../../../../api/cpm/looptypes';
 import { useSetHealthMode } from '../../../../../hooks/useLoopRelations';
 import { reasonOf } from '../../../ActionReceipt';
@@ -44,10 +47,10 @@ export const HealthModeDialog: React.FC<{
   const mode: HealthMode | null = choice === 'FOLLOW' ? null : choice;
   const guard = needsShortWatchAck(mode, watchDays);
   const place = unit ? unitName(unit.unit) : 'The whole site';
-  const choices = useMemo<Array<[Choice, string, string]>>(() => [
-    ['WATCH', MODE_WORD.WATCH, MODE_HELP.WATCH],
-    ['ENFORCE', MODE_WORD.ENFORCE, MODE_HELP.ENFORCE],
-    ...(unit ? [['FOLLOW', 'Follow the site', `Uses the site’s setting (${MODE_WORD[overview.site.mode].toLowerCase()}).`] as [Choice, string, string]] : []),
+  const choices = useMemo<Array<[Choice, string]>>(() => [
+    ['WATCH', MODE_WORD.WATCH],
+    ['ENFORCE', MODE_WORD.ENFORCE],
+    ...(unit ? [['FOLLOW', `Follow the site (${MODE_WORD[overview.site.mode].toLowerCase()})`] as [Choice, string]] : []),
   ], [unit, overview.site.mode]);
 
   const pick = (w: HealthScope) => {
@@ -66,7 +69,7 @@ export const HealthModeDialog: React.FC<{
   };
 
   return (
-    <Dialog open onClose={() => { if (!save.isPending) onClose(); }} title="Device health in results" subtitle={place}
+    <Dialog open onClose={() => { if (!save.isPending) onClose(); }} title="Device health in results"
       description="From the next results on. Earlier results stay as they are."
       footer={(
         <>
@@ -90,24 +93,24 @@ export const HealthModeDialog: React.FC<{
         </div>
       </div>
       <fieldset className="hl-choices hl-part">
-        <legend className="ui-field__label">Device health</legend>
-        {choices.map(([value, label, help]) => (
+        <legend className="ui-field__label hl-legend">
+          Device health
+          <Toggletip variant="how-to" label="Device health">
+            <p>{`${MODE_WORD.WATCH}: ${MODE_HELP.WATCH.charAt(0).toLowerCase()}${MODE_HELP.WATCH.slice(1)}`}</p>
+            <p>{`${MODE_WORD.ENFORCE}: ${MODE_HELP.ENFORCE.charAt(0).toLowerCase()}${MODE_HELP.ENFORCE.slice(1)}`}</p>
+          </Toggletip>
+        </legend>
+        {choices.map(([value, label]) => (
           <label key={value} className="hl-choice">
             <input type="radio" name={`${id}-mode`} value={value} checked={choice === value} onChange={() => { setChoice(value); setError(null); }} />
-            <span>
-              {label}{value === current && <span className="lt-muted"> (now)</span>}
-              <span className="lt-sub">{help}</span>
-            </span>
+            <span>{label}{value === current && <span className="lt-muted"> (now)</span>}</span>
           </label>
         ))}
       </fieldset>
       {guard && (
         <label className="hl-ack">
           <input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} />
-          <span>
-            I confirm the shorter watch
-            <span className="lt-sub">{`${place} has been watched for ${watchedWord(watchDays).toLowerCase()}; ${SHORT_WATCH_DAYS} days are advised before results use device health.`}</span>
-          </span>
+          <span>{`I confirm the shorter watch (under ${SHORT_WATCH_DAYS} days)`}</span>
         </label>
       )}
       {unit && choice === 'FOLLOW' && unit.override && <p className="lt-note">{`${FOLLOW_SITE}: the unit’s own setting is removed.`}</p>}
