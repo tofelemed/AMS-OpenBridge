@@ -7463,7 +7463,7 @@ switches a unit to ENFORCE after 14 days of watching.
 | CHG-450 | Loop Registry list (Loop, Type, Structure, Ready; tabs top right, How to read removed) and Instruments page (KPI cards, buttons, five columns, cleaned device page) (frontend) |
 | CHG-451 | Loop page and Add / Edit loop dialog: instrument link on the loop page, clean Signals tab, structure actions only on the structure page (frontend) |
 | CHG-452 | Structures list and dialogs: four columns, formula "?" only, no repeated text (frontend) |
-| CHG-453 | Buttons inside tables, cards and side panels 28 px at label width; every filter row 32 px; Instruments buttons top right; Edit loop path shows its end (frontend) |
+| CHG-453 | Buttons inside tables, cards and side panels 28 px; every filter row 32 px; Instruments buttons top right; Edit loop path shows its end (frontend) |
 
 - CHG-448: the plant savepoint script moves Short and Condition by savepoint too (`flink-stop-with-savepoint.sh short|condition|all`, `04b` restores them from `RESUME_SHORT_FROM` / `RESUME_CONDITION_FROM`); plant restore rehearsal on the lab PASS for all four jobs.
 - CHG-447: a cascade master step is no longer cut off as "cascade not closed" when the slave's samples arrive late (the job reading the slave's Kafka partition behind the master's, e.g. while catching up after a start): the last known slave mode is held while the step is open; only a slave mode seen out of CAS / RCAS censors it. Engine only (Response job); new optional state fields, no hash change. Tests: CascadePartnerCatchUpTest + 5 cascade classes, 27 run, 0 failures.

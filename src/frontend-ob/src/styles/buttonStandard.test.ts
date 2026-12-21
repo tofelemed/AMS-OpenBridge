@@ -111,12 +111,12 @@ describe('Button size', () => {
 // CHG-453 (owner, 21 Dec 2026): buttons inside content are 28 px with 8 px sides; page heads, filter rows and dialogs keep 32
 describe('Button size inside content', () => {
   const content = ":where(td, .cpm-surface, .ui-inspector) obc-button:not(:where(.designer-canvas__stage *, .display-viewer__stage *, .ui-dialog *, [class*='filters'] *, [class*='toolbar'] *, .cpm-filter-row *, .cpm-workspace-header *, .cpm-band *))";
-  it('paints 28 px, 8 px sides, body type, label width', () => {
+  it('paints 28 px, 8 px sides, body type, on the line of its value', () => {
     const rule = block(standard, content);
     expect(rule).toContain('--ui-components-button-visual-size: calc(var(--traverse-space-6) + var(--traverse-space-1) - 2px)');
     expect(rule).toContain('--ui-components-button-padding-horizontal: 0px');
     expect(rule).toContain('--global-typography-ui-button-font-size: var(--traverse-type-body)');
-    expect(rule).toContain('width: fit-content');
+    expect(rule).toContain('display: inline-block');
     expect(block(standard, content + '::part(wrapper)')).toContain('min-height: calc(var(--traverse-space-6) + var(--traverse-space-1))');
   });
   it('comes after the 32 px app rule, so it wins inside content', () => {
