@@ -21,7 +21,7 @@ Fill before the window:
 
 | # | Step | Command | Check |
 |---|---|---|---|
-| A0 | Session start (every shell) | `cd /opt/AMS-open; B=<bundle folder>; R=<release>; unset START_AMS_API ALLOW_FLINK_SUBMIT ALLOW_CREATE_PREFIXED_TOPICS RESUME_LONG_FROM RESUME_FUSION_FROM RESUME_LONG_ALLOW_NON_RESTORED` | - |
+| A0 | Session start (every shell) | `cd /opt/AMS-open; B=<bundle folder>; R=<release>; unset START_AMS_API ALLOW_FLINK_SUBMIT ALLOW_CREATE_PREFIXED_TOPICS RESUME_LONG_FROM RESUME_FUSION_FROM RESUME_LONG_ALLOW_NON_RESTORED RESUME_SHORT_FROM RESUME_CONDITION_FROM RESUME_SHORT_ALLOW_NON_RESTORED RESUME_CONDITION_ALLOW_NON_RESTORED` | - |
 | A1 | Bundle | `cd $B && sha256sum -c SHA256SUMS.txt \| grep -vc ': OK$'; cd /opt/AMS-open` | 0 |
 | A2 | Plant state | `cat RELEASE-COMMIT; docker exec ams-flink-jobmanager flink list -m localhost:8081 \| grep -c RUNNING; bash migration/daily-check.sh < /dev/null; df -h /` | `6b2b8873`; 8; no ACT lines; >= 20 GB free |
 | A3 | Running jar | `docker exec instrumental-postgres psql -U postgres -d traverse_cplm -c "select job_name, left(jar_sha256,16) jar, left(source_commit,8) src from cpm.config_worker_capability order by 1"` | every row `8ba5d201c5875458` |
@@ -37,7 +37,7 @@ Fill before the window:
 | 1 | Session start | A0 | - | - |
 | 2 | Rollback point and backups | block 2 below | the files listed in `~/backups/pre-$R`; jar hash `8ba5d201c5875458` | - |
 | 3 | Source tree | block 3 below | `present` for curlimages/curl and minio/mc (any MISSING: STOP) | R1 restores the compose files and `RELEASE-COMMIT` |
-| 4 | Short and Condition: owner decision | see note 4 | decision written down | - |
+| 4 | Short and Condition move by savepoint too (CHG-448) | nothing to run; step 7 names `all`, see note 4 | - | - |
 | 5a | cpm-26 | `docker exec -i instrumental-postgres psql -U postgres -d traverse_cplm -v ON_ERROR_STOP=1 < $B/ops/cpm-26-control-structures.sql` | last line `cpm-26 OK \| structures: ...` | R2 |
 | 5b | cpm-27 | same with `cpm-27-instruments.sql` | `cpm-27 OK`, tables 5 of 5, both link constraints | R2 |
 | 5c | cpm-28 | same with `cpm-28-cascade-response.sql` | `cpm-28 OK \| pair records: 0` | R2 |
@@ -47,22 +47,24 @@ Fill before the window:
 | 5g | cpm-32 | same with `cpm-32-loop-types-r02.sql` | `cpm-32 OK \| loop_registry.required_duty: ...` | R2 |
 | 5h | cpm-33 | same with `cpm-33-loop-class.sql` | `cpm-33 OK \| loop_registry.loop_class: ...` | R2 |
 | 6 | Load images | `for f in ams-flink_1.0-SNAPSHOT ams-cpa-cplm-api ams-cpa-traverse-ingestion-service ams-cpa-ams-frontend; do gunzip -c $B/$f.tar.gz \| docker load; done` | 4 "Loaded image" lines | R1 |
-| 7 | Stop Long and Fusion with a savepoint (A7 just before) | `date -u +%Y-%m-%dT%H:%M:%SZ \| tee $B/t-stop; ALLOW_FLINK_STOP=yes bash migration/flink-stop-with-savepoint.sh --out $B/flink-resume.env; . $B/flink-resume.env` | two `[OK] ... savepoint s3://...` lines; `env \| grep ^RESUME_` shows LONG and FUSION | Long failed: nothing stopped, retry once, else go on fresh. Fusion failed: retry with `... --out $B/flink-resume.env fusion` (v2.10.1 C6 table) |
-| 8 | Swap: Flink and the three services in one deploy | block 8 below | two `restored from s3://... and completed a checkpoint` lines, no FAIL, no `Cannot map`; `flink list` 8 x RUNNING. Long may need up to ~45 min (lab): v2.10.1 "Long only slow" rule, up to 60 min | R1 |
-| 9 | Checks | block 9 below | restored 1 and completed >= 1 for Long and Fusion; every capability row `<jar16>`, announced after t-stop; cplm-api and ingestion Healthy; members=1 per group; frontend 200 | R1 |
+| 7 | Stop Long, Short, Condition and Fusion with a savepoint (A7 just before) | `date -u +%Y-%m-%dT%H:%M:%SZ \| tee $B/t-stop; ALLOW_FLINK_STOP=yes bash migration/flink-stop-with-savepoint.sh --out $B/flink-resume.env all; . $B/flink-resume.env` | four `[OK] ... savepoint s3://...` lines (Long, Short, Condition, Fusion, in that order); `env \| grep ^RESUME_` shows LONG, SHORT, CONDITION and FUSION | Long failed: nothing stopped, retry once, else go on fresh (no `RESUME_*`). A later job failed: the jobs before it are stopped and in the file; retry the rest once, e.g. `... --out $B/flink-resume.env short condition fusion`; fails again: leave that job out of the retry (it starts fresh in step 8), e.g. `... --out $B/flink-resume.env condition fusion` (v2.10.1 C6 table) |
+| 8 | Swap: Flink and the three services in one deploy | block 8 below | four `restored from s3://... and completed a checkpoint` lines, no FAIL, no `Cannot map`; `flink list` 8 x RUNNING. Long may need up to ~45 min (lab): v2.10.1 "Long only slow" rule, up to 60 min | R1 |
+| 9 | Checks | block 9 below | restored 1 and completed >= 1 for Long, Short, Condition and Fusion; every capability row `<jar16>`, announced after t-stop; cplm-api and ingestion Healthy; members=1 per group; frontend 200 | R1 |
 | 10 | Re-publish evidence for all loops | `export ADMIN_PW="$(grep -E '^BOOTSTRAP_ADMIN_PASSWORD=' migration/.env \| cut -d= -f2-)"; python3 scripts/republish-all-loops.py; python3 scripts/republish-all-loops.py --apply` | dry run prints the loop count; last line `republished N/N loops - OK` (re-run a failed chunk) | none needed (idempotent) |
 | 11 | Instrument bindings, then engine reseed | block 11 below | `{"loops":N}` then `{"devices":N,...}`; 0 is right before any device link exists | none needed |
 | 12 | Health mode | `curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8081/api/v1/cpm/instruments/health-mode` | site WATCH, no unit override. Nothing to set for `--response-closed-loop-input-tests` (code default `true`, owner 20 Dec) | - |
-| 13 | Old checkpoints (about 2 min after step 8, both restores proven) | v2.10.1 runbook C8 (needs 8 running ids) | checkpoints folder shrinks | skip it if a restore failed |
+| 13 | Old checkpoints (about 2 min after step 8, all four restores proven) | v2.10.1 runbook C8 (needs 8 running ids) | checkpoints folder shrinks | skip it if a restore failed |
 | 14 | After about 1 hour | block 14 below, then v2.10.1 runbook D9 with `t_stop=$(cat $B/t-stop)` | every 15-min mark has about the same loop count and average samples (a repeated row for a catch-up mark is expected, CHG-444); D9: `emptied` 0, `kept` = nearly every loop | report a short mark with its time |
-| 15 | Delete the two savepoints (only after step 14 passed; after this, R1 is a fresh start) | `for p in $(grep -oE 'savepoint-[0-9a-f]+-[0-9a-f]+' $B/flink-resume.env); do docker exec ams-minio rm -rf /data/ams-flink/savepoints/$p; done` | `docker exec ams-minio du -sh /data/ams-flink/savepoints` smaller | - |
+| 15 | Delete the four savepoints (only after step 14 passed; after this, R1 is a fresh start) | `for p in $(grep -oE 'savepoint-[0-9a-f]+-[0-9a-f]+' $B/flink-resume.env); do docker exec ams-minio rm -rf /data/ams-flink/savepoints/$p; done` | `docker exec ams-minio du -sh /data/ams-flink/savepoints` smaller | - |
 | 16 | Browser (Ctrl+F5) | Loop Registry: tabs Loops, Structures, Instruments open; a loop page shows "Single loop"; Overview and Performance verdicts carry on; System Response opens | no error page | - |
 | 17 | Next morning | `bash migration/daily-check.sh < /dev/null` | no ACT lines; one longer KPI daily pass done (rule version 5) | - |
 
-**Note 4 (Short and Condition).** The release notes move Short, Long, Fusion and Condition by savepoint (lab, 20 Dec, with the lab
-PowerShell scripts). The plant scripts `migration/flink-stop-with-savepoint.sh` and `04b` support `long` and `fusion` only, so with
-the bundle as it is Short and Condition start fresh in step 8 (their windows refill within about the hour, the plant rule so far).
-A savepoint move for them needs those two scripts extended and rehearsed first: `<owner decision: fresh / extend scripts>`.
+**Note 4 (Short and Condition, CHG-448).** The plant scripts now move Short and Condition by savepoint like Long and Fusion:
+`flink-stop-with-savepoint.sh ... all` stops Long, Short, Condition, Fusion (in that order) and writes `RESUME_SHORT_FROM` /
+`RESUME_CONDITION_FROM` next to the two known lines; 04b restores each job whose variable is set, without `--allowNonRestoredState`
+for Short and Condition (Fusion keeps it, as before). Both jobs exist in the plant jar (v2.10.1 source, `8ba5d201`). Rehearsed on the
+lab 21 Dec: plant-jar savepoints restored into the release jar, see `loop-types-release-notes.md` "Plant restore rehearsal (CHG-448)".
+Without the word `all` the script still stops only Long and Fusion; Short and Condition then start fresh (refill within about the hour).
 
 Block 2 (rollback point and backups):
 ```bash
@@ -83,15 +85,15 @@ tar -xzf $B/src-<commit>.tar.gz -C /opt/AMS-open && echo <commit> > /opt/AMS-ope
 for i in $(grep -oE 'image: (curlimages/curl|minio/mc):[^ ]+' infra/docker/docker-compose.yml | cut -d' ' -f2); do docker image inspect "$i" >/dev/null 2>&1 && echo "present $i" || echo "MISSING $i"; done
 ```
 
-Block 8 (swap; the `if` refuses a deploy without both resume paths):
+Block 8 (swap; the `if` refuses a deploy without the four resume paths):
 ```bash
-env | grep -E '^RESUME_'                                     # RESUME_LONG_FROM and RESUME_FUSION_FROM
+env | grep -E '^RESUME_'                                     # RESUME_LONG_FROM, RESUME_SHORT_FROM, RESUME_CONDITION_FROM, RESUME_FUSION_FROM
 cp $B/ams-flink-1.0-SNAPSHOT.jar /opt/AMS-open/src/flink/target/ams-flink-1.0-SNAPSHOT.jar
 for id in $(docker exec ams-flink-jobmanager flink list -m localhost:8081 2>/dev/null | grep -oE '[0-9a-f]{32}'); do docker exec ams-flink-jobmanager flink cancel -m localhost:8081 $id 2>/dev/null; done
 docker exec ams-flink-jobmanager flink list -m localhost:8081 | grep -c RUNNING   # 0
 docker rm -f ams-flink-taskmanager ams-flink-jobmanager
 export START_AMS_API=yes ALLOW_FLINK_SUBMIT=yes
-if [ -n "${RESUME_LONG_FROM:-}" ] && [ -n "${RESUME_FUSION_FROM:-}" ]; then
+if [ -n "${RESUME_LONG_FROM:-}" ] && [ -n "${RESUME_FUSION_FROM:-}" ] && [ -n "${RESUME_SHORT_FROM:-}" ] && [ -n "${RESUME_CONDITION_FROM:-}" ]; then
   bash migration/deploy/deploy.sh --prod --skip-migration < /dev/null 2>&1 | tail -25; echo "deploy exit ${PIPESTATUS[0]}"
   grep -E 'restored from|FAIL|Cannot map' "$(ls -t migration/deploy/logs/deploy-*.log | head -1)"
   date -u +%Y-%m-%dT%H:%M:%SZ | tee $B/t-flip
@@ -100,13 +102,14 @@ docker exec ams-flink-jobmanager flink list -m localhost:8081                   
 unset ALLOW_FLINK_SUBMIT START_AMS_API
 ```
 deploy.sh recreates the JobManager, TaskManager, cplm-api, ingestion-service and the frontend (ams-api keeps its image), then 04b
-restores Long and Fusion and starts Short, Live RBE, Condition, Instrument Context, Response and On-Demand fresh. A failed restore:
+restores Long, Short, Condition and Fusion and starts Live RBE, Instrument Context, Response and On-Demand fresh. A job left out in
+step 7 after two failed savepoints: run the deploy line by hand without the `if` (that job starts fresh). A failed restore:
 v2.10.1 runbook C7, "A restore failed". `traverse-ingestion-service` name conflict: `docker rm -f traverse-ingestion-service`, then
 `START_AMS_API=yes bash migration/deploy/deploy.sh --prod --skip-migration < /dev/null` (no `ALLOW_FLINK_SUBMIT`).
 
 Block 9 (checks):
 ```bash
-for n in 'Long Diagnostics' 'Gate Fusion'; do id=$(docker exec ams-flink-jobmanager flink list -m localhost:8081 2>/dev/null | grep "$n" | awk '{print $4}'); echo "$n $id"; docker exec ams-flink-jobmanager curl -s localhost:8081/jobs/$id/checkpoints | grep -oE '"counts":\{[^}]*\}|"restored":\{[^}]*\}'; done
+for n in 'Long Diagnostics' 'Short Feature' 'Condition Engine' 'Gate Fusion'; do id=$(docker exec ams-flink-jobmanager flink list -m localhost:8081 2>/dev/null | grep "$n" | awk '{print $4}'); echo "$n $id"; docker exec ams-flink-jobmanager curl -s localhost:8081/jobs/$id/checkpoints | grep -oE '"counts":\{[^}]*\}|"restored":\{[^}]*\}'; done
 docker exec instrumental-postgres psql -U postgres -d traverse_cplm -c "select job_name, left(jar_sha256,16) jar, left(source_commit,8) src, to_char(to_timestamp(announced_at_ms/1000.0) at time zone 'UTC','MM-DD HH24:MI') announced_utc from cpm.config_worker_capability order by 1"
 until [ "$(docker inspect -f '{{.State.Health.Status}}' traverse-cplm-api)" = healthy ]; do sleep 5; done; echo healthy
 curl -s http://localhost:8081/gw/upstreams/ingestion-service/health | python3 -m json.tool | head -30
@@ -145,18 +148,18 @@ SQL
 
 ## R. Rollback
 
-**R1. Images, jar, Flink** (only if a check fails and the fix is not immediate). Within 240 min of step 7 and before step 15, Long and
-Fusion go back from the pre-swap savepoints (taken by the v2.10.3 jar); later it is a fresh start (12 h verdicts pause about 11.4 h,
+**R1. Images, jar, Flink** (only if a check fails and the fix is not immediate). Within 240 min of step 7 and before step 15, Long,
+Short, Condition and Fusion go back from the pre-swap savepoints (taken by the v2.10.3 jar); later it is a fresh start (12 h verdicts pause about 11.4 h,
 24 h about 22.8 h; the last stored result stays on screen).
 ```bash
-cd /opt/AMS-open && unset START_AMS_API ALLOW_FLINK_SUBMIT RESUME_LONG_FROM RESUME_FUSION_FROM
+cd /opt/AMS-open && unset START_AMS_API ALLOW_FLINK_SUBMIT RESUME_LONG_FROM RESUME_FUSION_FROM RESUME_SHORT_FROM RESUME_CONDITION_FROM
 while read -r id ref; do case "$ref" in ams-flink:1.0-SNAPSHOT|ams-cpa-cplm-api:latest|ams-cpa-traverse-ingestion-service:latest|ams-cpa-ams-frontend:latest) docker tag "$id" "$ref" && echo "back: $ref";; esac; done < ~/backups/pre-$R/pre-$R-images.txt   # 4 "back:" lines
 cp ~/backups/pre-$R/rollback-jar-v2.10.3.jar src/flink/target/ams-flink-1.0-SNAPSHOT.jar
 tar -xzf ~/backups/pre-$R/compose-v2.10.3.tgz -C /opt/AMS-open && echo 6b2b8873 > RELEASE-COMMIT
 for id in $(docker exec ams-flink-jobmanager flink list -m localhost:8081 2>/dev/null | grep -oE '[0-9a-f]{32}'); do docker exec ams-flink-jobmanager flink cancel -m localhost:8081 $id 2>/dev/null; done
 docker rm -f ams-flink-taskmanager ams-flink-jobmanager
 . $B/flink-resume.env            # only within 240 min of step 7 and before step 15; otherwise skip this line (fresh start)
-export START_AMS_API=yes ALLOW_FLINK_SUBMIT=yes; bash migration/deploy/deploy.sh --prod --skip-migration < /dev/null 2>&1 | tail -8; unset START_AMS_API ALLOW_FLINK_SUBMIT RESUME_LONG_FROM RESUME_FUSION_FROM
+export START_AMS_API=yes ALLOW_FLINK_SUBMIT=yes; bash migration/deploy/deploy.sh --prod --skip-migration < /dev/null 2>&1 | tail -8; unset START_AMS_API ALLOW_FLINK_SUBMIT RESUME_LONG_FROM RESUME_FUSION_FROM RESUME_SHORT_FROM RESUME_CONDITION_FROM
 ```
 Then A3 (every row `8ba5d201c5875458`) and `flink list` 8 x RUNNING. If the MQTT_PRM source was added (C1), deactivate it first.
 
