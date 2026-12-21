@@ -1,32 +1,52 @@
-# Loop types + instrument health: open questions for the SME and the DCS engineer
+# Loop types and instrument health: what we need from the DCS engineer and the SME
 
-Collected 21 Dec 2026 from `loop-types-release-notes.md`, `loop-types-sme-pdf-check.md` (R02 section 0.3, D01-D14; section 5),
-`loop-types-h1-design.md` (section 7) and `plant-loop-structure-review.md` as cited in the release notes. Nothing here blocks the
-release: each item ships with the "behaviour while pending" in the last column (SME review R02, section 21), never a guess. Ask
-for an item when its phase goes live at the plant.
+Marun plant, CENTUM. None of this blocks the release. Until an item is answered, CPA shows the loop as "pending" or "not
+supported" and never guesses. Priority 1 = needed to switch the feature on for real plant loops.
 
-| ID | Question | Why it matters | What the app does until answered |
+## 1. New values to send from the DCS
+
+| # | Value | For which loops | Why | Priority |
+|---|---|---|---|---|
+| 1.1 | Valve B position | Split-range loops (list in 2.3) | Each valve is checked on its own (sticking, saturation) | 1 |
+| 1.2 | Mode codes RCAS, PRD, TRK and O/S | All loops (today only 1 AUT, 2 MAN, 3 CAS, 4 IMAN arrive) | Supervisory set points and tracking loops are invisible without them | 2 |
+| 1.3 | Wild flow and ratio set point | The hydrogen and butene ratio feeds, if 2.2 says "ratio block" | Checks that the feed follows ratio x wild flow | 2 |
+| 1.4 | Selected-controller flag | Any override (selector) loops: which are there? | The shared valve is judged once; the unselected controller is not blamed | 3 |
+| 1.5 | Feedforward part of the output, and feedforward on/off | Any feedforward loops: which are there? | Effort is judged on the feedback part only | 3 |
+| 1.6 | PV simulated / under function check status | All loops, if the DCS has it | Simulated time gets no KPI credit and teaches no model | 3 |
+
+For each value: the DCS tag or item name, unit, and update rate.
+
+## 2. Loop information
+
+| # | What we need | Loops | Priority |
 |---|---|---|---|
-| D01 | What are the exact compound-mode strings and their precedence in the plant's licensed CENTUM function-block manual? Where do RCAS and ROUT stand against MAN / AUT / CAS? | The cascade state (closed / open) is read from the compound mode; the review (item #4) expects RCAS / ROUT above MAN / AUT / CAS | Keeps O/S > IMAN > TRK > MAN > AUT > CAS > PRD > RCAS > ROUT; a mode word not in the vocabulary is UNKNOWN (`MODE_NOT_IN_VOCABULARY`) and listed raw. Low effect at Marun: the gateway sends codes 1-4 only |
-| D02 | Can the gateway send RCAS, PRD, TRK and O/S codes? Today it sends 1 AUT, 2 MAN, 3 CAS, 4 IMAN | Without them a supervisory set point or a tracking loop cannot be seen | Those modes never appear; a new gateway number needs only a mode-map entry in the data source |
-| D03 | Confirm the four cascade pairs C1-C4 (master, slave, which output drives which set point) | Cascade rules, one problem per pair and the cascade response models apply only to confirmed structures | Proposed pairs only; every loop is judged as a single loop |
-| D04 | The 14 slaves with no master (FIC10405, FIC10406, FIC10505, FIC10506, FIC10403, FIC10404, FIC10503, FIC10513, FIC10710, FIC50201, FIC60210, LIC20402, PIC30325, PIC30104): does each get its set point from APC / RCAS, from a ratio block, or from the operator? (structure review question 2) | A ratio block makes them RATIO_SLAVE; a computer set point is not a closed local cascade | Judged as single loops; a slave in RCAS reads SUPERVISORY_SP, no closed-pair claim |
-| D05 | For the split-range controllers (21 SPLIT controllers plus TIC10102 in the release notes; the SME check counts 24 split loops): the four split points, the valve B position tag, branch availability / bypass, overlap or gap | Each valve is judged against its own branch command; the split point is never a limit | No structure until confirmed, so judged as a single loop; a confirmed one without split points is NOT_CONFIGURED |
-| D06 | Is TIC10102's valve position (VP) valve A? Which branch does each split loop's own VP belong to (`vpBranch`)? | One VP must never be used for two valves | `VP_BRANCH_UNCONFIRMED` / `NO_BRANCH_CONFIRMED`: no own-VP and no G14 evidence for that loop |
-| D07 | For the H2 / C4 feeds: ratio and bias source, mass or volume basis, units and densities, declared ratio limits, low wild-flow limit, reverse-flow policy | The expected set point is ratio x converted wild flow + bias | `basisState NOT_DECLARED`: no ratio claim; ratio not judged at low wild flow |
-| D08 | For any override (selector): which signal says which controller is selected, and which loops compete? | The shared valve is judged once and no unselected controller is blamed | No override structure at Marun; with a structure and no selection signal, the controller checks are not available |
-| D09 | For any feedforward: the leaf with the processed feedforward term and the FF on / off flag | Effort is judged on the feedback part only while the feedforward acts | No feedforward structure at Marun; such a loop is judged as a plain feedback loop |
-| Phase 5 leaves | The DCS leaf names of the extra signals: valve B position (VP_B), selected (SEL), feedforward part (FF), feedforward on (FF_ON), wild flow (WILD_FLOW), ratio set point (RATIO_SP) | Phase 5 go-live maps them in the data source `param_roles` and the Loop Registry; nothing is in code | Unmapped leaves dead-letter as UNKNOWN_PARAMETER; structures without them stay waiting (`signal_state` MISSING / NOT_CONFIGURED); results as today |
-| Not loops | Confirm that FIC30303_TSW (tracking switch) and P_HIC40201 / P_HIC40202 (manual loaders), marked SPLIT in the list, are not control loops (structure review section 5) | They must not be given a structure | No structure proposed for them |
-| D10 | Which loops must run in cascade / their normal mode, and when (the "required duty": always, or except in named modes)? | The normal-mode and cascade-closed KPIs judge "closed when required" over the required-and-known time | No compliance verdict: the known mode time is shown, a cascade is not counted "open", unavailable when nothing is known |
-| D11 | Which DCS status marks a PV as simulated or under function check? | Simulated PV time must earn no KPI credit and teach no model | Only PRM's NE107 C marks it; every health result says `simulation_coverage: NOT_VERIFIED` |
-| D12 | Does the PRM exporter publish a heartbeat, a sequence or boot id, or a periodic full snapshot? What is the patrol schedule (scan interval) and what does `verified_at` mean? | Without them a silent device cannot be told from a healthy unchanged one | Change-only feed: the last reported state holds, no stale rule, `freshness_basis: CHANGE_ONLY` |
-| D13 | Positioner fallback configuration (DVC6200-type travel-sensor fallback): which positioners have it, and what do they report when they fall back? | A frozen or failed position must not read as a sticking valve | A failed positioner or a bad travel sensor gives FEEDBACK_FAULT ("not a sticking valve"); no fallback behaviour is assumed |
-| D14 | Speed method (ours to document, SME to accept): the follow check would use a qualified set-point-to-PV inner model, which the Response job does not produce today (its inner model is output-to-PV). Is the documented method (identified, same-kind models only; a lower bound when the slave is faster than the samples) accepted? | The model residual replaces the 3 % follow band only with such a model; fast flow slaves are faster than the 5 s samples | Follow basis stays SERVICE_ERROR; the speed ratio comes only from identified, same-kind models, else NOT_RESOLVABLE (`SAMPLES_TOO_SLOW` gives a lower bound); the integral-time proxy is a candidate only |
-| #42 | Which loops have voted (2 of 3), median-selected or compensated PVs, and what is each configured algorithm (rejection and deviation tests, remaining-source rule and fallback, quality of the selected output, compensation formula: density basis, absolute or gauge, where the square root is taken, held values)? | The calculation for these loops is deferred to a later release (owner, 19 Dec); it needs this list | Declare the loop class in the Loop Registry: the method-dependent checks show "Not supported yet", no verdict, no episode, no System Response events |
-| Master swing | Is 10 percentage points over one cycle in the slave's period band the right threshold for "master output swing" (`master_swing_min_pp`)? | Slave limit time during the swing is counted toward master tuning, not "slave limited" | 10 pp, fixed in `contracts/loop-roles/v1.json` |
-| VP-less sticky slave | Should a sticking inner (slave) valve with no valve-position reading be found? On the lab the shape check found no regular shape at a 5 s grid while the master moved the set point | Without a VP, only the shape can point to the valve, and a shape alone is never the cause (CHG-392) | The pair stays NOT_DECIDED; a shape alone is only "valve suspected" |
-| O-2 | The real `device_type_code` values of the Instrumental export | Link suggestions match device type to signal | Matched by words: positioner / valve, flow, press, temp, level; any other type fits every signal |
-| O-3 | Time zone of `last_health_update` in the export, and the words used in `current_device_health` | Starting state of each device at import | No offset = UTC; OK / GOOD / NORMAL, F / FAILURE, C / CHECK FUNCTION, S / OUT OF SPEC, M / MAINTENANCE; other words give a warning |
-| O-4 | PRM codes 20 and 40: is the exporter's `ne107_category` always right for them? | The device state comes from that category | Used as sent |
-| O-5 | Only PRM `event_type` "Patrol Result", or every event type? | Which rows change a device's state | Every type |
+| 2.1 | Confirm the cascade pairs, master → slave: **C1** TIC10101 → TIC10102, **C2** TIC20601 → LIC20601, **C3** LIC30101 → FIC30102 (the list says Standalone), **C4** TIC30309 → TIC30306 (TIC30304 also listed as its master). Which loop does TIC30304 drive? | C1-C4, TIC30304 | 1 |
+| 2.2 | Where does each "slave without master" get its set point: ratio block, analyser, APC, or operator? The block name is enough | FIC10405, FIC10406, FIC10505, FIC10506, FIC10403, FIC10404, FIC10503, FIC10513, FIC10710, FIC50201, FIC60210, LIC20402, PIC30325, PIC30104 | 1 |
+| 2.3 | Split range: the split points (where valve A and valve B start and end), overlap or gap, bypass, and which valve the existing valve position belongs to. Is TIC10102's valve position valve A? | FIC30303, LIC10704, LIC30102, PIC80150, PIC10703, PIC10323, PIC10320, PIC10201C, PIC10201B, PIC10101, PIC40202, PIC40201, PIC30307, PIC30108, PIC30102, PIC20603, PIC20406, PIC20204, TIC10503, TIC10403, TIC10102, TIC50302 | 1 |
+| 2.4 | Required mode: which loops must be in CAS (or AUT) and when (always, or except in named modes such as start-up) | All loops | 1 |
+| 2.5 | Ratio feeds: ratio and bias source, mass or volume basis, units and densities, ratio limits, low wild-flow limit | The ratio feeds from 2.2 | 2 |
+| 2.6 | Confirm these are not control loops: tracking switches FIC30303_TSW, S-HIC51103_TSW, S-HIC51303_TSW; ramp flags SIC2xxxxRMP / _RAMP; manual loaders I_HIC20110A/B/C, P_HIC40201, P_HIC40202; FIC60210SVSET (writes FIC60210's set point) | As listed | 2 |
+| 2.7 | Loop list check: are these 34 CPA loops still in service? FIC00701, FIC30201-30203, FIC30303_WR, FIC30603, LIC80101, PIC10201A, PIC10407_2, PIC10411-10413, PIC10511-10513, PIC20203, PIC30601, PIC30611, PIC40102, PIC40108, PIC51309, PIC80142B, TIC00705, TIC20305, TIC20405, TIC30104, TIC30107, TIC30109, TIC30110, TIC30401, TIC30604, TIC31001-31003. Add these 13? FQIC10103, FQIC10104, FQIC10304, FQIC40302, FQIC50102C (batch dosing: when does a batch start and end?), IIC20101A/B/C, SIC20303, SIC20511, SIC20521, SIC20531, PIC50306, PIC60251 | As listed | 2 |
+| 2.8 | Tag fixes in the plant list: FIC10303А and I_HIC20110в contain Cyrillic letters; unit "FIELD DEVICES HD" (PIC00551, PIC00521, PIC00605, PIC00609, PIC00620) is not a plant unit; no description for FIC30303, LIC50303, LIC30320, PIC30322, PIC30323, TIC30320, TIC30325 | As listed | 2 |
+| 2.9 | Voted (2 of 3), median or compensated PVs: which loops, and the configured algorithm (rejection tests, fallback, compensation formula) | Any | Next release |
+
+## 3. Instrument health (PRM and the Instrumental export)
+
+| # | What we need | Priority |
+|---|---|---|
+| 3.1 | PRM patrol schedule (how often each device is checked) | 1 |
+| 3.2 | Can the exporter send a heartbeat each export cycle, and a periodic full snapshot of all devices? Today it sends changes only, so a silent device looks the same as a healthy one | 1 |
+| 3.3 | The `device_type_code` values used in the export | 2 |
+| 3.4 | Time zone of `last_health_update`, and the exact health words used | 2 |
+| 3.5 | PRM codes 20 and 40: is the exporter's NE107 letter always right for them? | 2 |
+| 3.6 | Only "Patrol Result" events, or every event type? | 2 |
+| 3.7 | Which positioners have a travel-sensor fallback, and what do they report when they fall back? | 3 |
+
+## 4. SME confirmations (method)
+
+| # | Question | Today |
+|---|---|---|
+| 4.1 | CENTUM mode order: where do RCAS and ROUT stand against MAN / AUT / CAS? | O/S > IMAN > TRK > MAN > AUT > CAS > PRD > RCAS > ROUT |
+| 4.2 | Cascade speed ratio: accept "same-kind identified models only, and a lower bound when the slave is faster than the 5 s samples"? | As described |
+| 4.3 | "Master output swing" threshold: 10 percentage points per cycle? | 10 |
+| 4.4 | Should a sticking slave valve be found when the slave has no valve position reading? | Only "valve suspected", never the cause |
