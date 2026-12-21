@@ -7495,11 +7495,16 @@ switches a unit to ENFORCE after 14 days of watching.
 - **Response fresh start and partition skew (run 7):** while the fresh Response job reads one Kafka partition ahead of another, a
   cascade master's open event can be censored CASCADE_NOT_CLOSED although the cascade never opened (its partner copies are behind).
   Affects confirmed cascades only, in the catch-up after the start. Fixed by CHG-447.
+- **Fresh-start catch-up runs without loop settings (known limitation, owner 21 Dec):** a job started without state (Response,
+  Instrument Context, On-Demand) reads its backlog before the loop-settings stream, so for the first minutes every loop is
+  standalone with default settings; an open cascade event is censored CONTEXT_CHANGED when the structure arrives (lab run 9).
+  Pre-existing since CHG-261. Mitigation: submit the fresh jobs right after cancelling them so the backlog stays a few minutes.
+  Fix (hold samples in the shared profile join until the settings stream is read) planned for the next release.
 - **Long restore time:** ~45 min on the lab before Long ran again (full savepoint, buffer rewrite for the new POJO fields). Plan a
   quiet slot; use the v2.10.1 "Long only slow" rule (up to 60 min) before treating it as a failed restore.
 - **No recorded rehearsal from the plant jar for the final code:** the 18 Dec drill restored the Phase 2 jar from savepoints of the
   plant-code jar; later phases changed Long / Fusion state again (Phase 3 / 5 `Membership`, CHG-444 keyed state). The release notes
-  record the 20 Dec lab switch but not from which jar. Rehearse a strict restore from a savepoint of `8ba5d201` before the bundle.
+  record the 20 Dec lab switch but not from which jar. Rehearse a strict restore from a savepoint of `8ba5d201` before the bundle (owner approved 21 Dec; CHG-448, in progress).
 - **Long marks after the restore (CHG-444):** marks computed during the catch-up are recalculated when late samples arrive, so expect
   repeated records for the catch-up hour; marks of a loop that sent nothing while the clock jumped stay skipped (only in a real feed
   outage). Check with the query in the run sheet.
