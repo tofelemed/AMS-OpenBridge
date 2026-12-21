@@ -140,7 +140,7 @@ describe('LoopRegistry list', () => {
     loops = [loop('FIC1'), loop('FIC2'), loop('FIC3')];
     open('/cpm/registry');
     expect(within(rowOf('FIC2')).getByText('Single loop')).toBeTruthy();
-    expect(within(rowOf('FIC1')).getByText(/Cascade · master/)).toBeTruthy();
+    expect(within(rowOf('FIC1')).getByText(/Cascade/)).toBeTruthy();
     const pick = screen.getByLabelText('Loop structure') as HTMLSelectElement;
     expect(Array.from(pick.options).map(o => o.textContent)).toEqual(expect.arrayContaining(['All loop structures', 'Single loop (2)', 'Cascade (1)']));
     fireEvent.change(pick, { target: { value: 'SINGLE' } });

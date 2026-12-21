@@ -69,8 +69,7 @@ describe('RegistryList', () => {
     ]);
     show([loop('TIC10101'), loop('FIC10403'), loop('LIC1')], vi.fn(), structures);
     expect(cells('LIC1')[2]).toBe('Single loop');
-    expect(cells('TIC10101')[2]).toContain('Cascade · master');
-    expect(within(rowOf('TIC10101')).getByRole('link', { name: 'FIC10102' }).getAttribute('href')).toBe('/cpm/registry/FIC10102');
+    expect(cells('TIC10101')[2]).toContain('Cascade');   // Phase 4 (CHG-450): the kind only, no role or partner link
     expect(cells('FIC10403')[2]).toContain('To confirm');
   });
 
