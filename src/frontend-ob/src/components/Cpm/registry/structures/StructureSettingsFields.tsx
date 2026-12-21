@@ -9,6 +9,8 @@
  * valves, one at a time), the band and which valve the valve position measures · valve A · valve B, or the list
  * (SplitValvesFields). Cascade: the link bias and rate limit (optional; empty = not declared).
  * CHG-428 (loop types R02 18): the cascade's levels in the same group (empty = 2 levels).
+ * CHG-452 (UI cleanup Phase 4): a ? only where a formula is explained (ratio, split points, link bias); placeholders show the
+ * default value only.
  */
 import React, { useId } from 'react';
 import type { StructureKind } from '../../../../api/cpm/structures';
@@ -19,7 +21,9 @@ import { settingsProblems, type SettingsDraft } from './structureSettings';
 import { toListMode, toPointsMode, valveNames, type BranchDraft } from './structureSettingsR02';
 import { SplitValvesFields } from './SplitValvesFields';
 
-const PLACEHOLDER: Record<string, string> = { ratioLowWildFlow: 'Empty: 5 % of the range', splitDeadBand: 'Empty: 2', cascadeLevels: 'Empty: 2' };
+const PLACEHOLDER: Record<string, string> = { ratioLowWildFlow: '5 %', splitDeadBand: '2', cascadeLevels: '2' };
+/** The only settings with a ?: each explains a formula. */
+const HELP_KEYS = new Set(['ratio', 'branches', 'linkBias']);
 
 /** The groups of each kind, in form order; a split range's valve rows depend on how the valves are given. */
 const GROUPS: Record<StructureKind, string[][]> = {
@@ -101,7 +105,7 @@ export const StructureSettingsFields: React.FC<{
     const err = problems.get(k);
     const key = k === 'splitMode' ? 'branches' : k;
     const label = settingLabel(key);
-    const help = settingHelp(key);
+    const help = HELP_KEYS.has(key) ? settingHelp(key) : '';
     return (
       <div className="cpm-field cpm-reg-field" key={k}>
         <label className="ui-field__label lt-fieldlabel" htmlFor={fid}>

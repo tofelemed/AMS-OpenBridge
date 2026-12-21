@@ -57,7 +57,7 @@ const loops = ['TIC10101', 'FIC10102', 'TIC20601', 'LIC20601', 'FIC10403', 'FIC1
 vi.mock('../../../../hooks/useCpm', () => ({ useCpmLoops: () => ({ data: { loops } }) }));
 
 import { StructuresTab } from './StructuresTab';
-import { StructurePage } from './StructurePage';
+import { StructurePage, shownHistory } from './StructurePage';
 
 const as = (username: string, role: string) =>
   useAuthStore.setState({ user: { user_id: '1', username, email: 'u@x', role, is_active: true, permissions: ['cpm.manage'] } });
@@ -72,6 +72,7 @@ const show = (at = '/cpm/registry?tab=structures') => render(
   </QueryClientProvider>,
 );
 const titles = () => screen.getAllByRole('row').slice(1).map(r => within(r).getAllByRole('cell')[0].querySelector('strong')?.textContent);
+const heads = () => within(screen.getAllByRole('row')[0]).getAllByRole('columnheader').map(h => h.textContent);
 
 beforeEach(() => { decide.mockReset(); as('eng2', 'Engineer'); });
 afterEach(cleanup);
@@ -80,8 +81,14 @@ describe('Structures', () => {
   it('lists structures, counts each filter and shows the waiting ones', () => {
     show();
     expect(titles()).toEqual(['TIC10101 → FIC10102', 'TIC20601 → LIC20601', 'FIC10401 → FIC10403']);
-    expect(screen.getByText(/2 structures/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Show them' }));
+    // CHG-452: Name · Type · Status · From; one pill per status cell
+    expect(heads()).toEqual(['Name', 'Type', 'Status', 'From', 'Open the structure']);
+    const cascade = screen.getByText('TIC20601 → LIC20601').closest('tr')!;
+    expect(within(cascade).getByText('Cascade')).toBeTruthy();
+    expect(within(cascade).getByText('Ready to confirm')).toBeTruthy();
+    expect(within(cascade).queryByText('Waiting')).toBeNull();
+    expect(screen.getByText('waiting for confirmation')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show' }));
     expect(titles()).toEqual(['TIC20601 → LIC20601', 'FIC10401 → FIC10403']);
     const kinds = within(screen.getByRole('combobox', { name: 'Structure' })).getAllByRole('option').map(o => o.textContent);
     expect(kinds).toContain('Cascade (1)');
@@ -94,7 +101,7 @@ describe('Structures', () => {
     fireEvent.click(screen.getByText('TIC20601 → LIC20601').closest('tr')!);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: 'TIC20601 → LIC20601' })).toBeTruthy();
-    expect(screen.getByText('Proposed by eng1. Check it, then confirm or reject.')).toBeTruthy();
+    expect(document.querySelector('.lt-approve')?.textContent).toBe('Proposed by eng1');
     expect(screen.getByText('From the DCS')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'TIC20601' }).getAttribute('href')).toBe('/cpm/registry/TIC20601?tab=structures&skind=CASCADE');
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
@@ -112,14 +119,27 @@ describe('Structures', () => {
   it('keeps the proposer from deciding, and lets an Engineer end a confirmed structure (owner Q6)', () => {
     as('eng1', 'Engineer');
     show('/cpm/registry/structures/c2?tab=structures');
-    expect(screen.getByText('You proposed this. Another person confirms or rejects it.')).toBeTruthy();
+    expect(document.querySelector('.lt-approve')?.textContent).toBe('Proposed by you');
     expect((screen.getByRole('button', { name: 'Confirm' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('Another person must confirm it')).toBeTruthy();
     cleanup();
     show('/cpm/registry/structures/c1?tab=structures');
-    fireEvent.click(screen.getByRole('button', { name: 'End structure' }));
-    const dialog = screen.getByRole('dialog', { name: 'End structure' });
+    expect(screen.queryByRole('columnheader', { name: 'Output sets' })).toBeNull();
+    expect(screen.getByText('Slave drives')).toBeTruthy();
+    expect(screen.getByText('Control valve')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'End' }));
+    const dialog = screen.getByRole('dialog', { name: 'End' });
     expect(within(dialog).getByText('End on')).toBeTruthy();
+    expect(within(dialog).getByText('Reason')).toBeTruthy();
+  });
+
+  // CHG-452
+  it('drops a Proposed line that the same person confirms directly in the same minute', () => {
+    const h = (historyId: number, action: 'PROPOSE' | 'CONFIRM', actor: string, at: string, note: string | null = null) =>
+      ({ historyId, structureId: 'c1', action, actor, at, note });
+    const ids = (rows: ReturnType<typeof h>[]) => shownHistory(rows).map(r => r.historyId);
+    expect(ids([h(1, 'PROPOSE', 'admin', '2026-12-01T08:00:10Z'), h(2, 'CONFIRM', 'admin', '2026-12-01T08:00:40Z', '[confirmed directly]')])).toEqual([2]);
+    expect(ids([h(1, 'PROPOSE', 'eng1', '2026-12-01T08:00:10Z'), h(2, 'CONFIRM', 'admin', '2026-12-01T08:00:40Z')])).toEqual([1, 2]);
   });
 
   it('says when a structure does not exist', () => {
@@ -132,6 +152,7 @@ describe('Structures', () => {
     show();
     const row = screen.getByText('FIC10401 → FIC10403').closest('tr')!;
     const mark = await within(row).findByText('1 missing');
+    expect(within(row).queryByText('Waiting')).toBeNull();
     expect(mark.closest('[title]')?.getAttribute('title')).toMatch(/^Not ready: 1 missing Enter the ratio/);
   });
 
@@ -139,7 +160,8 @@ describe('Structures', () => {
     show('/cpm/registry/structures/r1?tab=structures');
     expect(screen.getByRole('heading', { name: 'Ready to confirm' })).toBeTruthy();
     expect(screen.getByText('Not ready to confirm')).toBeTruthy();
-    expect(screen.getByText('Loop FIC10401')).toBeTruthy();
+    // CHG-452: a met item from a member loop is not repeated (the Loops card has it)
+    expect(screen.queryByText('Loop FIC10401')).toBeNull();
     expect(screen.getByText(/Enter the ratio, or add a ratio set point signal/)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Open FIC10403 signals' }).getAttribute('href'))
       .toBe('/cpm/registry/FIC10403?tab=structures&edit=signals');

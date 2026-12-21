@@ -4,14 +4,16 @@
  * signal "LT_FIC10403 · Wild flow", a member loop, or the structure setting), a missing one its sentence from the server and,
  * when it names a loop's signal, a link that opens that loop's Edit loop on Signals; an optional one (feedforward on / off)
  * is a muted line that never blocks. A cascade is always ready and has no items: nothing shows for it.
+ * CHG-452 (UI cleanup Phase 4): only what is missing and what comes from a loop's signal is listed (a member loop is in the Loops
+ * card, a structure setting in Settings or the form's field); no ?. The missing signal's link opens that loop's Edit loop on
+ * Signals (a signal path is typed there; the device link of an existing signal is the loop page's own).
  */
 import React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { ReadinessItem, StructureReadiness } from '../../../../api/cpm/structures';
-import { Toggletip } from '../../../../ui/Toggletip';
 import { memberSignalWord } from '../../looptypes/structureTypeWords';
-import { linkDevicesHref } from '../instruments/CoverageViews';
 import { LtPill } from '../looptypes/LtParts';
+import { loopPageHref } from '../registryUrl';
 import { notReadyText } from './structureWords';
 
 /** Where a met item's value comes from. The controller's own valve position reads "Valve position". */
@@ -20,6 +22,16 @@ export function sourceWord(i: Pick<ReadinessItem, 'loopId' | 'signal'>): string 
   if (i.loopId) return `Loop ${i.loopId}`;
   return 'Structure setting';
 }
+
+/** The loop's page with Edit loop open on Signals, the list's address kept. */
+const signalsHref = (loopId: string, params: URLSearchParams): string => {
+  const q = new URLSearchParams(params);
+  q.set('edit', 'signals');
+  return loopPageHref(loopId, q);
+};
+
+/** CHG-452: a met item is listed only when it comes from a loop's signal. */
+const listed = (i: ReadinessItem): boolean => i.state !== 'MET' || (!!i.loopId && !!i.signal);
 
 /** "Ready to confirm" / "Not ready: 2 missing" for a list's tooltip and the page head. */
 export const readinessSummary = (r: Pick<StructureReadiness, 'ready' | 'items'>): string => notReadyText(r) ?? 'Ready to confirm';
@@ -49,7 +61,7 @@ const Item: React.FC<{ item: ReadinessItem; linkable: boolean }> = ({ item, link
       <span className="lt-ready__mark" aria-hidden>!</span>
       <span>{item.detail ?? `${item.label} is missing.`}</span>
       {linkable && item.loopId && item.signal && (
-        <Link className="lt-link" to={linkDevicesHref(item.loopId, params)}>Open {item.loopId} signals</Link>
+        <Link className="lt-link" to={signalsHref(item.loopId, params)}>Open {item.loopId} signals</Link>
       )}
     </li>
   );
@@ -61,30 +73,27 @@ export const ReadinessList: React.FC<{
   error?: string | null;
   /** Links to a loop's signals (the structure page); the form shows the sentences only. */
   linkable?: boolean;
-  /** The form: signals typed on this loop's Signals tab count once the loop is saved. */
+  /** Kept for the callers; no longer shows anything (CHG-452: no ?). */
   draftNote?: boolean;
   /** A confirmed structure: the same check, worded as "in place" / "missing" (it was confirmed already). */
   inUse?: boolean;
-}> = ({ readiness, loading, error, linkable = false, draftNote = false, inUse = false }) => {
-  if (loading) return <p className="lt-note lt-ready">Checking whether it can be confirmed…</p>;
+}> = ({ readiness, loading, error, linkable = false, inUse = false }) => {
+  if (loading) return <p className="lt-note lt-ready">Checking…</p>;
   if (error) return <p className="lt-note lt-ready">{error}</p>;
   if (!readiness || readiness.kind === 'CASCADE' || readiness.items.length === 0) return null;
+  const items = readiness.items.filter(listed);
   return (
     <div className="lt-ready" role="status" aria-label="Ready to confirm">
       <div className="lt-ready__head">
         {readiness.ready
           ? <LtPill>{inUse ? 'Everything in place' : 'Ready to confirm'}</LtPill>
           : <LtPill tone="warn" glyph="!">{inUse ? 'Something is missing' : 'Not ready to confirm'}</LtPill>}
-        {draftNote && (
-          <Toggletip variant="how-to" label="Ready to confirm">
-            <p>A structure is confirmed once the signals and settings its checks need are there. Until then it waits and its loops are judged on their own.</p>
-            <p>Signals added on a loop’s Signals tab count once that loop is saved.</p>
-          </Toggletip>
-        )}
       </div>
-      <ul className="lt-ready__list">
-        {readiness.items.map(i => <Item key={`${i.key}-${i.loopId ?? ''}`} item={i} linkable={linkable} />)}
-      </ul>
+      {items.length > 0 && (
+        <ul className="lt-ready__list">
+          {items.map(i => <Item key={`${i.key}-${i.loopId ?? ''}`} item={i} linkable={linkable} />)}
+        </ul>
+      )}
     </div>
   );
 };

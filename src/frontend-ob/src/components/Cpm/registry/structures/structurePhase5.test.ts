@@ -12,12 +12,12 @@ const draft = (p: Partial<StructureDraft>): StructureDraft => ({ ...emptyDraft('
 describe('Phase 5 members', () => {
   it('a ratio needs only its ratio loop; the wild flow loop is optional', () => {
     const d = draft({ kind: 'RATIO', settings: { ratio: '2.5' } });
-    expect(partnerLabel(d)).toBe('Wild flow loop (optional)');
+    expect(partnerLabel(d)).toBe('Wild flow (optional)');
     expect(draftProblem(d)).toBeNull();
     expect(requestOf(d)).toEqual({ kind: 'RATIO', validFrom: null, note: null, parameters: { ratio: 2.5 }, members: [{ loopId: 'A', role: 'RATIO_SLAVE', outputDrives: null }] });
     expect(requestOf({ ...d, loopB: 'W' }).members.map(m => m.role)).toEqual(['RATIO_SLAVE', 'WILD_FLOW']);
     // the loop form: this loop is the wild flow, so the ratio loop must be chosen
-    expect(draftProblem({ ...d, side: 1 })).toBe('Choose the ratio loop');
+    expect(draftProblem({ ...d, side: 1 })).toBe('Choose the controlled flow');
   });
 
   it('a split range is its controller with optional valve loops, or both valve loops', () => {
@@ -36,7 +36,7 @@ describe('Phase 5 members', () => {
 
   it('an override takes two or more competing loops', () => {
     const d = draft({ kind: 'OVERRIDE' });
-    expect(draftProblem(d)).toBe('Choose the competing loop');
+    expect(draftProblem(d)).toBe('Choose both competing loops');
     const three = { ...d, loopB: 'B', extra: ['C'], settings: { selector: 'low' } };
     expect(requestOf(three)).toMatchObject({ parameters: { selector: 'LOW' }, members: [{ loopId: 'A', role: 'CANDIDATE' }, { loopId: 'B', role: 'CANDIDATE' }, { loopId: 'C', role: 'CANDIDATE' }] });
     expect(draftProblem({ ...three, extra: [''] })).toBe('Choose the added competing loop, or remove it');

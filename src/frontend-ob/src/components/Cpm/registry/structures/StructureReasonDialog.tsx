@@ -5,6 +5,7 @@
  * required reason (the reason dialog of Retire loop: a disabled button says "Write a reason first"; a refusal stays in the
  * dialog with the typed reason). End takes the day it stopped (not in the future); from then its loops count as single loops
  * again and the history stays. Owner Q6: an Engineer may end a confirmed structure alone (cplm-api allows it, RetireAsync).
+ * CHG-452 (UI cleanup Phase 4): no subtitle or description (the page behind says which structure); "End"; "Reason".
  */
 import React, { useId, useState } from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
@@ -15,7 +16,6 @@ import { useDecideStructure, useRetireStructure } from '../../../../hooks/useLoo
 import { reasonOf } from '../../ActionReceipt';
 import { REASON_LIMIT } from '../RetireLoopDialog';
 import { dayToSend, todayInput } from '../looptypes/ltTime';
-import { kindWord, structureTitle } from './structureWords';
 
 export const StructureReasonDialog: React.FC<{
   structure: ControlStructure;
@@ -38,11 +38,9 @@ export const StructureReasonDialog: React.FC<{
     if (end) retire.mutate({ id: structure.structureId, validTo: dayToSend(day), note: trimmed }, callbacks);
     else decide.mutate({ id: structure.structureId, decision: 'reject', note: trimmed }, callbacks);
   };
-  const label = end ? 'End structure' : 'Reject';
+  const label = end ? 'End' : 'Reject';
   return (
     <Dialog open onClose={() => { if (!pending) onClose(); }} title={label}
-      subtitle={`${kindWord(structure.kind)} · ${structureTitle(structure)}`}
-      description={end ? 'From that day the loops count as single loops again. The history stays.' : 'The proposal is closed and the loops stay as they are.'}
       footer={(
         <>
           <ObcButton variant="normal" disabled={pending} onClick={onClose}>Cancel</ObcButton>
@@ -59,7 +57,7 @@ export const StructureReasonDialog: React.FC<{
         </div>
       )}
       <div className="cpm-field lt-part">
-        <label className="ui-field__label" htmlFor={id}>Reason (required)</label>
+        <label className="ui-field__label" htmlFor={id}>Reason</label>
         <textarea id={id} className="cpm-textarea" rows={3} maxLength={REASON_LIMIT} value={reason} onChange={e => setReason(e.target.value)} />
         {error && <p className="cpm-field__error" role="alert">{error}</p>}
       </div>

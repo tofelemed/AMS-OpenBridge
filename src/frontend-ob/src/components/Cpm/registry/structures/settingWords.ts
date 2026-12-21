@@ -5,6 +5,7 @@
  * available, which valve this loop's valve position measures, and the list of valves. Cascade (R02 L2): the link bias and the
  * link rate limit. One sentence each for the ?; values for reading on the structure's page.
  * CHG-428 (R02 18): the cascade's levels.
+ * CHG-452 (UI cleanup Phase 4): the form shows a ? for the ratio, the split points and the link bias only, each as its formula.
  */
 import { SELECTOR_WORD, SETTING_HELP, SETTING_WORD } from '../../looptypes/structureTypeWords';
 import type { BranchDraft } from './structureSettingsR02';
@@ -28,6 +29,7 @@ const WORD: Record<string, string> = {
 };
 
 const HELP: Record<string, string> = {
+  ratio: 'Set point = ratio × wild flow (× conversion) + bias',   // CHG-452
   ratioBias: 'Added to the ratio times the wild flow, in the controlled flow’s unit.',
   ratioBasis: 'What the ratio is defined on. The ratio is judged only when the basis and the bias are set.',
   ratioConversion: 'Turns the wild flow into the controlled flow’s unit. Used instead of the densities.',
@@ -39,8 +41,8 @@ const HELP: Record<string, string> = {
   aAvailable: 'No: bypassed or out of service.',
   bAvailable: 'No: bypassed or out of service.',
   vpBranch: 'Which valve this loop’s valve position measures. Not confirmed: the valve position is not used.',
-  branches: 'A list is for more than two valves. Controller output (%) where each valve is closed and fully open.',
-  linkBias: 'Added to the master’s output on its way to the slave’s set point, in the slave’s unit.',
+  branches: 'Controller output % where each valve is closed and fully open',
+  linkBias: 'Slave set point = master output + link bias; rate limited per s',
   linkRateLimit: 'The fastest the slave’s set point may follow the master, in the slave’s unit per second.',
   cascadeLevels: 'More than two levels is shown as "Not supported yet".',   // CHG-428
 };
