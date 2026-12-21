@@ -2,7 +2,7 @@
 // the editor offers. No internal code, no `_`, no gate code.
 import { describe, expect, it } from 'vitest';
 import {
-  acquisitionWord, classificationNote, criticalityWord, loopTypeWord, MODEL_FIELDS, modelWord, profileWord, relationText,
+  acquisitionWord, criticalityWord, loopTypeWord, MODEL_FIELDS, modelWord, profileWord, relationText,
 } from './loopWords';
 
 describe('loopTypeWord', () => {
@@ -69,12 +69,6 @@ describe('the other settings', () => {
     expect(acquisitionWord('RBE')).toBe('When the value changes');
     expect(acquisitionWord('SAMPLE_HOLD')).toBe('Sampled, held between samples');
     expect(acquisitionWord(undefined)).toBe('At regular intervals');
-  });
-
-  it('says where the classification came from', () => {
-    expect(classificationNote('PRESET_FROM_LOOP_TYPE')).toBe('Set from the loop type. Change it in Edit loop.');
-    expect(classificationNote('EXPLICIT')).toBe('Set by a person.');
-    expect(classificationNote(undefined)).toBe('Set from the loop type. Change it in Edit loop.');
   });
 
   it('says the criticality and the assessment settings in words', () => {

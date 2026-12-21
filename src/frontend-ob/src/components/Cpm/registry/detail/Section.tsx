@@ -11,7 +11,7 @@ import './detail.css';
 
 export const Section: React.FC<{
   title: string;
-  /** A ? beside the title (other pages' cards; the loop page has none). */
+  /** A ? beside the title (Role settings only; the registry pages have none). */
   help?: React.ReactNode;
   end?: React.ReactNode;
   wide?: boolean;

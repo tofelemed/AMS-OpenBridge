@@ -7459,6 +7459,10 @@ switches a unit to ENFORCE after 14 days of watching.
 | CHG-444 | Long recalculates a mark when its samples arrive late after a restore (Kafka partitions read unevenly); new keyed state, metric `lateMarkRecalcs` (Flink) |
 | CHG-445 | Closed-loop fits rank every dead time on one sample range; a best delay on the search edge or tau at its maximum = model not identified; a response faster than the samples gives no model (`RESPONSE_FASTER_THAN_SAMPLES`) (Flink) |
 | CHG-446 | Cascade speed ratio only from same-kind, identified models; a slave faster than its samples gives NOT_RESOLVABLE `SAMPLES_TOO_SLOW` with a lower bound (3 x the slave's sample grid) (Flink, frontend words) |
+| CHG-449 | Owner UI review 21 Dec, phase 0: buttons 32 px / 12 px app-wide, dialog inputs 32 px with width caps, disabled reasons on hover (frontend) |
+| CHG-450 | Loop Registry list (Loop, Type, Structure, Ready; tabs top right, How to read removed) and Instruments page (KPI cards, buttons, five columns, cleaned device page) (frontend) |
+| CHG-451 | Loop page and Add / Edit loop dialog: instrument link on the loop page, clean Signals tab, structure actions only on the structure page (frontend) |
+| CHG-452 | Structures list and dialogs: four columns, formula "?" only, no repeated text (frontend) |
 
 - CHG-448: the plant savepoint script moves Short and Condition by savepoint too (`flink-stop-with-savepoint.sh short|condition|all`, `04b` restores them from `RESUME_SHORT_FROM` / `RESUME_CONDITION_FROM`); plant restore rehearsal on the lab PASS for all four jobs.
 - CHG-447: a cascade master step is no longer cut off as "cascade not closed" when the slave's samples arrive late (the job reading the slave's Kafka partition behind the master's, e.g. while catching up after a start): the last known slave mode is held while the step is open; only a slave mode seen out of CAS / RCAS censors it. Engine only (Response job); new optional state fields, no hash change. Tests: CascadePartnerCatchUpTest + 5 cascade classes, 27 run, 0 failures.

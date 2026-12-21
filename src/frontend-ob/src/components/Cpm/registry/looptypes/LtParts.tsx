@@ -46,9 +46,9 @@ export const NoCommMark: React.FC<{ since?: string | null }> = ({ since }) => (
 
 /**
  * A device's state as the list shows it: the chip and the No comm mark. CHG-450 (UI cleanup, owner review 21 Dec): no "from
- * file" text any more; `showSource` is ignored and kept only until its last callers drop it.
+ * file" text any more.
  */
-export const DeviceState: React.FC<{ health: InstrumentHealth | null | undefined; showSource?: boolean }> = ({ health }) => (
+export const DeviceState: React.FC<{ health: InstrumentHealth | null | undefined }> = ({ health }) => (
   <span className="lt-state">
     <Ne107Chip state={health?.state ?? null} title={diagnosticText(health)} />
     {health?.noComm && <NoCommMark since={health.noCommSince} />}

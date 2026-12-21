@@ -1444,3 +1444,20 @@ events, instruments); :3000 serves the loop-class screen; a 2 min `cascade-close
 ingestion service (modes CAS / AUT as sent). The ingestion service's first loop-list fetch failed while cplm-api was still
 starting and the next fetches succeeded (start-order noise, no action). The lab has no instruments imported (0 rows), so the
 instrument screens show their empty state there. All 9 Flink jobs run the final jar 5e91d73e.
+
+## Owner UI review 21 Dec - registry, structures, instruments (CHG-449 .. CHG-452, frontend only)
+
+Plan and owner decisions: `docs/next-release/ui-cleanup-plan.md`.
+
+| CHG | Page | What changed |
+|---|---|---|
+| 449 | App-wide | Buttons 32 px / 12 px side padding (Designer canvas and runtime unchanged); dialog inputs 32 px with width caps; a disabled control's reason is hover text |
+| 450 | Loop Registry, Instruments | Registry: tabs top right, How to read removed, columns Loop / Type / Structure / Ready. Instruments: KPI cards at the Overview size, Export CSV / Health settings / Health effects / Import buttons, columns Device / Type / State / Linked loop / Last report, device page without ids and repeats |
+| 451 | Loop page, Add / Edit loop | Loop page: one head line, Edit on each card, Structure card, Device column with Link device (`?link=PV` / `?link=VP`), fix links in Ready for analysis. Dialog: Edit opens every tab with Update loop on each, one Signals table without Copy or device boxes, Structure tab = Normal mode + membership links, Enter manually removed from plant location |
+| 452 | Structures | Columns Name / Type / Status / From; formula "?" only; role-only labels; End |
+
+Owner decisions: instrument links only on the loop page; structure Change / End / Confirm only on the structure page; smaller
+inputs in every dialog. The "?" stays only beside critical formulas (structure KPIs, the Signals table's Ranges).
+
+Tests: changed files only - one vitest run over the registry folder on the merged branch (33 files, 263 tests, pass), `tsc`
+clean, eslint clean on the changed files.

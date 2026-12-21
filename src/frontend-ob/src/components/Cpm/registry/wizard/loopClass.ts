@@ -16,7 +16,6 @@ const MEASUREMENT_FIELD_WORD: Record<string, string> = {
   VOTED_2OO3: 'Voted measurement (2 of 3)', MEDIAN_SELECTED: 'Median-selected measurement', COMPENSATED: 'Compensated measurement',
 };
 
-export const CLASS_HELP = 'Standard: one transmitter on a continuous loop.';
 export const MEASUREMENT_HELP = 'Loops with a voted, median-selected or compensated measurement are shown as "Not supported yet" in the checks.';
 export const OPERATION_HELP = 'Batch / recipe loops are shown as "Not supported yet" in the checks.';
 

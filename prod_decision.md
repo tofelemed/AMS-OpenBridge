@@ -812,3 +812,12 @@ DCS inputs and what the app does until they arrive: `docs/next-release/loop-type
 | Persistence (CHG-421) | counts disjoint windows only; after the swap it re-accumulates: about 24 h (two disjoint 12 h windows) before a repeated verdict counts as persistent |
 | Recalculation warm-up (CHG-421) | from the first mark - 24 h - (P - 1) x 24 h (72 h for P = 3), so live and recalculated windows agree; about 3x more historian reads per backfill job |
 | KPI rules | rule version 5 (3, 4 and 5 move together): the kept KPI days are re-stored once after the swap; windows excluded for an unusable measurement are left out of time-based KPIs (CHG-419, CHG-429) |
+
+**Screens: owner UI review 21 Dec (CHG-449 .. CHG-452, frontend only)**
+
+| Topic | Decision |
+|---|---|
+| Button and input sizes (CHG-449) | owner 21 Dec, replaces the earlier "keep current sizes" rule for these two parts only: buttons 32 px high with 12 px side padding app-wide (Designer canvas and runtime unchanged); dialog inputs 32 px high with width caps (text / select 24rem, number 10rem, date 12rem, date-time 16rem; `.ui-wide` opts out); form-grid columns capped at 14rem / 20rem. Page spacing, tables and fonts unchanged |
+| "?" help marks | only next to critical formulas (structure KPIs keep theirs); everywhere else removed. A disabled control's reason is hover text, kept for screen readers |
+| Where things are changed | loop: Edit loop from the loop page; instrument link: the loop page's signal rows only (not in Edit loop); structure Change / End / Confirm: the structure page only (Edit loop links to it) |
+| Lists | Loop Registry: Loop, Type, Structure, Ready; Structures: Name, Type, Status, From; Instruments: Device, Type, State, Linked loop, Last report. Detail stays on the sub pages |

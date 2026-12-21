@@ -70,11 +70,6 @@ export function acquisitionWord(mode: string | null | undefined): string {
   return m ? ACQUISITION[m] ?? humanise(m) : ACQUISITION.PERIODIC;
 }
 
-/** Where the loop's classification came from: the loop type's preset, or a person. */
-export function classificationNote(source: string | null | undefined): string {
-  return (source ?? '').toUpperCase() === 'EXPLICIT' ? 'Set by a person.' : 'Set from the loop type. Change it in Edit loop.';
-}
-
 export const criticalityWord = (c: string | null | undefined): string => humanise(c) || 'Not set';
 
 /** The assessment settings: "Standard" for the default profile, else the name a person gave it. */
