@@ -39,8 +39,9 @@ describe('ClassificationStep', () => {
     expect(document.querySelector('.cpm-pill--good')).toBeNull();
     expect(screen.queryByText(/preset for LIC/i)).toBeNull();
     expect(screen.queryByText(/explicit values override the preset/i)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Loop model' }));
-    expect(screen.getByText(/explicit values override the preset/i)).toBeTruthy();
+    // CHG-451: no ? on the model part; its title says "Model"
+    expect(screen.getByRole('heading', { name: 'Model' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Loop model' })).toBeNull();
     fireEvent.change(dyn, { target: { value: 'SLOW_SELF_REG' } });
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ dynamicClass: 'SLOW_SELF_REG' }));
   });
@@ -55,10 +56,10 @@ describe('ClassificationStep', () => {
     expect(modelOf({ ...emptyModelForm(), gridSeconds: 'abc' })).toBeNull();                       // an unparseable number is not a declaration
   });
 
-  it('shows undeclared acquisition numbers as a hint, with what each means behind the ?', () => {
+  it('shows an undeclared acquisition number as a dash, what each means on hover, and no ?', () => {
     render(<ClassificationStep loopType="LIC" contract={contract} form={emptyModelForm()} onChange={() => {}} />);
-    expect((screen.getByLabelText('Grid (s)') as HTMLInputElement).placeholder).toBe('undeclared');
-    fireEvent.click(screen.getByRole('button', { name: 'Acquisition' }));
-    expect(screen.getByText(/Grid: the sample interval the source delivers\./)).toBeTruthy();
+    expect((screen.getByLabelText('Grid (s)') as HTMLInputElement).placeholder).toBe('—');
+    expect(screen.getByLabelText('Grid (s)').closest('label')!.getAttribute('title')).toBe('The sample interval the source delivers.');
+    expect(screen.queryByRole('button', { name: 'Acquisition' })).toBeNull();
   });
 });

@@ -3,6 +3,8 @@
 // Resend to analysis; then Where it is, How it is controlled, Signals, Ready for analysis, Analysis settings, Linked loops and
 // Changes, all in plain words. It reads its loop, its readiness once and the plant names (cached); a loop that does not exist
 // says so with "‹ All loops".
+// CHG-451 (owner review 21 Dec 2026): the tag and one line, one state pill; a Structure card; the Signals card's Device column
+// with Link device / Change / End link for an administrator; each card's Edit and each readiness fix open Edit loop on a tab.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -15,8 +17,31 @@ vi.mock('@oicl/openbridge-webcomponents-react/components/button/button', () => (
   ObcButton: (p: { children?: React.ReactNode; onClick?: () => void; disabled?: boolean; title?: string }) =>
     React.createElement('button', { onClick: p.onClick, disabled: p.disabled, title: p.title }, p.children),
 }));
-vi.mock('../../AddLoopWizard', () => ({ default: (p: { editLoop?: CpmLoop; startOn?: string }) => <div role="dialog" aria-label="Edit loop">editor of {p.editLoop?.loopId}{p.startOn ? ` on ${p.startOn}` : ''}</div> }));
+vi.mock('../../AddLoopWizard', () => ({ default: (p: { editLoop?: CpmLoop; startOn?: string; addStructure?: boolean }) => (
+  <div role="dialog" aria-label="Edit loop">editor of {p.editLoop?.loopId}{p.startOn ? ` on ${p.startOn}` : ''}{p.addStructure ? ' adding a structure' : ''}</div>) }));
+// CHG-451: the loop-types reads of the Structure and Signals cards
+const lt = vi.hoisted(() => ({
+  devices: new Map<string, unknown[]>(), suggestions: [] as unknown[], structures: [] as unknown[],
+  duty: { data: { loopId: 'FIC10401', kind: 'ALWAYS' }, isSuccess: true } as { data?: unknown; isSuccess: boolean },
+  createLink: vi.fn(),
+}));
+vi.mock('../../../../hooks/useLoopRelations', () => ({ useLoopDevices: () => ({ bySignal: lt.devices, links: [], isLoading: false, isError: false }) }));
+vi.mock('../../../../hooks/useLoopTypes', () => {
+  const q = (data: unknown) => ({ data, isLoading: false, isError: false, isSuccess: true });
+  const m = (fn?: (a: unknown) => void) => () => ({ mutate: (a: unknown) => fn?.(a), isPending: false });
+  return {
+    useLoopSuggestions: () => q(lt.suggestions), useStructures: () => q(lt.structures), useNormalMode: () => q({ loopId: 'FIC10401', normalMode: 'AUT' }),
+    useDeviceOptions: () => q([{ tagKey: 'FT401', tagName: 'FT401', deviceTypeCode: 'Flow transmitter' }]),
+    useCreateLink: m(a => lt.createLink(a)), useEndLink: m(),
+  };
+});
+vi.mock('../../../../hooks/useLoopTypeSettings', () => ({
+  useRequiredDuty: () => lt.duty, useSetRequiredDuty: () => ({ mutate: vi.fn(), isPending: false }),
+  useLoopClass: () => ({ data: { loopId: 'FIC10401', measurementKind: 'DIRECT', operationClass: 'CONTINUOUS' }, isSuccess: true }),
+  useSetLoopClass: () => ({ mutate: vi.fn(), isPending: false }),
+}));
 vi.mock('../RetireLoopDialog', () => ({
+  REASON_LIMIT: 500,
   RetireLoopDialog: (p: { mode: string; onDone: (r: unknown) => void }) => (
     <div role="dialog" aria-label={`${p.mode} dialog`}>
       <button onClick={() => p.onDone({ loopId: 'FIC10401', retired: p.mode === 'retire', changed: true, note: null })}>done</button>
@@ -78,8 +103,8 @@ const open = (url = '/cpm/registry/FIC10401?search=fic&page=2') => render(
     <Where />
   </MemoryRouter>,
 );
-const asUser = (permissions: string[]) => useAuthStore.setState({
-  user: { user_id: 'u', username: 'u', email: '', role: 'Engineer', is_active: true, permissions }, status: 'authenticated', accessToken: 't',
+const asUser = (permissions: string[], role = 'Engineer') => useAuthStore.setState({
+  user: { user_id: 'u', username: 'u', email: '', role, is_active: true, permissions }, status: 'authenticated', accessToken: 't',
 });
 const card = (name: string) => screen.getByRole('region', { name });
 /** label → value of a section's rows. */
@@ -90,6 +115,7 @@ const pageText = () => document.querySelector('.cpm-reg-detail-page')!.textConte
 beforeEach(() => {
   loopQuery = { data: base() }; readiness = { data: READY }; events = [];
   loopReads.mockReset(); readinessReads.mockReset(); listReads.mockReset(); republish.mockReset();
+  lt.devices = new Map(); lt.suggestions = []; lt.structures = []; lt.duty = { data: { loopId: 'FIC10401', kind: 'ALWAYS' }, isSuccess: true }; lt.createLink.mockReset();
   asUser(['cpm.manage', 'cpm.config.read']);
 });
 afterEach(cleanup);
@@ -109,22 +135,31 @@ describe('LoopDetailPage header', () => {
     expect(where()).toBe('/cpm/registry/FIC10401');
   });
 
-  it('goes back to the list it came from, and names the loop by its tag, its description and its state', () => {
+  it('opens Edit loop on any tab from ?edit=<tab>, and ignores an unknown tab', () => {
+    open('/cpm/registry/FIC10401?edit=structure');
+    expect(screen.getByRole('dialog', { name: 'Edit loop' }).textContent).toBe('editor of FIC10401 on structure');
+    cleanup();
+    open('/cpm/registry/FIC10401?edit=nope');
+    expect(screen.queryByRole('dialog', { name: 'Edit loop' })).toBeNull();
+  });
+
+  it('goes back to the list it came from, and names the loop by its tag, one line and one state', () => {
     open();
     expect(screen.getByRole('link', { name: 'All loops' }).getAttribute('href')).toBe('/cpm/registry?search=fic&page=2');
     expect(screen.getByRole('link', { name: 'All loops' }).textContent).toBe('‹ All loops');
-    expect(screen.getByText('Set up · Loop Registry')).toBeTruthy();
+    expect(screen.queryByText('Set up · Loop Registry')).toBeNull();
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('FIC10401');
-    expect(screen.getByText('Flow controller · FCS0101')).toBeTruthy();
+    expect(screen.getAllByText('Flow controller · FCS0101')).toHaveLength(1);
+    expect(pageText().match(/FCS0101/g)).toHaveLength(1);
     const pills = [...document.querySelectorAll('.cpm-reg-detail-head__pills .cpm-pill')].map(p => p.textContent);
-    expect(pills).toEqual(['Monitoring on', '!2 items to set']);
+    expect(pills).toEqual(['Monitoring on']);
   });
 
-  it('offers Edit loop as the one primary, Retire loop and Resend to analysis with its ?', () => {
+  it('offers Edit loop as the one primary, Retire loop and Resend to analysis, with no ? on the page', () => {
     open();
     for (const name of ['Edit loop', 'Retire loop', 'Resend to analysis']) expect(screen.getByRole('button', { name })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'About resending' }));
-    expect(screen.getByText('Sends this loop’s settings to the analysis again, after a change.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Resend to analysis' }).title).toBe('Sends this loop’s settings to the analysis again, after a change.');
+    expect(document.querySelectorAll('.ui-toggletip__button')).toHaveLength(0);
   });
 
   it('reads its loop and its readiness once, and not the whole registry list', () => {
@@ -139,48 +174,77 @@ describe('LoopDetailPage sections', () => {
   it('lays the cards out in the approved order', () => {
     open();
     expect([...document.querySelectorAll('.cpm-reg-detail section h2')].map(h => h.textContent)).toEqual([
-      'Where it is', 'How it is controlled', 'Signals', 'Ready for analysis', 'Analysis settings', 'Linked loops', 'Changes',
+      'Where it is', 'How it is controlled', 'Structure', 'Signals', 'Ready for analysis', 'Analysis settings', 'Linked loops', 'Changes',
     ]);
   });
 
-  it('says where the loop is by the plant model names, with its control station and time zone', () => {
+  it('says where the loop is by the plant model names and its time zone (the control station is in the head)', () => {
     open();
     expect(facts('Where it is')).toEqual({
-      Plant: 'HDPE Plant', Area: 'Section 600', Unit: '6002 · Pellet Homogenization II Silo 4 & 5', 'Control station': 'FCS0101', 'Times shown in': 'UTC',
+      Plant: 'HDPE Plant', Area: 'Section 600', Unit: '6002 · Pellet Homogenization II Silo 4 & 5', 'Times shown in': 'UTC',
     });
   });
 
-  it('leaves the control station out when the description names none', () => {
-    loopQuery = { data: base({ displayName: 'Reactor feed flow' }) };
-    open();
-    expect(facts('Where it is')['Control station']).toBeUndefined();
-  });
-
-  it('says how the loop is controlled in the editor’s words, and where that came from', () => {
+  it('says how the loop is controlled in the editor’s words, without the old control structure or a note', () => {
     open();
     expect(facts('How it is controlled')).toEqual({
-      'Loop type': 'Flow', 'Final element': 'Control valve', 'Control structure': 'Single loop', 'Control goal': 'Tight control',
+      Type: 'Flow', 'Final element': 'Control valve', 'Control goal': 'Tight control',
       'Process behaviour': 'Fast, settles on its own', Criticality: 'Medium',
     });
-    expect(within(card('How it is controlled')).getByText('Set from the loop type. Change it in Edit loop.')).toBeTruthy();
+    expect(card('How it is controlled').querySelector('.cpm-reg-note')).toBeNull();
     cleanup();
     loopQuery = { data: base({ model: { ...MODEL, objectiveType: 'AVERAGING', classificationSource: 'EXPLICIT' } as CpmLoop['model'] }) };
     open();
     expect(facts('How it is controlled')['Control goal']).toBe('Averaging (smooth changes)');
-    expect(within(card('How it is controlled')).getByText('Set by a person.')).toBeTruthy();
   });
 
-  it('lists each signal with its source tag, unit, range and whether data arrives', () => {
+  it('opens Edit loop on each card’s tab from its Edit', () => {
+    const tabs: Array<[string, string]> = [['Where it is', 'identity'], ['How it is controlled', 'classification'], ['Structure', 'structure'],
+      ['Signals', 'signals'], ['Analysis settings', 'classification']];
+    for (const [name, tab] of tabs) {
+      open();
+      fireEvent.click(within(card(name)).getByRole('button', { name: 'Edit' }));
+      expect(screen.getByRole('dialog', { name: 'Edit loop' }).textContent).toBe(`editor of FIC10401 on ${tab}`);
+      cleanup();
+    }
+    asUser(['analytics.view']);
+    open();
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+  });
+
+  it('shows the loop’s real structures linked to their pages, the normal mode, Normal mode required and Loop class', () => {
+    lt.structures = [{ structureId: 's1', kind: 'CASCADE', status: 'PROPOSED', validFrom: '2026-12-01T00:00:00Z', members: [{ loopId: 'FIC10401', role: 'SLAVE' }, { loopId: 'TIC2', role: 'MASTER' }] }];
+    open();
+    const sect = card('Structure');
+    expect(within(sect).getByRole('link', { name: 'Cascade' }).getAttribute('href')).toBe('/cpm/registry/structures/s1?search=fic&page=2');
+    expect(within(sect).getByRole('link', { name: 'TIC2' }).getAttribute('href')).toBe('/cpm/registry/TIC2?search=fic&page=2');
+    expect(within(sect).getByText('Waiting for confirmation')).toBeTruthy();
+    expect(facts('Structure')).toMatchObject({ 'Normal mode': 'Automatic', 'Normal mode required': 'AlwaysChange', 'Loop class': expect.stringMatching(/Change$/) });
+    fireEvent.click(within(sect).getAllByRole('button', { name: 'Change' })[0]);
+    expect(screen.getByRole('dialog', { name: 'Normal mode required' })).toBeTruthy();
+    fireEvent.click(within(sect).getByRole('button', { name: '+ Add structure' }));
+    expect(screen.getByRole('dialog', { name: 'Edit loop' }).textContent).toBe('editor of FIC10401 on structure adding a structure');
+  });
+
+  it('says Single loop when the loop has no structure, and leaves out a duty that cannot be read', () => {
+    lt.duty = { isSuccess: false };
+    open();
+    expect(within(card('Structure')).getByText('Single loop')).toBeTruthy();
+    expect(facts('Structure')['Normal mode required']).toBeUndefined();
+  });
+
+  it('lists each signal with its DCS tag, range with the unit, whether data arrives and its device', () => {
     loopQuery = { data: base({ sourceTags: { PV: '10-FIC-401.PV' } }) };
     open();
     const rows = [...card('Signals').querySelectorAll('tbody tr')].map(tr => [...tr.querySelectorAll('td')].map(td => td.textContent));
     expect(rows).toEqual([
-      ['PVProcess value', '10-FIC-401.PV', 'kg/h', '0 – 2,500', 'Receiving data'],
-      ['SPSetpoint', 'FIC10401.SP', 'kg/h', '0 – 2,500', 'Receiving data'],
-      ['OPController output', 'FIC10401.OP', '%', '0 – 100', 'Receiving data'],
-      ['ModeAuto, manual or cascade', 'FIC10401.MODE', '—', '—', 'Receiving data'],
-      ['VPValve position', 'Not connected', '—', '—', '!Expected'],
+      ['PVProcess value', '10-FIC-401.PV', '0 – 2,500 kg/h', 'Receiving data', 'No device'],
+      ['SPSetpoint', 'FIC10401.SP', '0 – 2,500 kg/h', 'Receiving data', '—'],
+      ['OPController output', 'FIC10401.OP', '0 – 100 %', 'Receiving data', 'No device'],
+      ['ModeAuto, manual or cascade', 'FIC10401.MODE', '—', 'Receiving data', '—'],
+      ['VPValve position', 'Not connected', '—', '!Expected', '—'],
     ]);
+    expect(within(card('Signals')).queryByRole('button', { name: 'Link device' })).toBeNull();
     expect([...card('Signals').querySelectorAll('.cpm-reg-swatch')].map(s => s.getAttribute('data-pen'))).toEqual(['pv', 'sp', 'op', 'mode', 'vp']);
   });
 
@@ -194,23 +258,25 @@ describe('LoopDetailPage sections', () => {
     expect(within(card('Signals')).getByText('FIC10401.PV')).toBeTruthy();
   });
 
-  it('lists what is ready and what is missing with why, from the shared rule, never a system-wide condition', () => {
+  it('lists what is ready and what is missing, each fix a link to its Edit loop tab, why on hover, never a system-wide condition', () => {
     open();
     const sect = card('Ready for analysis');
     expect(within(sect).getByText('2 items to set')).toBeTruthy();
-    const items = [...sect.querySelectorAll('li')].map(li => li.textContent);
-    expect(items).toEqual([
+    const items = [...sect.querySelectorAll('li')];
+    expect(items.map(li => li.textContent)).toEqual([
       '✓Done: Process value, setpoint, output and mode connected', '✓Done: Units and ranges set',
-      '!To set: Valve position not connectedThe valve checks (sticking, wear) need it. Connect it in Edit loop, or mark the valve position as not fitted.',
-      '!To set: No linked loopsLink its interacting loops in the plant model and use Resend to analysis, or set Interacting loops to Not applicable in Edit loop.',
+      '!To set: Valve position not connectedConnect', '!To set: No linked loopsSet interacting loops',
     ]);
-    expect(pageText()).not.toMatch(/Flink|jobs|Pipeline Health/);
+    expect(items[2].getAttribute('title')).toBe('The valve checks (sticking, wear) need it. Connect it in Edit loop, or mark the valve position as not fitted.');
+    expect(pageText()).not.toMatch(/Flink|jobs|Pipeline Health|in Edit loop/);
+    fireEvent.click(within(sect).getByRole('button', { name: 'Connect' }));
+    expect(screen.getByRole('dialog', { name: 'Edit loop' }).textContent).toBe('editor of FIC10401 on signals');
   });
 
   it('shows the analysis settings, Gate Configuration as a link for those who may read it', () => {
     open();
     expect(facts('Analysis settings')).toEqual({
-      'Assessment settings': 'Standard Gate Configuration ↗', 'Step tests': 'Not allowed', 'Data arrives': 'At regular intervals', Monitoring: 'On',
+      'Assessment settings': 'Standard Gate Configuration ↗', 'Step tests': 'Not allowed', 'Data arrives': 'At regular intervals',
     });
     expect(within(card('Analysis settings')).getByRole('link', { name: 'Gate Configuration ↗' }).getAttribute('href')).toBe('/cpm/config/loops/FIC10401');
     cleanup();
@@ -231,11 +297,11 @@ describe('LoopDetailPage sections', () => {
 
   it('says what to do when there are no linked loops, and nothing is expected of a stand-alone loop', () => {
     open();
-    expect(within(card('Linked loops')).getByText('No linked loops yet: link them in the plant model, then use Resend to analysis.')).toBeTruthy();
+    expect(within(card('Linked loops')).getByText('None')).toBeTruthy();
     cleanup();
     loopQuery = { data: base({ engineering: { ...base().engineering, peerApplicability: 'NOT_APPLICABLE' } }) };
     open();
-    expect(within(card('Linked loops')).getByText('A stand-alone loop: no linked loops are expected.')).toBeTruthy();
+    expect(within(card('Linked loops')).getByText('Stand-alone')).toBeTruthy();
   });
 
   it('dates the changes in the app’s day style, and leaves the card out when the server sends no dates', () => {
@@ -256,17 +322,18 @@ describe('LoopDetailPage states', () => {
     expect([...document.querySelectorAll('.cpm-reg-detail-head__pills .cpm-pill')].map(p => p.textContent)).toEqual(['⊘Retired']);
     expect(screen.getByRole('button', { name: 'Restore loop' })).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Edit loop' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText('Restore the loop first')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit loop' }).title).toBe('Restore the loop first');
     expect(facts('Changes')['Open episode']).toBe('Oscillation, open since 1 Nov 2026');
-    expect(facts('Analysis settings').Monitoring).toBe('Off');
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
   });
 
-  it('a loop that is not monitored: Monitoring off, and the checklist says how to turn it on', () => {
+  it('a loop that is not monitored: Monitoring off once, and the checklist’s Turn on opens Classification', () => {
     loopQuery = { data: base({ monitoringEnabled: false }) };
     open();
     expect(screen.getByText('Monitoring off', { selector: '.cpm-reg-detail-head__pills *' })).toBeTruthy();
-    expect(within(card('Ready for analysis')).getByText('The analysis skips this loop while monitoring is off. Turn it on in Edit loop.')).toBeTruthy();
-    expect(facts('Analysis settings').Monitoring).toBe('Off');
+    expect(facts('Analysis settings').Monitoring).toBeUndefined();
+    fireEvent.click(within(card('Ready for analysis')).getByRole('button', { name: 'Turn on' }));
+    expect(screen.getByRole('dialog', { name: 'Edit loop' }).textContent).toBe('editor of FIC10401 on classification');
   });
 
   it('a loop that does not exist says so plainly, with ‹ All loops', () => {
@@ -282,8 +349,6 @@ describe('LoopDetailPage states', () => {
     loopQuery = { data: base({ links: [{ toLoopId: 'FIC10402', relType: 'CASCADE_SECONDARY', origin: 'asset_graph' }] }) };
     readiness = { data: { checks: [...READY.checks!, { id: 'binding_provenance', label: 'Signal bindings resolve via asset-model', ok: false, message: 'Resolved by path fallback: pv' }] } };
     open();
-    fireEvent.click(screen.getByRole('button', { name: 'About resending' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Signals' }));
     const text = pageText();
     expect(text).not.toMatch(/[A-Za-z0-9]_[A-Za-z0-9]|G13|G14|FAST_SELF_REG|OP_TO_VALVE|PRESET|\w+\/\w+\/\w|default|asset-graph/);   // a path has two slashes (kg/h is a unit)
     expect(text.match(/FIC10401(?!\.)/g)).toHaveLength(1);   // the title; the source tags name their signal
@@ -330,8 +395,55 @@ describe('LoopDetailPage actions', () => {
   it('keeps every action, disabled with its reason, without cpm.manage', () => {
     asUser([]);
     open();
-    for (const name of ['Edit loop', 'Retire loop', 'Resend to analysis']) expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getAllByText('Needs the cpm.manage permission').length).toBe(3);
+    for (const name of ['Edit loop', 'Retire loop', 'Resend to analysis']) {
+      const b = screen.getByRole('button', { name }) as HTMLButtonElement;
+      expect(b.disabled).toBe(true);
+      expect(b.title).toBe('Needs the cpm.manage permission');
+    }
     expect(where()).toBe('/cpm/registry/FIC10401?search=fic&page=2');
+  });
+});
+
+describe('LoopDetailPage devices (CHG-451)', () => {
+  const admin = () => asUser(['cpm.manage', 'cpm.config.read'], 'Admin');
+
+  it('shows the suggested device, and an administrator links it in a centred dialog', () => {
+    admin();
+    lt.suggestions = [{ signalRole: 'PV', kind: 'PRIMARY', tagKey: 'FT401', tagName: 'FT401', deviceTypeCode: 'Flow transmitter', twinValve: false, reason: '' }];
+    open();
+    const pv = card('Signals').querySelector('tbody tr')!;
+    expect(pv.textContent).toContain('Suggested: FT401');
+    fireEvent.click(within(pv as HTMLElement).getByRole('button', { name: 'Link device' }));
+    const dialog = screen.getByRole('dialog', { name: 'Link device' });
+    expect((within(dialog).getByRole('combobox', { name: 'Device' }) as HTMLSelectElement).value).toBe('FT401');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(lt.createLink).toHaveBeenCalledWith(expect.objectContaining({ loopId: 'FIC10401', req: expect.objectContaining({ signalRole: 'PV', tagName: 'FT401', kind: 'PRIMARY', fromSuggestion: true }) }));
+  });
+
+  it('shows a linked device with Change and End link for an administrator', () => {
+    admin();
+    lt.devices = new Map([['PV', [{ link: { linkId: 'l1', loopId: 'FIC10401', signalRole: 'PV', tagKey: 'FT401', linkKind: 'PRIMARY', validFrom: '2026-12-01T00:00:00Z' }, device: { tagName: 'FT401' }, health: null }]]]);
+    open();
+    const pv = card('Signals').querySelector('tbody tr') as HTMLElement;
+    expect(within(pv).getByRole('link', { name: 'FT401' }).getAttribute('href')).toBe('/cpm/registry/instruments/FT401');
+    fireEvent.click(within(pv).getByRole('button', { name: 'End link' }));
+    expect(screen.getByRole('dialog', { name: 'End link' })).toBeTruthy();
+    expect(within(pv).getByRole('button', { name: 'Change' })).toBeTruthy();
+  });
+
+  it('opens Link device from ?link=PV once, ?link=VP on the output when no VP is connected, and drops the request', () => {
+    admin();
+    open('/cpm/registry/FIC10401?link=PV');
+    expect(screen.getByRole('dialog', { name: 'Link device' }).textContent).toContain('FIC10401 · PV');
+    expect(where()).toBe('/cpm/registry/FIC10401');
+    cleanup();
+    open('/cpm/registry/FIC10401?link=VP');
+    expect(screen.getByRole('dialog', { name: 'Link device' }).textContent).toContain('FIC10401 · OP');
+  });
+
+  it('does not open Link device from ?link= for someone who is not an administrator', () => {
+    open('/cpm/registry/FIC10401?link=PV');
+    expect(screen.queryByRole('dialog', { name: 'Link device' })).toBeNull();
+    expect(where()).toBe('/cpm/registry/FIC10401');
   });
 });

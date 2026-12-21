@@ -4,6 +4,7 @@
  * monitoring could be turned on only by a bulk import of the same tag; the readiness advice "Re-activate with
  * enableMonitoring=true" is now done here. Then the loop model and the acquisition (ClassificationStep). The ranges moved to
  * the Signals tab, beside the paths they scale.
+ * CHG-451 (owner review 21 Dec 2026): monitoring said once, by its "Monitored" box (the "Monitoring" label above it went).
  */
 import React, { useId } from 'react';
 import type { CpmRegistryContract } from '../../../../api/cpmApi';
@@ -30,8 +31,7 @@ export const ClassificationTab: React.FC<{
           <Field id={`${id}-prof`} label="Gate profile">
             <input id={`${id}-prof`} className="cpm-input" value={form.thresholdProfileId} onChange={set('thresholdProfileId')} placeholder="default" />
           </Field>
-          <div className="cpm-field cpm-reg-field">
-            <span className="ui-field__label">Monitoring</span>
+          <div className="cpm-field cpm-reg-field cpm-reg-field--check">
             <label className="cpm-check cpm-reg-check">
               <input type="checkbox" checked={form.enableMonitoring} onChange={e => onForm(f => ({ ...f, enableMonitoring: e.target.checked }))} />
               <span>Monitored</span>

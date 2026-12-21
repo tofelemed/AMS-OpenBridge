@@ -1,12 +1,17 @@
 /**
  * CHG-201: the Loop detail page's card. A panel (the redesigned pages' panel: 12 px radius, 20 px padding, the quiet border) with
- * its 18 px title, an optional ? beside it and an optional pill at the head's end; `Fact` rows are even label / value pairs, the
- * value left-aligned as the approved mockup draws them.
+ * its 18 px title and an optional pill or action at the head's end; `Fact` rows are even label / value pairs, the value
+ * left-aligned as the approved mockup draws them.
+ * CHG-451 (owner review 21 Dec 2026): the card's "?" went; `EditButton` is the small Edit at a card's head that opens Edit loop
+ * on that card's tab.
  */
 import React, { useId } from 'react';
+import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
+import './detail.css';
 
 export const Section: React.FC<{
   title: string;
+  /** A ? beside the title (other pages' cards; the loop page has none). */
   help?: React.ReactNode;
   end?: React.ReactNode;
   wide?: boolean;
@@ -24,6 +29,11 @@ export const Section: React.FC<{
     </section>
   );
 };
+
+/** A card's Edit: opens Edit loop on that card's tab. */
+export const EditButton: React.FC<{ onClick: () => void }> = ({ onClick }) => (
+  <ObcButton variant="flat" onClick={onClick}>Edit</ObcButton>
+);
 
 /** One label / value row. */
 export const Fact: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (

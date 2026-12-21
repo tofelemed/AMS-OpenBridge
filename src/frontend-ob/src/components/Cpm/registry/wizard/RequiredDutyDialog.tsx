@@ -4,12 +4,13 @@
  * CHG-435 (loop types R02 SME fixes, D10 / M5): Normal mode required, the centred dialog behind the loop form's Change. When the
  * loop must be in its normal mode: Not set, Always, or Always except in approved modes (chosen as boxes, at least one). Saved at
  * once (cplm-api PUT required-duty, cpm.manage), like a structure's Change in the same tab; a refusal stays in the dialog. The
- * layout is the registry dialogs': the field grid, the label with its ?, Cancel then the primary button.
+ * layout is the registry dialogs': the field grid, Cancel then the primary button.
+ * CHG-451 (owner review 21 Dec 2026): opened from the loop page's Structure card; the two "?" went (their words are the
+ * fields' hover text).
  */
 import React, { useId, useState } from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import { Dialog } from '../../../../ui/Dialog';
-import { Toggletip } from '../../../../ui/Toggletip';
 import { DUTY_MODES, type RequiredDuty } from '../../../../api/cpm/looptypeSettings';
 import { useSetRequiredDuty } from '../../../../hooks/useLoopTypeSettings';
 import { reasonOf } from '../../ActionReceipt';
@@ -50,22 +51,16 @@ export const RequiredDutyDialog: React.FC<{
       )}>
       <div className="cpm-reg-form-grid cpm-reg-form-grid--two">
         <div className="cpm-field cpm-reg-field">
-          <span className="cpm-title-row">
-            <label className="ui-field__label" htmlFor={`${id}-kind`}>Required</label>
-            <Toggletip variant="how-to" label="Required"><p>{DUTY_HELP}</p></Toggletip>
-          </span>
-          <select id={`${id}-kind`} className="cpm-select" value={draft.kind}
+          <label className="ui-field__label" htmlFor={`${id}-kind`}>Required</label>
+          <select id={`${id}-kind`} className="cpm-select" value={draft.kind} title={DUTY_HELP}
             onChange={e => setDraft(d => ({ ...d, kind: e.target.value as DutyDraft['kind'] }))}>
             {DUTY_CHOICES.map(([v, t]) => <option key={v || 'none'} value={v}>{t}</option>)}
           </select>
         </div>
       </div>
       {draft.kind === 'EXCEPT_MODES' && (
-        <fieldset className="cpm-field lt-fieldset">
-          <legend className="cpm-title-row">
-            <span className="ui-field__label">Approved modes</span>
-            <Toggletip variant="how-to" label="Approved modes"><p>Time in these modes is not counted against the loop, for example an approved start-up in Automatic.</p></Toggletip>
-          </legend>
+        <fieldset className="cpm-field lt-fieldset" title="Time in these modes is not counted against the loop, for example an approved start-up in Automatic.">
+          <legend className="ui-field__label">Approved modes</legend>
           <div className="cpm-reg-form-grid">
             {DUTY_MODES.map(m => (
               <label key={m} className="cpm-check cpm-reg-check">

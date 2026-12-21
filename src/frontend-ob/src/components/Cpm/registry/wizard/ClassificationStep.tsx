@@ -13,11 +13,11 @@
  * type" / "Set by a person", never green (owner Q3). The values sent are the registry's codes, as before.
  * CHG-323 (loop types, owner decision 1, 18 Dec 2026): the "Control structure" field (the loop model's topology) is replaced by
  * the form's Structure tab. Its stored value is kept as it is and sent back unchanged with every save (the engine's loop
- * profile carries it, so it must not change silently); the Structure tab shows it read-only as the earlier setting.
+ * profile carries it, so it must not change silently).
+ * CHG-451 (owner review 21 Dec 2026): parts "Model" and "Acquisition" without their "?"; an undeclared number reads "—".
  */
 import React from 'react';
 import { TonePill } from '../../shared';
-import { Toggletip } from '../../../../ui/Toggletip';
 import type { CpmLoopModel, CpmRegistryContract } from '../../../../api/cpmApi';
 import { acquisitionWord, MODEL_FIELDS, modelWord, type ModelDim } from '../loopWords';
 import { Grid, Part } from './editorParts';
@@ -37,10 +37,10 @@ const DIMENSIONS: Array<{ key: keyof ModelForm & ModelDim; label: string; list: 
 ];
 
 const NUMBERS: Array<{ key: 'gridSeconds' | 'sourceFilterS' | 'tsQuantMs' | 'declaredScanS'; label: string; hint: string }> = [
-  { key: 'gridSeconds', label: 'Grid (s)', hint: 'Grid: the sample interval the source delivers.' },
-  { key: 'sourceFilterS', label: 'Source filter (s)', hint: 'Source filter: time constant of any filter before the tag.' },
-  { key: 'tsQuantMs', label: 'Timestamp quantisation (ms)', hint: 'Timestamp quantisation: timestamp resolution at the source.' },
-  { key: 'declaredScanS', label: 'Declared scan (s)', hint: 'Declared scan: the controller scan.' },
+  { key: 'gridSeconds', label: 'Grid (s)', hint: 'The sample interval the source delivers.' },
+  { key: 'sourceFilterS', label: 'Source filter (s)', hint: 'Time constant of any filter before the tag.' },
+  { key: 'tsQuantMs', label: 'Timestamp quantisation (ms)', hint: 'Timestamp resolution at the source.' },
+  { key: 'declaredScanS', label: 'Declared scan (s)', hint: 'The controller scan.' },
 ];
 
 const num = (t: string): number | null | undefined => { const s = t.trim(); if (s === '') return undefined; const n = Number(s); return Number.isFinite(n) ? n : null; };
@@ -68,13 +68,8 @@ export const ClassificationStep: React.FC<{ loopType: string; contract: CpmRegis
   const explicit = isExplicit(form);
   return (
     <>
-      <Part title="Loop model"
-        end={explicit ? <TonePill tone="muted" glyph="✓">Set by a person</TonePill> : <TonePill tone="muted" glyph="◌">Set from the loop type</TonePill>}
-        help={(
-          <Toggletip variant="how-to" label="Loop model">
-            <p>The tag type only suggests a model. Explicit values override the preset and are never overwritten by a later preset; leave a field blank to take the preset.</p>
-          </Toggletip>
-        )}>
+      <Part title="Model"
+        end={explicit ? <TonePill tone="muted" glyph="✓">Set by a person</TonePill> : <TonePill tone="muted" glyph="◌">Set from the loop type</TonePill>}>
         <Grid>
           {DIMENSIONS.map(d => (
             <label key={d.key} className="cpm-field cpm-reg-field">
@@ -87,13 +82,7 @@ export const ClassificationStep: React.FC<{ loopType: string; contract: CpmRegis
           ))}
         </Grid>
       </Part>
-      <Part title="Acquisition"
-        help={(
-          <Toggletip variant="how-to" label="Acquisition">
-            <p>What the source delivers bounds what a method can claim: a grid too coarse for the fastest period makes G5/G6/G12 LIMITED (bandwidth), and an RBE source's held values are holds, not process values.</p>
-            {NUMBERS.map(n => <p key={n.key}>{n.hint}</p>)}
-          </Toggletip>
-        )}>
+      <Part title="Acquisition">
         <Grid>
           <label className="cpm-field cpm-reg-field">
             <span className="ui-field__label">Data arrives</span>
@@ -103,13 +92,13 @@ export const ClassificationStep: React.FC<{ loopType: string; contract: CpmRegis
             </select>
           </label>
           {NUMBERS.map(n => (
-            <label key={n.key} className="cpm-field cpm-reg-field">
+            <label key={n.key} className="cpm-field cpm-reg-field" title={n.hint}>
               <span className="ui-field__label">{n.label}</span>
-              <input className={`cpm-input${num(form[n.key]) === null ? ' cpm-input--error' : ''}`} aria-label={n.label} value={form[n.key]} onChange={set(n.key)} inputMode="decimal" placeholder="undeclared" />
+              <input className={`cpm-input${num(form[n.key]) === null ? ' cpm-input--error' : ''}`} aria-label={n.label} value={form[n.key]} onChange={set(n.key)} inputMode="decimal" placeholder="—" />
             </label>
           ))}
         </Grid>
-        {badNumber && <span className="cpm-field__error">Acquisition values must be numbers (blank = undeclared).</span>}
+        {badNumber && <span className="cpm-field__error">Acquisition values must be numbers, or blank.</span>}
       </Part>
     </>
   );

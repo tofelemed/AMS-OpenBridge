@@ -5,6 +5,9 @@
  * (loopWords), where they came from in one muted line. Analysis settings: the assessment settings ("Standard", else the name a
  * person gave them) with Gate Configuration ↗, step tests, how data arrives, monitoring. Changes: added and last changed in the
  * app's day style (owner Q5: no time format change), and a retired loop's open episode (UI-131); left out when there is none.
+ * CHG-451 (owner review 21 Dec 2026): the control station is said once, in the head; the old "Control structure" (the loop
+ * model's topology) and the where-it-came-from line went (the Structure card shows the real structures); monitoring is said
+ * once, in the head's pill. Each card's Edit opens Edit loop on its tab.
  */
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -12,54 +15,51 @@ import type { CpmEventFrame, CpmLoop } from '../../../../api/cpmApi';
 import { dayStamp } from '../../../Administration/adminTime';
 import { configHref } from '../../cpaHref';
 import { codeLabel } from '../../vocabulary';
-import { controlStation, type Place } from '../loopFacts';
+import type { Place } from '../loopFacts';
 import {
-  acquisitionWord, classificationNote, criticalityWord, loopTypeWord, MODEL_FIELDS, modelWord, profileWord, type ModelDim,
+  acquisitionWord, criticalityWord, loopTypeWord, MODEL_FIELDS, modelWord, profileWord, type ModelDim,
 } from '../loopWords';
-import { Fact, Note, Section } from './Section';
+import { EditButton, Fact, Section } from './Section';
 
 const DASH = '—';
 
-export const WhereSection: React.FC<{ loop: CpmLoop; place: Place }> = ({ loop, place }) => {
-  const station = controlStation(loop);
-  return (
-    <Section title="Where it is">
-      <Fact label="Plant">{place.plant ?? DASH}</Fact>
-      <Fact label="Area">{place.area ?? DASH}</Fact>
-      <Fact label="Unit">{place.unit ?? DASH}</Fact>
-      {station && <Fact label="Control station">{station}</Fact>}
-      <Fact label="Times shown in">{loop.timezone?.trim() || 'UTC'}</Fact>
-    </Section>
-  );
-};
+type OnEdit = (() => void) | undefined;
+const edit = (onEdit: OnEdit) => onEdit && <EditButton onClick={onEdit} />;
 
-const DIMENSIONS: ModelDim[] = ['commandPath', 'topology', 'objectiveType', 'dynamicClass'];
+export const WhereSection: React.FC<{ loop: CpmLoop; place: Place; onEdit?: () => void }> = ({ loop, place, onEdit }) => (
+  <Section title="Where it is" end={edit(onEdit)}>
+    <Fact label="Plant">{place.plant ?? DASH}</Fact>
+    <Fact label="Area">{place.area ?? DASH}</Fact>
+    <Fact label="Unit">{place.unit ?? DASH}</Fact>
+    <Fact label="Times shown in">{loop.timezone?.trim() || 'UTC'}</Fact>
+  </Section>
+);
 
-export const ControlSection: React.FC<{ loop: CpmLoop }> = ({ loop }) => {
+const DIMENSIONS: ModelDim[] = ['commandPath', 'objectiveType', 'dynamicClass'];
+
+export const ControlSection: React.FC<{ loop: CpmLoop; onEdit?: () => void }> = ({ loop, onEdit }) => {
   const m = loop.model;
   const type = loopTypeWord(loop.loopType);
   // The service is the loop type's own unless a person declared another.
   const service = m?.serviceFamily && m.classificationSource?.toUpperCase() === 'EXPLICIT' ? modelWord('serviceFamily', m.serviceFamily) : null;
   return (
-    <Section title="How it is controlled">
-      <Fact label="Loop type">{type}</Fact>
+    <Section title="How it is controlled" end={edit(onEdit)}>
+      <Fact label="Type">{type}</Fact>
       {service && service !== type && <Fact label={MODEL_FIELDS.serviceFamily}>{service}</Fact>}
       {m && DIMENSIONS.map(d => <Fact key={d} label={MODEL_FIELDS[d]}>{modelWord(d, m[d])}</Fact>)}
       <Fact label="Criticality">{criticalityWord(loop.criticality)}</Fact>
-      {m && <Note>{classificationNote(m.classificationSource)}</Note>}
     </Section>
   );
 };
 
-export const AnalysisSection: React.FC<{ loop: CpmLoop; canReadConfig: boolean }> = ({ loop, canReadConfig }) => (
-  <Section title="Analysis settings">
+export const AnalysisSection: React.FC<{ loop: CpmLoop; canReadConfig: boolean; onEdit?: () => void }> = ({ loop, canReadConfig, onEdit }) => (
+  <Section title="Analysis settings" end={edit(onEdit)}>
     <Fact label="Assessment settings">
       {profileWord(loop.thresholdProfileId)}
       {canReadConfig && <>{' '}<Link className="cpm-link cpm-reg-kv__link" to={configHref({ loop: loop.loopId })}>Gate Configuration ↗</Link></>}
     </Fact>
     <Fact label="Step tests">{loop.stepTestApproved ? 'Allowed' : 'Not allowed'}</Fact>
     <Fact label="Data arrives">{acquisitionWord(loop.model?.acquisition?.mode)}</Fact>
-    <Fact label="Monitoring">{loop.isActive && loop.monitoringEnabled ? 'On' : 'Off'}</Fact>
   </Section>
 );
 

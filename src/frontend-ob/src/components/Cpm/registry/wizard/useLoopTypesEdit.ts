@@ -5,16 +5,17 @@
  * the line after saving: an Engineer's cascade "Sent for confirmation", an Administrator's "Saved" and confirmed.
  * CHG-381 (loop types Phase 6B round 2b): any kind; an Administrator's ratio, split range, override or feedforward is confirmed on
  * save only when it is ready (the draft's readiness), otherwise it is saved to wait and the review says so.
+ * CHG-451 (owner review 21 Dec 2026): devices are linked on the loop page, so they left the form and its review; `startDraft`
+ * starts a new structure at once (the loop page's "+ Add structure").
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { NormalMode, StructureResult } from '../../../../api/cpm/structures';
 import { useCreateStructure, useNormalMode, useSetNormalMode, useStructures } from '../../../../hooks/useLoopTypes';
 import { reasonOf } from '../../ActionReceipt';
 import { fmtDay } from '../looptypes/ltTime';
-import { draftProblem, membersOf, requestOf, rolesOf, type StructureDraft } from '../structures/structureDraft';
+import { draftProblem, emptyDraft, membersOf, requestOf, rolesOf, type StructureDraft } from '../structures/structureDraft';
 import { useDraftReadinessOf } from '../structures/useDraftReadinessOf';
 import { kindWord, membershipsByLoop, normalModeWord, roleInLine } from '../structures/structureWords';
-import type { InstrumentRole } from './InstrumentField';
 
 export interface ReviewExtra { key: string; label: string; before: string; after: string; effect: string }
 
@@ -27,15 +28,14 @@ export function draftWords(d: StructureDraft): string {
   return `${kindWord(d.kind)} ${role}${others.length ? ` with ${others.join(', ')}` : ''}`;
 }
 
-export function useLoopTypesEdit(editLoopId: string | undefined, elevated: boolean) {
+export function useLoopTypesEdit(editLoopId: string | undefined, elevated: boolean, startDraft = false) {
   const stored = useNormalMode(editLoopId);
   const setMode = useSetNormalMode();
   const create = useCreateStructure();
   const structures = useStructures().data;
   const single = useMemo(() => !editLoopId || !membershipsByLoop(structures ?? []).has(editLoopId.toUpperCase()), [structures, editLoopId]);
   const [normalMode, setNormalMode] = useState<string | null>(null);
-  const [draft, setDraft] = useState<StructureDraft | null>(null);
-  const [linked, setLinked] = useState<Array<{ role: InstrumentRole; tag: string; day: string }>>([]);
+  const [draft, setDraft] = useState<StructureDraft | null>(() => (startDraft && editLoopId ? emptyDraft(editLoopId) : null));
   const [after, setAfter] = useState<{ result: StructureResult | null; problems: string[] } | null>(null);
   const storedMode = stored.data?.normalMode ?? '';
   // The stored mode fills the field once it is read, unless the person already chose one.
@@ -58,7 +58,6 @@ export function useLoopTypesEdit(editLoopId: string | undefined, elevated: boole
         : elevated && !known ? 'Confirmed on save when it is ready'
           : elevated ? 'Saved to wait: not ready to confirm' : 'Waits for a second person to confirm',
     }] : []),
-    ...linked.map(l => ({ key: `dev-${l.role}-${l.tag}`, label: `${l.role} instrument`, before: 'None', after: `${l.tag}, from ${fmtDay(l.day)}`, effect: 'Linked' })),
   ];
 
   /** After the loop is saved: the normal mode, then the new structure. A refusal is reported, the loop stays saved. */
@@ -82,8 +81,6 @@ export function useLoopTypesEdit(editLoopId: string | undefined, elevated: boole
     saveNote: !draft || confirmsAtOnce || (elevated && !known) ? null
       : elevated ? `The ${kindWord(draft.kind).toLowerCase()} waits: not ready to confirm`
         : `The ${kindWord(draft.kind).toLowerCase()} is sent for confirmation`,
-
-    onLinked: (role: InstrumentRole, tag: string, day: string) => setLinked(l => [...l, { role, tag, day }]),
     reviewRows,
     applyAfterSave,
     after,
