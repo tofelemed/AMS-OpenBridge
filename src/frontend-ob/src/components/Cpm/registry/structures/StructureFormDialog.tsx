@@ -7,6 +7,8 @@
  * proposal: "end it and propose a new one"), so the history keeps both. A refusal stays in the dialog with its plain sentence.
  * CHG-381 (loop types Phase 6B round 2b): the readiness of a ratio, split range, override or feedforward under the fields; an
  * Administrator's not-ready structure is saved to wait ("Save as waiting", the first missing item beside the button).
+ * CHG-452 (UI cleanup Phase 4): no subtitle (the page title is behind it), no "A second person confirms it" (the button says
+ * it), no note under the fields: a confirmed structure's Change names its date "New start".
  */
 import React, { useState } from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
@@ -21,7 +23,7 @@ import { draftOf, draftProblem, emptyDraft, requestOf, type StructureDraft } fro
 import { StructureFields } from './StructureFields';
 import { ReadinessList } from './ReadinessList';
 import { useDraftReadinessOf } from './useDraftReadinessOf';
-import { kindWord, notReadyText, structureTitle } from './structureWords';
+import { notReadyText } from './structureWords';
 
 export const StructureFormDialog: React.FC<{
   loops: CpmLoop[];
@@ -74,7 +76,6 @@ export const StructureFormDialog: React.FC<{
   const title = change ? 'Change structure' : 'Add structure';
   return (
     <Dialog open size="wide" title={title} onClose={() => { if (!pending) onClose(); }}
-      subtitle={change ? `${kindWord(change.kind)} · ${structureTitle(change)}` : undefined}
       footer={(
         <>
           <ObcButton variant="normal" disabled={pending} onClick={onClose}>Cancel</ObcButton>
@@ -82,13 +83,12 @@ export const StructureFormDialog: React.FC<{
             <ReasonedButton variant="raised" disabled={pending || !!problem} reason={problem} onClick={() => void save()}>
               {saves ? 'Save' : elevated ? 'Save as waiting' : 'Send for confirmation'}
             </ReasonedButton>
-            {!saves && !problem && <span className="cpm-reasoned__why">{waitWhy ?? 'A second person confirms it'}</span>}
+            {!saves && !problem && waitWhy && <span className="cpm-reasoned__why">{waitWhy}</span>}
           </span>
         </>
       )}>
-      <StructureFields draft={draft} onChange={setDraft} loops={loops} />
-      <ReadinessList readiness={ready.readiness} loading={ready.loading} error={ready.error} draftNote />
-      {change?.status === 'CONFIRMED' && <p className="lt-note">The current structure ends on the new start day.</p>}
+      <StructureFields draft={draft} onChange={setDraft} loops={loops} dayLabel={change?.status === 'CONFIRMED' ? 'New start' : undefined} />
+      <ReadinessList readiness={ready.readiness} loading={ready.loading} error={ready.error} />
       {error && <p className="cpm-field__error" role="alert">{error}</p>}
     </Dialog>
   );

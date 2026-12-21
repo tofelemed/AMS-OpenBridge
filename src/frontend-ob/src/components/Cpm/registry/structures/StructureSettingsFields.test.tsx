@@ -35,7 +35,7 @@ describe('structure settings fields', () => {
     expect(screen.getByRole('textbox', { name: /Link bias/ })).toBeTruthy();
     // CHG-428: the cascade's levels in the same group
     const levels = screen.getByRole('textbox', { name: /Cascade levels/ }) as HTMLInputElement;
-    expect(levels.placeholder).toBe('Empty: 2');
+    expect(levels.placeholder).toBe('2');
     fireEvent.change(levels, { target: { value: '7' } });
     expect(screen.getByText('The cascade levels must be a whole number from 2 to 6')).toBeTruthy();
   });

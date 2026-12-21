@@ -45,13 +45,13 @@ describe('Add structure: override', () => {
     show(true, onDone);
     const dialog = screen.getByRole('dialog', { name: 'Add structure' });
     fireEvent.change(within(dialog).getByRole('combobox', { name: 'Structure' }), { target: { value: 'OVERRIDE' } });
-    fireEvent.change(within(dialog).getAllByRole('combobox', { name: 'Competing loop' })[0], { target: { value: 'PIC1' } });
-    fireEvent.change(within(dialog).getAllByRole('combobox', { name: 'Competing loop' })[1], { target: { value: 'FIC2' } });
+    fireEvent.change(within(dialog).getAllByRole('combobox', { name: 'Competing' })[0], { target: { value: 'PIC1' } });
+    fireEvent.change(within(dialog).getAllByRole('combobox', { name: 'Competing' })[1], { target: { value: 'FIC2' } });
     expect(within(dialog).queryByText('Ready to confirm')).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole('button', { name: '+ Add competing loop' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '+ Add competing' }));
     expect((within(dialog).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
     expect(within(dialog).getByText('Choose the added competing loop, or remove it')).toBeTruthy();
-    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Competing loop 3' }), { target: { value: 'TIC3' } });
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Competing 3' }), { target: { value: 'TIC3' } });
     fireEvent.change(within(dialog).getByRole('combobox', { name: 'Selector takes' }), { target: { value: 'LOW' } });
     expect(within(dialog).getAllByText('Selected signal')).toHaveLength(3);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -66,8 +66,8 @@ describe('Add structure: override', () => {
     show(false);
     const dialog = screen.getByRole('dialog', { name: 'Add structure' });
     expect(within(dialog).getByRole('button', { name: 'Send for confirmation' })).toBeTruthy();
-    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Master loop (outer)' }), { target: { value: 'PIC1' } });
-    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Slave loop (inner)' }), { target: { value: 'FIC2' } });
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Master' }), { target: { value: 'PIC1' } });
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Slave' }), { target: { value: 'FIC2' } });
     expect(asked).not.toHaveBeenCalled();
     expect(within(dialog).queryByText(/later version/)).toBeNull();
   });

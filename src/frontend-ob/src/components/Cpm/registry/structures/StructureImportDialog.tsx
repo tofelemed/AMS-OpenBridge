@@ -5,12 +5,13 @@
  * device import: choose the file, review each row (New, Unchanged, Refused with the reason; the counts filter the rows), then
  * import the new ones. Each is saved as Add structure saves it (an Administrator's cascade confirmed, an Engineer's waiting for
  * a second person); a row the server still refuses is listed with its sentence, the others are kept.
+ * CHG-452 (UI cleanup Phase 4): no ? and no note; the template carries one example row per structure type, so the loop order is
+ * shown by example; the button reads "Import" until a file has been read.
  */
 import React, { useMemo, useRef, useState } from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import { ObiFileUploadGoogle } from '@oicl/openbridge-webcomponents-react/icons/icon-file-upload-google';
 import { Dialog } from '../../../../ui/Dialog';
-import { Toggletip } from '../../../../ui/Toggletip';
 import type { CpmLoop } from '../../../../api/cpmApi';
 import type { ControlStructure } from '../../../../api/cpm/structures';
 import { useCreateStructure } from '../../../../hooks/useLoopTypes';
@@ -19,6 +20,10 @@ import { reasonOf } from '../../ActionReceipt';
 import { LtPill } from '../looptypes/LtParts';
 import { classifyStructureCsv, STRUCTURE_CSV_HEADER, type StructureCsvRow } from './structureCsv';
 import { requestOf } from './structureDraft';
+
+/** One example row per type: the first loop is the master / ratio loop / controller / competing / corrected loop. */
+const TEMPLATE = [STRUCTURE_CSV_HEADER, 'Cascade,TIC10101,TIC10102,valve,,', 'Ratio,FIC10403,FIC10401,,,', 'Split range,PIC10201,PIC10202,,,',
+  'Override,PIC10301,FIC10302,,,', 'Feedforward,TIC10501,FIC10502,,,', ''].join('\n');
 
 const MAX_BYTES = 1024 * 1024;
 const OUT = [
@@ -32,7 +37,7 @@ export const StructureImportDialog: React.FC<{
   existing: ControlStructure[];
   elevated: boolean;
   onClose: () => void;
-}> = ({ loops, existing, elevated, onClose }) => {
+}> = ({ loops, existing, onClose }) => {
   const input = useRef<HTMLInputElement>(null);
   const create = useCreateStructure();
   const [file, setFile] = useState<{ name: string; text: string } | null>(null);
@@ -68,7 +73,7 @@ export const StructureImportDialog: React.FC<{
       <>
         <ObcButton variant="normal" disabled={running} onClick={onClose}>Cancel</ObcButton>
         <ObcButton variant="raised" disabled={running || fresh.length === 0} onClick={() => void run()}>
-          {running ? 'Importing…' : `Import ${fresh.length} structure${fresh.length === 1 ? '' : 's'}`}
+          {running ? 'Importing…' : !checked ? 'Import' : `Import ${fresh.length} structure${fresh.length === 1 ? '' : 's'}`}
         </ObcButton>
       </>
     );
@@ -82,12 +87,7 @@ export const StructureImportDialog: React.FC<{
         <ObcButton variant="raised" showLeadingIcon onClick={() => input.current?.click()}>
           <ObiFileUploadGoogle slot="leading-icon" />Choose CSV file
         </ObcButton>
-        <Toggletip variant="how-to" label="Structure file">
-          <p>Columns: {STRUCTURE_CSV_HEADER.replace(/,/g, ', ')}.</p>
-          <p>The first loop is a cascade’s master, the second its slave. Nothing is saved until you import.</p>
-          <p>Other structures: the first loop is the ratio loop, the controller, a competing loop or the corrected loop; the second the wild flow, valve A, the other competing loop or the input loop. Settings are entered with Change on the structure’s page.</p>
-        </Toggletip>
-        <ObcButton variant="flat" onClick={() => downloadTextFile('structures-template.csv', `${STRUCTURE_CSV_HEADER}\nCascade,TIC10101,TIC10102,valve,,\n`)}>Download template</ObcButton>
+        <ObcButton variant="flat" onClick={() => downloadTextFile('structures-template.csv', TEMPLATE)}>Download template</ObcButton>
       </div>
       {fileError && <p className="lt-error" role="alert">{fileError}</p>}
       {checked?.problem && <p className="lt-error" role="alert">{checked.problem}</p>}
@@ -112,7 +112,6 @@ export const StructureImportDialog: React.FC<{
               ))}
             </tbody>
           </table>
-          <p className="lt-note">{elevated ? 'Imported cascades are saved as confirmed.' : 'Imported structures wait for a second person to confirm them.'}</p>
         </>
       )}
       {done && (

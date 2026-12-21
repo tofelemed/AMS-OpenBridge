@@ -13,6 +13,10 @@
  * until it is ready (cplm-api refuses it with 409 and the same sentences).
  * CHG-436..438 (loop types R02, screens UI-2): the Settings card reads the R02 settings too (a cascade's link, the ratio's basis
  * and limits, a split range's valves) in plain words (settingWords).
+ * CHG-452 (UI cleanup Phase 4): the name under the title; "Proposed by X" / "Proposed by you"; "End"; the Output sets column out
+ * (the slave's one stored choice is "Slave drives" in Settings); the readiness card ("Signals" once confirmed) lists only what
+ * is missing and what comes from a signal, and is hidden for a confirmed structure with nothing missing; History drops the
+ * "Proposed" line that a "Saved and confirmed" by the same person in the same minute follows.
  */
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -52,6 +56,17 @@ export function historyLine(h: StructureHistoryRow): string {
   return `${what} by ${h.actor}${note && !direct && h.action !== 'PROPOSE' ? `: “${note}”` : ''}`;
 }
 
+const minuteOf = (at: string) => Math.floor(Date.parse(at) / 60_000);
+
+/** CHG-452: the history without a "Proposed" line that the same person's "Saved and confirmed" follows in the same minute. */
+export function shownHistory(rows: StructureHistoryRow[]): StructureHistoryRow[] {
+  return rows.filter((h, i) => {
+    const next = rows[i + 1];
+    return !(h.action === 'PROPOSE' && next && next.actor === h.actor && minuteOf(next.at) === minuteOf(h.at)
+      && historyLine(next).startsWith('Saved and confirmed'));
+  });
+}
+
 export const StructurePage: React.FC = () => {
   const { structureId = '' } = useParams();
   const [params] = useSearchParams();
@@ -86,11 +101,13 @@ export const StructurePage: React.FC = () => {
   }
 
   const status = statusOf(s);
-  const slave = s.members.find(m => m.role === 'SLAVE')?.loopId;
+  const slave = s.members.find(m => m.role === 'SLAVE');
   const proposer = history.data?.find(h => h.action === 'PROPOSE')?.actor ?? s.createdBy;
   const confirmWhy = confirmBlock(s, viewer, canManage, readiness.data);
   const settings = storedSettings(s.kind, s.parameters);
   const rejectWhy = rejectBlock(s, viewer, canManage);
+  // CHG-452: a confirmed structure with nothing missing needs no readiness card
+  const showReady = asksReady && (status === 'WAIT' || readiness.data?.ready === false);
   const confirm = () => {
     setError(null);
     decide.mutate({ id: s.structureId, decision: 'confirm' }, { onError: e => setError(reasonOf(e)) });
@@ -105,19 +122,19 @@ export const StructurePage: React.FC = () => {
     </>
   ) : status === 'OK' ? (
     <>
-      <ReasonedButton variant="normal" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setDialog('end')}>End structure</ReasonedButton>
+      <ReasonedButton variant="normal" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setDialog('end')}>End</ReasonedButton>
       <ReasonedButton variant="raised" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setDialog('change')}>Change</ReasonedButton>
     </>
   ) : undefined;
 
   return (
-    <SubPage backHref={listHref} backLabel="Structures" title={structureTitle(s)} lead={kindWord(s.kind)}
+    <SubPage backHref={listHref} backLabel="Structures" title={structureTitle(s)} lead={s.name ? `${kindWord(s.kind)} · ${s.name}` : kindWord(s.kind)}
       pills={STATUS_PILL[status]} actions={actions}>
       {(status === 'WAIT' || error) && (
         <div className="cpm-reg-section--wide">
           {status === 'WAIT' && (
             <div className="lt-approve">
-              {isMine(s, viewer) && !isElevated(viewer) ? 'You proposed this. Another person confirms or rejects it.' : `Proposed by ${proposer}. Check it, then confirm or reject.`}
+              {isMine(s, viewer) && !isElevated(viewer) ? 'Proposed by you' : `Proposed by ${proposer}`}
             </div>
           )}
           {error && <p className="cpm-field__error" role="alert">{error}</p>}
@@ -125,39 +142,38 @@ export const StructurePage: React.FC = () => {
       )}
       <Section title="Loops" wide>
         <table className="lt-mini">
-          <thead><tr><th>Loop</th><th>Role</th><th>Normal mode</th><th>Output sets</th></tr></thead>
+          <thead><tr><th>Loop</th><th>Role</th><th>Normal mode</th></tr></thead>
           <tbody>
             {s.members.map((m, i) => (
               <tr key={m.loopId}>
                 <td><Link className="lt-link" to={loopPageHref(m.loopId, params)}>{m.loopId}</Link></td>
                 <td data-label="Role">{roleShort(s.kind, m.role)}</td>
                 <td data-label="Normal mode">{modes[i]?.data ? normalModeWord(modes[i].data!.normalMode) : modes[i]?.isError ? '—' : '…'}</td>
-                <td data-label="Output sets">{outputWord(m.outputDrives, slave)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </Section>
-      {asksReady && (
-        <Section title={status === 'WAIT' ? 'Ready to confirm' : 'Signals and settings'} wide>
+      {showReady && (
+        <Section title={status === 'WAIT' ? 'Ready to confirm' : 'Signals'} wide>
           <ReadinessList readiness={readiness.data} loading={readiness.isLoading} inUse={status === 'OK'}
             error={readiness.isError ? 'Whether it can be confirmed could not be read.' : null} linkable />
         </Section>
       )}
-      {settings.length > 0 && (
+      {(settings.length > 0 || slave) && (
         <Section title="Settings">
+          {slave && <Kv label="Slave drives">{outputWord(slave.outputDrives)}</Kv>}
           {settings.map(([k, v]) => <Kv key={k} label={settingLabel(k)}>{settingText(k, v)}</Kv>)}
         </Section>
       )}
       <Section title="Period">
         <Kv label="Valid">{fmtDay(s.validFrom)} – {s.validTo ? fmtDay(s.validTo) : 'open'}</Kv>
-        {s.name && <Kv label="Name">{s.name}</Kv>}
         {s.note && <Kv label="Note">{s.note}</Kv>}
       </Section>
       <Section title="History">
         {history.isLoading && <p className="lt-note">Loading…</p>}
         {history.isError && <p className="lt-note">The history could not be read.</p>}
-        {[...(history.data ?? [])].reverse().map(h => (
+        {shownHistory(history.data ?? []).reverse().map(h => (
           <div className="lt-hist" key={h.historyId}><span>{fmtWhen(h.at)}</span><span>{historyLine(h)}</span></div>
         ))}
       </Section>

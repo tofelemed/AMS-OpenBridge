@@ -80,8 +80,8 @@ describe('structure form', () => {
   });
 
   it('says what is missing', () => {
-    expect(draftProblem(emptyDraft())).toBe('Choose the first loop');
-    expect(draftProblem(emptyDraft('A'))).toBe('Choose the slave loop');
+    expect(draftProblem(emptyDraft())).toBe('Choose the master');
+    expect(draftProblem(emptyDraft('A'))).toBe('Choose the slave');
     expect(draftProblem({ ...emptyDraft('A'), loopB: 'a' })).toBe('Choose two different loops');
     expect(draftProblem({ ...emptyDraft('A'), loopB: 'B', day: '2999-01-01' })).toMatch(/future/);
   });

@@ -9,12 +9,13 @@
  * structure settings (structureSettings.ts) ride as `parameters`, only the filled keys. A cascade's request is unchanged.
  * CHG-437 (loop types R02, screens UI-2): a split range's list of valves rides beside the settings (`branches`; absent = the
  * valve A / B points), and is sent inside `parameters`. CHG-438: a cascade now has settings too (link bias, link rate limit).
+ * CHG-452 (UI cleanup Phase 4): the fields are named by the role only ("Master", "Wild flow (optional)"), and a missing field's
+ * reason names that field ("Choose the master").
  */
 import type { ControlStructure, MemberRole, OutputDrives, StructureKind, StructureRequest } from '../../../../api/cpm/structures';
 import { dayToSend, todayInput } from '../looptypes/ltTime';
 import { draftSettingsOf, settingsOf, settingsProblem, type SettingsDraft } from './structureSettings';
 import { draftBranchesOf, type BranchDraft } from './structureSettingsR02';
-import { roleWord } from './structureWords';
 
 export interface StructureDraft {
   kind: StructureKind;
@@ -62,15 +63,31 @@ export const rolesOf = (d: Pick<StructureDraft, 'kind' | 'side'>): MemberRole[] 
   return [all[side], ...all.filter((_, i) => i !== side)];
 };
 
-/** The partner field's label: "Slave loop", "Master loop", "Wild flow loop (optional)", ... */
+const SLOT_WORD: Record<MemberRole, string> = {
+  MASTER: 'Master', SLAVE: 'Slave', RATIO_SLAVE: 'Controlled flow', WILD_FLOW: 'Wild flow', VALVE_A: 'Valve A', VALVE_B: 'Valve B',
+  CANDIDATE: 'Competing', FF_INPUT: 'Feedforward input',
+};
+
+/** CHG-452: a role as the form's field names it: "Master", "Controller" (split range), "Corrected" (feedforward), ... */
+export function slotWord(kind: StructureKind, role: MemberRole): string {
+  if (kind === 'FEEDFORWARD' && role === 'SLAVE') return 'Corrected';
+  if (kind === 'SPLIT_RANGE' && role === 'MASTER') return 'Controller';
+  return SLOT_WORD[role] ?? role;
+}
+
+/** A role slot's field label: "Slave", "Master", "Wild flow (optional)", ... */
 export function partnerLabel(d: Pick<StructureDraft, 'kind' | 'side'>, slot = 1): string {
   const role = rolesOf(d)[slot];
   if (!role) return '';
-  if (d.kind === 'CASCADE' && role === 'MASTER') return 'Master loop';
-  if (role === 'SLAVE') return d.kind === 'FEEDFORWARD' ? 'Corrected loop' : 'Slave loop';
-  const word = roleWord(d.kind, role);
-  const named = /loop|controller/i.test(word) ? word : `${word} loop`;
-  return isOptionalRole(d.kind, role) ? `${named} (optional)` : named;
+  const word = slotWord(d.kind, role);
+  return isOptionalRole(d.kind, role) ? `${word} (optional)` : word;
+}
+
+/** "Choose the master", "Choose the valve A", "Choose both competing loops". */
+function chooseText(d: Pick<StructureDraft, 'kind' | 'side'>, slot: number): string {
+  const role = rolesOf(d)[slot];
+  if (role === 'CANDIDATE') return 'Choose both competing loops';
+  return `Choose the ${slotWord(d.kind, role).replace(/^\p{Lu}(?=\p{Ll})/u, c => c.toLowerCase())}`;
 }
 
 const drivesOf = (kind: StructureKind, role: MemberRole, slave: StructureDraft['slaveDrives']): OutputDrives | null => {
@@ -89,12 +106,12 @@ export function membersOf(d: StructureDraft): Array<{ loopId: string; role: Memb
 
 /** Why the draft cannot be sent yet, or null. */
 export function draftProblem(d: StructureDraft): string | null {
-  if (!d.loopA) return 'Choose the first loop';
+  if (!d.loopA) return chooseText(d, 0);
   const roles = rolesOf(d);
   const loops = [d.loopA, d.loopB, d.loopC ?? ''];
   // a split range may leave out its controller when both valve loops are given (cplm-api SplitRangeProblem)
   for (let i = 1; i < roles.length; i++)
-    if (!loops[i] && !isOptionalRole(d.kind, roles[i]) && d.kind !== 'SPLIT_RANGE') return `Choose the ${partnerLabel(d, i).toLowerCase()}`;
+    if (!loops[i] && !isOptionalRole(d.kind, roles[i]) && d.kind !== 'SPLIT_RANGE') return chooseText(d, i);
   if (d.kind === 'SPLIT_RANGE') {
     const has = (r: MemberRole) => roles.some((role, i) => role === r && !!loops[i]);
     if (!has('MASTER') && !(has('VALVE_A') && has('VALVE_B'))) return 'Choose the controller, or both valve loops';

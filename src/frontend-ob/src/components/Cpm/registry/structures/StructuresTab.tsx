@@ -10,6 +10,8 @@
  * page ride in the address (sq, skind, sstatus, spage) so "‹ Structures" returns to the same list.
  * CHG-382 (loop types Phase 6B round 2b): a waiting ratio, split range, override or feedforward says under its status whether it
  * can be confirmed ("Ready" / "! 2 missing", what is missing in the tooltip).
+ * CHG-452 (UI cleanup Phase 4): Name · Type · Status · From. The Loops column (the ids are the name) and Last change (the page's
+ * History; still in the CSV) are gone; a waiting row's one pill says "Ready to confirm" or "! 2 missing"; a shorter notice.
  */
 import React, { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -41,26 +43,32 @@ const inStatus = (k: StatusKey, f: StatusFilter) =>
 
 export const STATUS_PILL: Record<StatusKey, React.ReactNode> = {
   OK: <LtPill>Confirmed</LtPill>,
-  WAIT: <LtPill tone="warn" glyph="!">Waiting for confirmation</LtPill>,
+  WAIT: <LtPill tone="warn" glyph="!">Waiting</LtPill>,
   END: <LtPill tone="muted" glyph="⊘">Ended</LtPill>,
   REJ: <LtPill tone="muted" glyph="✕">Rejected</LtPill>,
 };
 
+const READY_PILL = <LtPill tone="info" title="Waiting for confirmation">Ready to confirm</LtPill>;
+
 /**
- * CHG-382: under a waiting ratio, split range, override or feedforward's status: "Ready" or "! 2 missing", the missing sentences
- * in the tooltip. Rendered for the rows of the shown page only (at most 25): cplm-api has no list read of readiness, so each such
- * row is one cached read (a cascade is always ready and never asks).
+ * CHG-382 / CHG-452: a waiting ratio, split range, override or feedforward's one status pill: "Ready to confirm" or "! 2 missing",
+ * the missing sentences in the tooltip ("Waiting" until it is read). Rendered for the rows of the shown page only (at most 25):
+ * cplm-api has no list read of readiness, so each such row is one cached read (a cascade is always ready and never asks).
  */
 export const ReadyMark: React.FC<{ structureId: string }> = ({ structureId }) => {
   const readiness = useStructureReadiness(structureId).data;
-  if (!readiness || readiness.items.length === 0) return null;
+  if (!readiness) return <>{STATUS_PILL.WAIT}</>;
+  if (readiness.items.length === 0 || readiness.ready) return READY_PILL;
   const missing = readiness.items.filter(i => i.state === 'MISSING' && !i.optional);
   const title = [readinessSummary(readiness), ...missing.map(i => i.detail ?? `${i.label} is missing.`)].join(' ');
-  return (
-    <span className="lt-sub" title={title}>
-      {readiness.ready ? <LtPill>Ready</LtPill> : <LtPill tone="warn" glyph="!">{`${missing.length} missing`}</LtPill>}
-    </span>
-  );
+  return <LtPill tone="warn" glyph="!" title={title}>{`${missing.length} missing`}</LtPill>;
+};
+
+/** One pill: Confirmed / Ended / Rejected, or for a waiting structure whether it can be confirmed. */
+const StatusCell: React.FC<{ s: ControlStructure }> = ({ s }) => {
+  const k = statusOf(s);
+  if (k !== 'WAIT') return <>{STATUS_PILL[k]}</>;
+  return s.kind === 'CASCADE' ? READY_PILL : <ReadyMark structureId={s.structureId} />;
 };
 
 /** "Confirmed by admin, 2 Dec" from the structure's own fields. */
@@ -103,11 +111,10 @@ export const StructuresTab: React.FC<{
   const pageRows = rows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
 
   const columns: Array<Column<ControlStructure>> = [
-    { key: 'structure', header: 'Structure', cell: s => <><strong>{structureTitle(s)}</strong><span className="lt-sub">{kindWord(s.kind)}</span></> },
-    { key: 'loops', header: 'Loops', cell: s => s.members.map(m => <span key={m.loopId} className="lt-line">{m.loopId} · {roleShort(s.kind, m.role)}</span>) },
-    { key: 'status', header: 'Status', cell: s => <>{STATUS_PILL[statusOf(s)]}{statusOf(s) === 'WAIT' && s.kind !== 'CASCADE' && <ReadyMark structureId={s.structureId} />}</> },
-    { key: 'valid', header: 'Valid', cell: s => <span className="lt-nowrap">{fmtDay(s.validFrom)} – {s.validTo ? fmtDay(s.validTo) : ''}</span> },
-    { key: 'last', header: 'Last change', cell: s => lastChange(s) },
+    { key: 'structure', header: 'Name', cell: s => <strong title={s.name || undefined}>{structureTitle(s)}</strong> },
+    { key: 'type', header: 'Type', cell: s => kindWord(s.kind) },
+    { key: 'status', header: 'Status', cell: s => <StatusCell s={s} /> },
+    { key: 'valid', header: 'From', cell: s => <span className="lt-nowrap">{fmtDay(s.validFrom)}</span> },
     { key: 'open', header: <span className="ui-sr">Open the structure</span>, cell: () => <span className="cpm-reg-chev" aria-hidden>{'›'}</span> },
   ];
   const exportCsv = () => downloadTextFile('structures.csv', ['structure,type,loops,status,valid_from,valid_to,last_change',
@@ -120,8 +127,8 @@ export const StructuresTab: React.FC<{
       {waiting > 0 && (
         <div className="lt-notice" role="status">
           <span className="lt-notice__mark" aria-hidden>!</span>
-          <span><b>{waiting} structure{waiting === 1 ? '' : 's'}</b> wait{waiting === 1 ? 's' : ''} for a second person to confirm {waiting === 1 ? 'it' : 'them'}.</span>
-          <ObcButton variant="normal" onClick={() => filter({ sstatus: 'WAIT', skind: '' })}>Show them</ObcButton>
+          <span><b>{waiting}</b> waiting for confirmation</span>
+          <ObcButton variant="normal" onClick={() => filter({ sstatus: 'WAIT', skind: '' })}>Show</ObcButton>
         </div>
       )}
       <section className="cpm-surface cpm-reg-card" aria-label="Structures">
