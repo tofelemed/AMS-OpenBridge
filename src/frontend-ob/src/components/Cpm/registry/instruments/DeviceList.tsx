@@ -11,8 +11,8 @@
  * ago, the ? saying it sends only on a change. Absent while cplm-api does not send the field.
  * CHG-450 (UI cleanup, owner review 21 Dec): Device (tag, Decommissioned) · Type · State · Linked loop ("—" when none) · Last
  * report (the date; how long ago and "changes only" on hover) · ›. Protocol, Plant unit, Since and the maker / model line left
- * (the device page shows them; the CSV export keeps every field). No ? in the heads. The tab's own buttons sit at the end of the
- * filter row (`actions`).
+ * (the device page shows them; the CSV export keeps every field). No ? in the heads. CHG-453: the tab's own buttons moved to the
+ * top right (InstrumentsTab).
  */
 import React, { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -55,8 +55,7 @@ export const DeviceList: React.FC<{
   /** Opens the import dialog from the empty catalogue (administrators only; absent = no action). */
   onImport?: () => void;
   /** CHG-450: the tab's own buttons, at the end of the filter row. */
-  actions?: React.ReactNode;
-}> = ({ only = null, onShowAll, onImport, actions }) => {
+}> = ({ only = null, onShowAll, onImport }) => {
   const list = useInstruments();
   const scope = useCpmScope();
   const units = usePlantLocations().data?.units;
@@ -153,7 +152,6 @@ export const DeviceList: React.FC<{
         <ObcButton variant="normal" disabled={rows.length === 0} onClick={() => downloadTextFile(exportName(), devicesCsv(rows, units))}>
           Export CSV
         </ObcButton>
-        {actions && <span className="lt-row-end">{actions}</span>}
       </div>
       {list.isLoading && <EmptyState title="Loading devices…" />}
       {list.isError && <QueryError title="Devices unavailable" error={list.error} retry={() => void list.refetch()} />}

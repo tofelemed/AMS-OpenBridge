@@ -70,7 +70,7 @@ import { DevicePage } from './DevicePage';
 const as = (role: string) => useAuthStore.setState({ user: { user_id: '1', username: 'u', email: 'u@x', role, is_active: true, permissions: ['cpm.manage'] } });
 const show = (at = '/cpm/registry?tab=instruments') =>
   render(<MemoryRouter initialEntries={[at]}><InstrumentsTab /></MemoryRouter>);
-const tile = (cap: string) => [...document.querySelectorAll<HTMLButtonElement>('.in-cards > .cpm-kpicard')].find(b => b.querySelector('.cpm-kpicard__label')?.textContent === cap)!;
+const tile = (cap: string) => [...document.querySelectorAll<HTMLButtonElement>('.in-cards__group > .cpm-kpicard')].find(b => b.querySelector('.cpm-kpicard__label')?.textContent === cap)!;
 const openImport = () => { show(); fireEvent.click(screen.getByRole('button', { name: 'Import' })); };
 const rowTags = () => screen.getAllByRole('row').slice(1).map(r => within(r).getAllByRole('cell')[0].querySelector('strong')?.textContent);
 
@@ -90,7 +90,10 @@ describe('InstrumentsTab', () => {
     expect(within(screen.getByText('FT10405').closest('td')!).queryByText(/Yokogawa/)).toBeNull();
     expect(screen.getByText('FT10406').closest('tr')!.querySelector('td[data-label="Linked loop"]')!.textContent).toBe('—');   // not linked
     const filters = screen.getByRole('group', { name: 'Device filters' });
-    expect(Array.from(filters.querySelectorAll('button')).map(b => b.textContent)).toEqual(['Export CSV', 'Health settings', 'Health effects', 'Import']);
+    expect(Array.from(filters.querySelectorAll('button')).map(b => b.textContent)).toEqual(['Export CSV']);
+    // CHG-453: the tab's own buttons sit at the top right, beside the cards
+    expect(Array.from(screen.getByRole('group', { name: 'Instrument actions' }).querySelectorAll('button')).map(b => b.textContent))
+      .toEqual(['Health settings', 'Health effects', 'Import']);
     expect((screen.getByLabelText('Find device') as HTMLInputElement).placeholder).toBe('Search devices');
 
     fireEvent.click(tile('No live message'));

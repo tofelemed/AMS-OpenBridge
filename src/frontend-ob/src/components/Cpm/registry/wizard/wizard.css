@@ -49,3 +49,7 @@
 
 /* CHG-451: the Monitored box alone in its grid cell sits level with the fields beside it. */
 .cpm-reg-field--check { align-self: end; min-height: var(--traverse-space-8); justify-content: center; }
+
+/* CHG-453 (owner, 21 Dec): a long path shows its end (the signal part: .pv, .sp, .op) while not being edited; the full path is
+   the hover text and editing starts from the left as usual */
+.cpm-path-field__input:not(:focus):not(:placeholder-shown) { direction: rtl; text-align: left; }

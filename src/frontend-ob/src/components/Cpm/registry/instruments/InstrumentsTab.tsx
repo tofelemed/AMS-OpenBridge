@@ -8,6 +8,8 @@
  * "!": the warning edge says it); the device-health line under them went. Its two pages open from "Health settings" and
  * "Health effects" at the end of the list's filter row, beside "Import" (administrators only, owner Q5: an Engineer sees it
  * disabled with the reason). The tab owns the import dialog.
+ * CHG-453 (owner, 21 Dec, second look): those three buttons sit at the top right, in the card row's free columns, not in the
+ * filter row (where they wrapped onto a second line).
  */
 import React, { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -68,7 +70,7 @@ export const InstrumentsTab: React.FC = () => {
   );
 
   const body = (() => {
-    if (view === 'list') return <DeviceList onImport={onImport} actions={actions} />;
+    if (view === 'list') return <DeviceList onImport={onImport} />;
     if (!cov) {
       return coverage.isError
         ? (
@@ -79,20 +81,23 @@ export const InstrumentsTab: React.FC = () => {
         )
         : <p className="lt-note">Loading…</p>;
     }
-    if (view === 'never') return <DeviceList only={silentKeys} onShowAll={back} onImport={onImport} actions={actions} />;
+    if (view === 'never') return <DeviceList only={silentKeys} onShowAll={back} onImport={onImport} />;
     if (view === 'unknown') return <UnknownTagsView tags={unknown} onBack={back} />;
     return <LoopsWithoutDeviceView gaps={cov.loopsWithoutDevice} onBack={back} />;
   })();
 
   return (
     <>
-      <div className="cpm-kpicards cpm-kpicards--5 in-cards" role="group" aria-label="To do">
-        <Card pressed={view === 'nodev'} label="Loops without a device" value={cov ? gaps.length : null} warn onClick={() => go('nodev')}
-          tip="Active loops with no device linked to their PV, or no positioner when they have a valve" />
-        <Card pressed={view === 'never'} label="No live message" value={cov ? silent.length : null} onClick={() => go('never')}
-          tip="Devices that have sent no live message yet" />
-        <Card pressed={view === 'unknown'} label="Tags not in the list" value={cov ? unknown.length : null} warn onClick={() => go('unknown')}
-          tip="Devices that report a state but are missing from the imported device list" />
+      <div className="cpm-kpicards cpm-kpicards--5 in-cards">
+        <div className="in-cards__group" role="group" aria-label="To do">
+          <Card pressed={view === 'nodev'} label="Loops without a device" value={cov ? gaps.length : null} warn onClick={() => go('nodev')}
+            tip="Active loops with no device linked to their PV, or no positioner when they have a valve" />
+          <Card pressed={view === 'never'} label="No live message" value={cov ? silent.length : null} onClick={() => go('never')}
+            tip="Devices that have sent no live message yet" />
+          <Card pressed={view === 'unknown'} label="Tags not in the list" value={cov ? unknown.length : null} warn onClick={() => go('unknown')}
+            tip="Devices that report a state but are missing from the imported device list" />
+        </div>
+        <div className="in-cards__actions" role="group" aria-label="Instrument actions">{actions}</div>
       </div>
       {coverage.isError && view === 'list' && (
         <p className="lt-error" role="status">

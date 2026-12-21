@@ -1038,3 +1038,7 @@
 }
 .cpm-event-row__states { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .cpm-shelve { margin-top: 8px; padding: 12px; border-radius: 8px; border: 1px solid var(--border-divider-color); background: var(--container-section-color); display: flex; flex-direction: column; gap: 8px; }
+
+/* CHG-453 (owner, 21 Dec): every filter row's search box and dropdowns are 32 px, the height of the buttons beside them
+   (Loop Registry had it through .cpm-compact; Loop Events, Administration and the others were still 40 px) */
+[class*='filters'] :is(.cpm-input, .cpm-select) { height: var(--traverse-space-8); padding-block: 0; }

@@ -3,7 +3,14 @@
 
 /* CHG-450: the to-do counts are the Overview's KPI cards; the chosen one gets an edge, as the investigation page marks its card */
 .in-cards { margin-bottom: var(--traverse-space-4); }
-.in-cards > [aria-pressed='true'] { border-color: var(--traverse-focus); }
+.in-cards__group { display: contents; }
+.in-cards__group > [aria-pressed='true'] { border-color: var(--traverse-focus); }
+/* CHG-453: Health settings, Health effects and Import at the top right, in the grid's last two columns (a row of their own when
+   the grid folds to two columns) */
+.in-cards__actions {
+  grid-column: -3 / -1; justify-self: end; align-self: start;
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--traverse-space-2);
+}
 
 /* the filter row: the dropdowns keep their words and counts, search takes what is left */
 .in-filters .cpm-select { flex: 0 1 13rem; }

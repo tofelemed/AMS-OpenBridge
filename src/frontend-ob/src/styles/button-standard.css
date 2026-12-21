@@ -158,3 +158,23 @@ obc-button.ui-link::part(wrapper) {
 }
 obc-button.ui-link:hover::part(wrapper) { text-decoration-thickness: 2px; }
 obc-button.ui-link::part(wrapper):disabled { text-decoration: none; }
+
+/*
+ * CHG-453 (owner, 21 Dec 2026, second look): a button inside content - a table row, a card or panel (its head, its fact rows,
+ * its body) or a side panel - is the small size: 28 px high, 8 px sides, the 14 px body type, and only as wide as its label
+ * (before, a Change in a fact row stretched to the row's width). Page headers, filter rows and toolbars (beside 32 px inputs),
+ * the context band and dialogs keep 32 px; operator displays keep 40 px.
+ */
+:where(td, .cpm-surface, .ui-inspector) obc-button:not(:where(.designer-canvas__stage *, .display-viewer__stage *, .ui-dialog *, [class*='filters'] *, [class*='toolbar'] *, .cpm-filter-row *, .cpm-workspace-header *, .cpm-band *)) {
+  --ui-components-button-visual-size: calc(var(--traverse-space-6) + var(--traverse-space-1) - 2px);
+  --ui-components-button-padding-horizontal: 0px;
+  --global-typography-ui-button-font-size: var(--traverse-type-body);
+  width: fit-content;
+  max-width: 100%;
+}
+:where(td, .cpm-surface, .ui-inspector) obc-button:not(:where(.designer-canvas__stage *, .display-viewer__stage *, .ui-dialog *, [class*='filters'] *, [class*='toolbar'] *, .cpm-filter-row *, .cpm-workspace-header *, .cpm-band *))::part(wrapper) {
+  min-height: calc(var(--traverse-space-6) + var(--traverse-space-1));
+}
+:where(td, .cpm-surface, .ui-inspector) obc-button:not(:where(.designer-canvas__stage *, .display-viewer__stage *, .ui-dialog *, [class*='filters'] *, [class*='toolbar'] *, .cpm-filter-row *, .cpm-workspace-header *, .cpm-band *))::part(visible-wrapper) {
+  min-height: calc(var(--traverse-space-6) + var(--traverse-space-1) - 2px);
+}
