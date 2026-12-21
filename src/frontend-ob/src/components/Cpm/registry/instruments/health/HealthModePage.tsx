@@ -7,14 +7,16 @@
  * mode in use, how long watched, linked loops, what health would change there) and the history of changes. Change opens the
  * centred HealthModeDialog; only an Admin or SuperAdmin may change (the structures rule, isElevated): others see the buttons
  * disabled with the reason. A cplm-api without the switch answers 404: one muted line.
+ * CHG-450 (UI cleanup, owner review 21 Dec): "Health settings"; the header button "Health effects"; no ? (the dialog keeps the
+ * one that tells the two modes apart); a unit's setting and the mode in use in one cell; the per-unit "Show" left (the effects
+ * page filters by unit); small flat Change buttons; the history last.
  */
 import React, { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import type { HealthModeOverview, HealthModeResult } from '../../../../../api/cpm/looptypes';
 import { useHealthMode, useHealthModeHistory } from '../../../../../hooks/useLoopRelations';
 import { useAuthStore } from '../../../../../store/authStore';
-import { Toggletip } from '../../../../../ui/Toggletip';
 import { ReasonedButton } from '../../../ReasonedButton';
 import { queryErrorCopy } from '../../../queryErrorCopy';
 import { EmptyState } from '../../../shared';
@@ -31,7 +33,7 @@ import {
 import '../../looptypes/looptypes.css';
 import './health.css';
 
-const TITLE = 'Device health in results';
+const TITLE = 'Health settings';
 
 const ModeWord: React.FC<{ mode: string }> = ({ mode }) => (
   mode === 'ENFORCE' ? <LtPill tone="info" title={MODE_HELP.ENFORCE}>{modeWord(mode)}</LtPill> : <span title={MODE_HELP.WATCH}>{modeWord(mode)}</span>
@@ -49,7 +51,7 @@ const History: React.FC<{ unitName: (u: string) => string }> = ({ unitName }) =>
     );
   }
   const rows = q.data ?? [];
-  if (rows.length === 0) return <p className="lt-note">No change yet. Device health has been watch only from the start.</p>;
+  if (rows.length === 0) return <p className="lt-note">No changes yet</p>;
   return (
     <table className="lt-mini">
       <thead><tr><th>When</th><th>Where</th><th>Change</th><th>By</th><th>Note</th></tr></thead>
@@ -75,27 +77,26 @@ const History: React.FC<{ unitName: (u: string) => string }> = ({ unitName }) =>
 };
 
 const Units: React.FC<{
-  data: HealthModeOverview; admin: boolean; unitName: (u: string) => string; onChange: (unit: string) => void; params: URLSearchParams;
-}> = ({ data, admin, unitName, onChange, params }) => {
+  data: HealthModeOverview; admin: boolean; unitName: (u: string) => string; onChange: (unit: string) => void;
+}> = ({ data, admin, unitName, onChange }) => {
   if (data.units.length === 0) return <p className="lt-note">No plant unit has a loop yet.</p>;
   return (
     <table className="lt-mini">
       <thead>
-        <tr><th>Unit</th><th>Setting</th><th>In use</th><th>Watched for</th><th>Linked loops</th><th>Would change</th><th><span className="ui-sr">Change</span></th></tr>
+        <tr><th>Unit</th><th>Setting</th><th>Watched for</th><th>Linked loops</th><th><span className="ui-sr">Change</span></th></tr>
       </thead>
       <tbody>
         {data.units.map(u => (
           <tr key={u.unit}>
             <td>{unitName(u.unit)}</td>
-            <td data-label="Setting">{u.override ? modeWord(u.override) : <span className="lt-muted">{FOLLOW_SITE}</span>}</td>
-            <td data-label="In use"><ModeWord mode={u.effective} /></td>
+            <td data-label="Setting">
+              <ModeWord mode={u.effective} />
+              {!u.override && <span className="lt-muted">{` · ${FOLLOW_SITE.toLowerCase()}`}</span>}
+            </td>
             <td data-label="Watched for" className="cpm-nowrap">{watchedWord(u.watchDays)}</td>
             <td data-label="Linked loops">{u.linkedLoops}</td>
-            <td data-label="Would change">
-              <Link className="lt-link" to={healthEffectsHref(params, { hunit: u.unit })} title="What device health would change in this unit">Show</Link>
-            </td>
             <td className="lt-mini__act">
-              <ObcButton variant="normal" disabled={!admin} title={admin ? undefined : ONLY_ADMINS} onClick={() => onChange(u.unit)}>Change</ObcButton>
+              <ObcButton variant="flat" disabled={!admin} title={admin ? undefined : ONLY_ADMINS} onClick={() => onChange(u.unit)}>Change</ObcButton>
             </td>
           </tr>
         ))}
@@ -137,15 +138,9 @@ export const HealthModePage: React.FC = () => {
 
   return (
     <SubPage backHref={back} backLabel="Instruments" title={TITLE}
-      actions={<ObcButton className="ui-link" variant="normal" onClick={() => navigate(healthEffectsHref(params))}>What health would change</ObcButton>}>
+      actions={<ObcButton variant="normal" onClick={() => navigate(healthEffectsHref(params))}>Health effects</ObcButton>}>
       {receipt && <p className="hl-receipt cpm-reg-section--wide" role="status">{receipt}</p>}
-      <Section title="Whole site" help={(
-        <Toggletip variant="how-to" label="Device health in results">
-          <p>{`${modeWord('WATCH')}: ${MODE_HELP.WATCH.charAt(0).toLowerCase()}${MODE_HELP.WATCH.slice(1)}`}</p>
-          <p>{`${modeWord('ENFORCE')}: ${MODE_HELP.ENFORCE.charAt(0).toLowerCase()}${MODE_HELP.ENFORCE.slice(1)}`}</p>
-          <p>Watch for 14 days before using device health in results. A unit can have its own setting.</p>
-        </Toggletip>
-      )}>
+      <Section title="Whole site" wide>
         <div className="hl-site">
           <div className="hl-site__facts">
             <Kv label="Now"><ModeWord mode={site.mode} /></Kv>
@@ -157,11 +152,11 @@ export const HealthModePage: React.FC = () => {
           <ReasonedButton variant="raised" disabled={!admin} reason={admin ? null : ONLY_ADMINS} onClick={() => setEditing('')}>Change</ReasonedButton>
         </div>
       </Section>
-      <Section title="History">
-        <History unitName={unitName} />
-      </Section>
       <Section title="Plant units" wide>
-        <Units data={mode.data} admin={admin} unitName={unitName} onChange={u => setEditing(u)} params={params} />
+        <Units data={mode.data} admin={admin} unitName={unitName} onChange={u => setEditing(u)} />
+      </Section>
+      <Section title="History" wide>
+        <History unitName={unitName} />
       </Section>
       {editing !== null && (
         <HealthModeDialog overview={mode.data} initial={editing} unitName={unitName}

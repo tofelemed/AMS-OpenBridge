@@ -7,8 +7,10 @@ button.cpm-pill { font: inherit; font-size: var(--cpm-text-small); background: v
 button.cpm-pill:hover { border-color: var(--traverse-action-primary); }
 button.cpm-pill[aria-pressed='true'] { background: var(--traverse-surface-selected); border-color: var(--traverse-action-primary); color: var(--traverse-action-primary); }
 
-/* ── the registry's tab strip (Loops · Structures · Instruments) ── */
-.lt-tabs { margin-bottom: var(--traverse-space-4); }
+/* ── the registry's tab strip (Loops · Structures · Instruments), CHG-450: at the header's top right, no rule under it ── */
+.cpm-registry .cpm-workspace-header__actions .ui-tabs { border-bottom: 0; }
+/* CHG-450: a tab's own buttons at the end of its filter row */
+.lt-row-end { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-2); margin-inline-start: auto; }
 
 /* ── NE107: code + word; OK a plain check (owner Q9); the fills are theme-independent ── */
 .lt-ne { display: inline-flex; align-items: center; gap: var(--traverse-space-2); white-space: nowrap; }
@@ -35,7 +37,6 @@ button.cpm-pill[aria-pressed='true'] { background: var(--traverse-surface-select
   color: currentColor; --element-active-color: currentColor;
 }
 .lt-icon > * { width: 100%; height: 100%; }
-.lt-from { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); }
 
 .lt-approve {
   padding: var(--traverse-space-3) var(--traverse-space-4); border: 1px solid var(--traverse-border-subtle);
@@ -96,19 +97,6 @@ button.cpm-pill[aria-pressed='true'] { background: var(--traverse-surface-select
 .lt-structure .cpm-pill { margin-inline-start: var(--traverse-space-1); }
 
 /* ── the Instruments tab: three to-do counts, the list's filters, the back row of a to-do view ── */
-.lt-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: var(--traverse-space-3); margin-bottom: var(--traverse-space-4); }
-.lt-tile {
-  display: flex; flex-direction: column; gap: 2px; padding: var(--traverse-space-3) var(--traverse-space-4);
-  border: 1px solid var(--traverse-border-subtle); border-radius: var(--traverse-radius-panel);
-  background: var(--traverse-surface-panel); color: var(--traverse-text-primary); font: inherit; text-align: start; cursor: pointer;
-}
-.lt-tile:hover { border-color: var(--traverse-action-primary); }
-.lt-tile[aria-pressed='true'] { border-color: var(--traverse-action-primary); background: var(--traverse-surface-selected); }
-.lt-tile:focus-visible { outline: var(--traverse-focus-width) solid var(--traverse-focus); outline-offset: var(--traverse-focus-offset); }
-.lt-tile__cap { color: var(--traverse-text-secondary); font-size: var(--traverse-type-metadata); letter-spacing: .05em; text-transform: uppercase; }
-.lt-tile__val { font-size: var(--traverse-type-page-title); font-weight: 600; font-variant-numeric: tabular-nums; }
-.lt-tile__val b { margin-inline-end: var(--traverse-space-2); color: var(--traverse-status-warning-fg); font-size: var(--traverse-type-body); }
-.lt-tile__sub { color: var(--traverse-text-secondary); font-size: var(--cpm-text-small); }
 .lt-vhead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-2); margin-bottom: var(--traverse-space-3); }
 .lt-vhead h2 { display: flex; align-items: center; gap: var(--traverse-space-2); margin: 0; font-size: var(--traverse-type-section-title); font-weight: 600; }
 .lt-counts { display: flex; flex-wrap: wrap; gap: var(--traverse-space-2); margin: 0 0 var(--traverse-space-3); }

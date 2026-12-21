@@ -4,6 +4,8 @@
 // opens the centred dialog, an Engineer sees the buttons disabled with the reason; the 14-day guard needs the tick, which is sent
 // as acknowledgeShortWatch; "Follow the site" sends mode null; a refusal shows in the server's words. The effects page: the
 // summary counts narrow the list, rows read in words, "‹ Instruments" keeps the tab's filters.
+// CHG-450 (UI cleanup): the line went (its two pages open from the Instruments filter row, see InstrumentsTab.test); the settings
+// page is "Health settings" with one Setting cell per unit, no "Show", the history last; the dialog keeps one ?.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -53,7 +55,6 @@ vi.mock('../../../../../hooks/useLoopRelations', () => ({
   useSetHealthMode: () => ({ mutate: hooks.mutate, isPending: false }),
 }));
 
-import { HealthLine } from './HealthLine';
 import { HealthModePage } from './HealthModePage';
 import { HealthEffectsPage } from './HealthEffectsPage';
 
@@ -61,7 +62,6 @@ const as = (role: string) => useAuthStore.setState({ user: { user_id: '1', usern
 const at = (url: string) => render(
   <MemoryRouter initialEntries={[url]}>
     <Routes>
-      <Route path="/cpm/registry" element={<HealthLine />} />
       <Route path="/cpm/registry/instruments/health" element={<HealthModePage />} />
       <Route path="/cpm/registry/instruments/health/effects" element={<HealthEffectsPage />} />
     </Routes>
@@ -80,37 +80,22 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe('HealthLine (Instruments tab)', () => {
-  it('names the site mode and what health would change, both links keeping the tab’s query', () => {
-    at('/cpm/registry?tab=instruments&dq=FT');
-    const line = screen.getByRole('group', { name: 'Device health' });
-    expect(line.textContent).toContain('Watch only');
-    expect(line.textContent).toContain('1 unit with their own setting');
-    expect(within(line).getByRole('link', { name: 'Settings and history' }).getAttribute('href')).toBe('/cpm/registry/instruments/health?tab=instruments&dq=FT');
-    const count = within(line).getByRole('link', { name: /2 windows on 2 loops/ });
-    expect(count.getAttribute('href')).toBe('/cpm/registry/instruments/health/effects?tab=instruments&dq=FT');
-    expect(line.textContent).toContain('What health changed');   // one unit uses health in results
-    expect(plain()).toEqual([]);
-  });
-
-  it('is one muted line when the switch is not there yet', () => {
-    hooks.mode.mockReturnValue(missing());
-    at('/cpm/registry?tab=instruments');
-    expect(screen.getByRole('status').textContent).toBe('Device health use is not available yet.');
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
-});
-
 describe('HealthModePage', () => {
   it('shows the site, the units and the history; the back link returns to the tab', () => {
     at('/cpm/registry/instruments/health?tab=instruments&dq=FT');
     expect(screen.getByRole('link', { name: /Instruments/ }).getAttribute('href')).toBe('/cpm/registry?tab=instruments&dq=FT');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Health settings');
+    expect(screen.getByRole('button', { name: 'Health effects' })).toBeTruthy();
     const units = screen.getByRole('region', { name: 'Plant units' });
+    expect(within(units).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Unit', 'Setting', 'Watched for', 'Linked loops', 'Change']);
     expect(within(units).getByText('1001 · Polymerization Reactor 1')).toBeTruthy();
-    expect(within(units).getByText('Follows the site')).toBeTruthy();
-    expect(within(units).getAllByRole('link', { name: 'Show' })[0].getAttribute('href')).toContain('hunit=u1001');
+    expect(within(units).getAllByRole('row')[1].textContent).toContain('Watch only · follows the site');
+    expect(within(units).queryByRole('link', { name: 'Show' })).toBeNull();
     const history = screen.getByRole('region', { name: 'History' });
     expect(history.textContent).toContain('Follows the site → Use in results');
+    expect([...document.querySelectorAll('section[aria-labelledby]')].map(r => r.getAttribute('aria-label') ?? r.querySelector('h2')?.textContent))
+      .toEqual(['Whole site', 'Plant units', 'History']);
+    expect(document.querySelector('.ui-toggletip')).toBeNull();
     expect(plain()).toEqual([]);
   });
 
@@ -127,6 +112,7 @@ describe('HealthModePage', () => {
     const units = screen.getByRole('region', { name: 'Plant units' });
     fireEvent.click(within(units).getAllByRole('button', { name: 'Change' })[0]);
     const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getAllByRole('button', { name: 'Device health' })).toHaveLength(1);   // the one ?: watch only vs use in results
     fireEvent.click(within(dialog).getByRole('radio', { name: /Use in results/ }));
     const save = within(dialog).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);

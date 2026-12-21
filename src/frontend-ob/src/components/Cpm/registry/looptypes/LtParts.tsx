@@ -44,14 +44,14 @@ export const NoCommMark: React.FC<{ since?: string | null }> = ({ since }) => (
   </span>
 );
 
-/** A device's state as the list shows it: the chip, the No comm mark, and "from file" until the first live message. */
-export const DeviceState: React.FC<{ health: InstrumentHealth | null | undefined; showSource?: boolean }> = ({ health, showSource = true }) => (
+/**
+ * A device's state as the list shows it: the chip and the No comm mark. CHG-450 (UI cleanup, owner review 21 Dec): no "from
+ * file" text any more; `showSource` is ignored and kept only until its last callers drop it.
+ */
+export const DeviceState: React.FC<{ health: InstrumentHealth | null | undefined; showSource?: boolean }> = ({ health }) => (
   <span className="lt-state">
     <Ne107Chip state={health?.state ?? null} title={diagnosticText(health)} />
     {health?.noComm && <NoCommMark since={health.noCommSince} />}
-    {showSource && health?.state && health.stateSource === 'IMPORT' && (
-      <span className="lt-from" title="Taken from the device list file. No live message yet.">from file</span>
-    )}
   </span>
 );
 

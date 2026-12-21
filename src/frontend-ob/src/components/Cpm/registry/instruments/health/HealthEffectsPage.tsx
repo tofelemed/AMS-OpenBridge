@@ -9,6 +9,7 @@
  * filters ride in the address with an h prefix (unit, loop, applied, period, effect, page). Paged on the server (50 a page);
  * the server has no effect filter, so with one chosen the newest 1000 windows are read once and filtered here (said on screen
  * when more exist). A cplm-api without the list answers 404: one muted line.
+ * CHG-450 (UI cleanup, owner review 21 Dec): the ? at the filter row's end left.
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -16,7 +17,6 @@ import type { HealthEffectItem } from '../../../../../api/cpm/looptypes';
 import { useHealthEffects, useHealthMode } from '../../../../../hooks/useLoopRelations';
 import { DataTable, type Column } from '../../../../../ui/DataTable';
 import { Pagination } from '../../../../../ui/forms/Pagination';
-import { Toggletip } from '../../../../../ui/Toggletip';
 import { changedWord, healthEffectWord } from '../../../looptypes/cascadeWords';
 import { explorerHref, windowsHref } from '../../../cpaHref';
 import { diagnosisLabel } from '../../../vocabulary';
@@ -133,10 +133,6 @@ export const HealthEffectsPage: React.FC = () => {
           <select className="cpm-select" aria-label="Period" value={period} onChange={e => set({ hperiod: e.target.value })}>
             {PERIODS.map(([v]) => <option key={v} value={v}>{periodWord(v)}</option>)}
           </select>
-          <Toggletip variant="how-to" label={TITLE}>
-            <p>Each row is one loop window where device health changes the result, or would change it while health is watch only.</p>
-            <p>Rows are kept for 90 days.</p>
-          </Toggletip>
         </div>
 
         {sum && (

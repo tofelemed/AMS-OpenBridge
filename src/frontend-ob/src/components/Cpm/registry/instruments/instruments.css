@@ -1,6 +1,10 @@
 /* CHG-325..328 (loop types Phase 6A, owner-approved sample docs/theme/redesign/samples/loop-types-instruments.html): the
    Instruments tab's own placement. Every size and colour is the app's token; the shared parts are in looptypes.css. */
 
+/* CHG-450: the to-do counts are the Overview's KPI cards; the chosen one gets an edge, as the investigation page marks its card */
+.in-cards { margin-bottom: var(--traverse-space-4); }
+.in-cards > [aria-pressed='true'] { border-color: var(--traverse-focus); }
+
 /* the filter row: the dropdowns keep their words and counts, search takes what is left */
 .in-filters .cpm-select { flex: 0 1 13rem; }
 
@@ -10,9 +14,8 @@
 /* the to-do views' back row */
 .in-back { flex: none; }
 
-/* the import dialog: the review table scrolls inside the dialog; the note keeps its ? on the line */
+/* the import dialog: the review table scrolls inside the dialog */
 .in-review { max-height: 50vh; overflow: auto; }
-.in-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-1); }
 .in-applied { display: flex; flex-wrap: wrap; align-items: center; gap: var(--traverse-space-2); margin: 0; }
 .in-drop--over { border-color: var(--traverse-action-primary); background: var(--traverse-surface-selected); }
 .in-file { color: var(--traverse-text-secondary); }

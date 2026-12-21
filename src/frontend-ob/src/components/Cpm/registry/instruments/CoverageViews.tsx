@@ -4,6 +4,8 @@
  * the devices reported although the device list does not have them. Loops without a device: each loop's missing PV device or
  * valve positioner and "Link devices", which opens the loop's page on the Edit loop dialog's Signals tab; scoped by the plant
  * selector's unit, 25 a page. The sample's "Suggested" column needs one suggestions read per loop, so it is left out here.
+ * CHG-450 (UI cleanup, owner review 21 Dec): no ? beside the titles; the loop cell is the tag only (the name on hover); "Link
+ * devices" opens the loop's page on its Link device dialog (?link=PV, or ?link=VP when only the valve positioner is missing).
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -11,7 +13,6 @@ import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/butto
 import type { LoopGap, UnknownTag } from '../../../../api/cpm/instruments';
 import { DataTable, type Column } from '../../../../ui/DataTable';
 import { Pagination } from '../../../../ui/forms/Pagination';
-import { Toggletip } from '../../../../ui/Toggletip';
 import { EmptyState } from '../../shared';
 import { useCpmScope } from '../../plantScope';
 import { loopPageHref } from '../registryUrl';
@@ -22,10 +23,10 @@ import './instruments.css';
 
 const PAGE_SIZE = 25;
 
-const ViewHead: React.FC<{ title: string; help: string; onBack: () => void }> = ({ title, help, onBack }) => (
+const ViewHead: React.FC<{ title: string; onBack: () => void }> = ({ title, onBack }) => (
   <div className="lt-vhead">
     <span className="in-back"><ObcButton variant="normal" onClick={onBack}>‹ All devices</ObcButton></span>
-    <h2>{title}<Toggletip variant="how-to" label={title}><p>{help}</p></Toggletip></h2>
+    <h2>{title}</h2>
   </div>
 );
 
@@ -53,8 +54,7 @@ export const UnknownTagsView: React.FC<{ tags: UnknownTag[]; onBack: () => void 
   ];
   return (
     <>
-      <ViewHead title="Tags not in the list" onBack={onBack}
-        help="Add these devices to the device list in Instrumental, then import the file again. Their states are kept meanwhile." />
+      <ViewHead title="Tags not in the list" onBack={onBack} />
       {tags.length === 0
         ? <EmptyState title="Every reporting device is in the list" action={{ label: 'All devices', onClick: onBack }} />
         : (
@@ -69,12 +69,23 @@ export const UnknownTagsView: React.FC<{ tags: UnknownTag[]; onBack: () => void 
   );
 };
 
-/** The loop's page with the Edit loop dialog open on Signals, the list's address kept. */
+/** The loop's page with the Edit loop dialog open on Signals, the list's address kept (a structure's missing signal). */
 export const linkDevicesHref = (loopId: string, params: URLSearchParams): string => {
   const q = new URLSearchParams(params);
   q.set('edit', 'signals');
   return loopPageHref(loopId, q);
 };
+
+/** CHG-450: the loop's page with its Link device dialog open on one signal row (PV, OP, VP ...), the list's address kept. */
+export const linkDeviceHref = (loopId: string, params: URLSearchParams, signal: string): string => {
+  const q = new URLSearchParams(params);
+  q.delete('edit');
+  q.set('link', signal);
+  return loopPageHref(loopId, q);
+};
+
+/** The row a loop without a device links first: the PV device when it is missing, else the valve positioner. */
+const gapSignal = (g: LoopGap): string => (g.missing.includes('VALVE') && !g.missing.includes('PV') ? 'VP' : 'PV');
 
 export const LoopsWithoutDeviceView: React.FC<{ gaps: LoopGap[]; onBack: () => void }> = ({ gaps, onBack }) => {
   const scope = useCpmScope();
@@ -84,23 +95,17 @@ export const LoopsWithoutDeviceView: React.FC<{ gaps: LoopGap[]; onBack: () => v
   const columns: Array<Column<LoopGap>> = [
     {
       key: 'loop', header: 'Loop',
-      cell: g => (
-        <>
-          <strong>{g.loopId}</strong>
-          {g.displayName && g.displayName !== g.loopId && <span className="cpm-reg-desc">{g.displayName}</span>}
-        </>
-      ),
+      cell: g => <strong title={g.displayName && g.displayName !== g.loopId ? g.displayName : undefined}>{g.loopId}</strong>,
     },
     { key: 'missing', header: 'Missing', cell: g => missingText(g.missing) },
     {
       key: 'link', header: <span className="ui-sr">Link devices</span>,
-      cell: g => <Link className="lt-link cpm-nowrap" to={linkDevicesHref(g.loopId, params)}>Link devices</Link>,
+      cell: g => <Link className="lt-link cpm-nowrap" to={linkDeviceHref(g.loopId, params, gapSignal(g))}>Link devices</Link>,
     },
   ];
   return (
     <>
-      <ViewHead title="Loops without a device" onBack={onBack}
-        help="Link a device in the loop’s Signals. A suggestion is found from the loop tag; nothing is linked until someone confirms it." />
+      <ViewHead title="Loops without a device" onBack={onBack} />
       {rows.length === 0
         ? <EmptyState title={scope.unit ? 'Every loop in this unit has its devices' : 'Every loop has its devices'}
           action={{ label: 'All devices', onClick: onBack }} />

@@ -4,6 +4,8 @@
 // CHG-201 (owner-approved mockup, 15 Nov 2026): the list is the whole page, no side panel. A row opens the loop's own page
 // (/cpm/registry/:loopId) with the list's address kept, so "‹ All loops" returns to the same list; an old ?loop= link lands on
 // the loop's page. The plant names are read once; nothing is read per row.
+// CHG-450 (UI cleanup, owner review 21 Dec): How to read is gone; the tabs sit at the header's top right; Bulk import and Add
+// loop sit at the end of the filter row; the list is Loop · Type · Structure · Ready for analysis · ›.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -96,23 +98,15 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('LoopRegistry header', () => {
-  it('is the eyebrow and the title, no ?, with How to read, Bulk import and Add loop', () => {
+  it('is the eyebrow and the title, no ?, the three tabs at its top right; no How to read', () => {
     open('/cpm/registry');
     expect(screen.getByText('Set up')).toBeTruthy();
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Loop Registry');
     expect(screen.queryByRole('button', { name: 'Loop Registry' })).toBeNull();
-    for (const name of ['How to read', 'Bulk import', 'Add loop']) expect(screen.getByRole('button', { name })).toBeTruthy();
-  });
-
-  it('How to read holds State and Ready for analysis in the list’s words, no gate code', () => {
-    fleet = { ...okFleet, data: { capability: { ...okFleet.data.capability, vpNotInstalled: 2 } } };
-    open('/cpm/registry');
-    fireEvent.click(screen.getByRole('button', { name: 'How to read' }));
-    const dlg = screen.getByRole('dialog', { name: 'How to read' });
-    expect(within(dlg).getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual(['State', 'Ready for analysis']);
-    for (const word of ['Not monitored', 'Retired', 'Degraded', 'Ready', '2 items to set', 'Plant facts, nothing to fix']) expect(within(dlg).getByText(word)).toBeTruthy();
-    expect(within(dlg).getByText('2 with no valve position signal fitted · 1 with no valve.')).toBeTruthy();
-    expect(dlg.textContent).not.toMatch(/G1[34]|\bVP\b|Mapped|peer links/);
+    expect(screen.queryByRole('button', { name: 'How to read' })).toBeNull();
+    const head = document.querySelector('.cpm-workspace-header__actions')!;
+    expect(within(head as HTMLElement).getAllByRole('tab').map(t => t.textContent)).toEqual(['Loops', 'Structures', 'Instruments']);
+    for (const name of ['Bulk import', 'Add loop']) expect(within(head as HTMLElement).queryByRole('button', { name })).toBeNull();
   });
 
   it('disables Add loop and Bulk import with a reason without cpm.manage, and enables them with it', () => {
@@ -130,13 +124,12 @@ describe('LoopRegistry header', () => {
 });
 
 describe('LoopRegistry list', () => {
-  it('is one full-width table with no side panel: Loop, Type, Plant unit, Valve position, Ready for analysis', () => {
+  it('is one full-width table with no side panel: Loop, Type, Structure, Ready for analysis', () => {
     open('/cpm/registry');
-    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Loop', 'Type', 'Structure?', 'Plant unit', 'Valve position?', 'Ready for analysis', 'Open the loop']);
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Loop', 'Type', 'Structure', 'Ready for analysis', 'Open the loop']);
     expect(screen.queryByRole('heading', { name: 'Choose a loop' })).toBeNull();
     expect(screen.queryByRole('complementary')).toBeNull();
     expect(within(rowOf('FIC2')).getByText('Pressure')).toBeTruthy();
-    expect(within(rowOf('FIC1')).getByText('1001 · Polymerization Reactor 1')).toBeTruthy();
   });
 
   // CHG-317 (owner decisions 2 and 3 of 18 Dec): every loop's structure from ONE read of the structures (no read per row), a
@@ -147,7 +140,7 @@ describe('LoopRegistry list', () => {
     loops = [loop('FIC1'), loop('FIC2'), loop('FIC3')];
     open('/cpm/registry');
     expect(within(rowOf('FIC2')).getByText('Single loop')).toBeTruthy();
-    expect(within(rowOf('FIC1')).getByText(/Cascade · master/)).toBeTruthy();
+    expect(within(rowOf('FIC1')).getByText(/Cascade/)).toBeTruthy();
     const pick = screen.getByLabelText('Loop structure') as HTMLSelectElement;
     expect(Array.from(pick.options).map(o => o.textContent)).toEqual(expect.arrayContaining(['All loop structures', 'Single loop (2)', 'Cascade (1)']));
     fireEvent.change(pick, { target: { value: 'SINGLE' } });
@@ -171,12 +164,12 @@ describe('LoopRegistry list', () => {
     expect(readinessReads).not.toHaveBeenCalled();
   });
 
-  it('puts the search first in one filter row, then the dropdown and Export CSV', () => {
+  it('puts the search first in one filter row, then the dropdowns, Export CSV, and the tab’s own buttons at its end', () => {
     open('/cpm/registry');
     const row = screen.getByRole('group', { name: 'Loop filters' });
     const controls = Array.from(row.querySelectorAll('input, select, button')).map(e => e.getAttribute('aria-label') ?? e.textContent);
-    expect(controls).toEqual(['Find loop', 'Loops shown', 'Loop structure', 'Export CSV']);
-    expect((screen.getByLabelText('Find loop') as HTMLInputElement).placeholder).toBe('Search loop, description or unit');
+    expect(controls).toEqual(['Find loop', 'Loops shown', 'Loop structure', 'Export CSV', 'Bulk import', 'Add loop']);
+    expect((screen.getByLabelText('Find loop') as HTMLInputElement).placeholder).toBe('Search loop');
   });
 
   it('finds a loop by its unit name as shown', () => {
@@ -300,9 +293,7 @@ describe('LoopRegistry list', () => {
       loop('OFF_1', { monitoringEnabled: false, unit: 'u_unknown_unit' }),
     ];
     open('/cpm/registry?retired=1');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Valve position' })[0]);   // the head's (CHG-203: each card has one too)
     const text = document.querySelector('.cpm-registry')!.textContent!.replace(/OFF_1/g, '');   // the page, not the test's address probe
-    expect(text).toContain('Not fitted: the valve has no position signal.');
     expect(text).not.toMatch(/[A-Za-z0-9]_[A-Za-z0-9]|G13|G14|FAST_SELF_REG|OP_TO_VALVE|PRESET|\w+\/\w+\/\w/);   // a path has two slashes
   });
 });

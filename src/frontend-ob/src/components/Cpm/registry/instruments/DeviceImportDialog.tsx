@@ -4,6 +4,7 @@
  * File: choose or drop the Instrumental export (5 MB at most). Review: the server's dry run (nothing changes), the outcome counts
  * as pills that filter the rows (Unchanged hidden unless its pill is pressed), each row's change in plain words. Apply: the one
  * apply request, then what was done. Administrators only (owner Q5): the page gates the button, and this dialog says so too.
+ * CHG-450 (UI cleanup, owner review 21 Dec): the file note and its ?, and the refused-rows sentence, left.
  */
 import React, { useMemo, useRef, useState } from 'react';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
@@ -14,7 +15,6 @@ import { useImportDevices } from '../../../../hooks/useLoopTypes';
 import { useAuthStore } from '../../../../store/authStore';
 import { Dialog } from '../../../../ui/Dialog';
 import { Tabs, tabPanelProps } from '../../../../ui/Tabs';
-import { Toggletip } from '../../../../ui/Toggletip';
 import ReasonedButton from '../../ReasonedButton';
 import { queryErrorCopy } from '../../queryErrorCopy';
 import { isElevated } from '../structures/structureWords';
@@ -65,16 +65,10 @@ const FileStep: React.FC<{ chosen: Chosen | null; fileError: string | null; onFi
           <ObiFileUploadGoogle slot="leading-icon" />
           Choose CSV file
         </ObcButton>
-        <span className="lt-muted">or drop the device list exported from Instrumental</span>
+        <span className="lt-muted">or drop the file here</span>
         {chosen && <span className="lt-drop__file">{`${chosen.name} · ${n(chosen.rows, 'row', 'rows')}`}</span>}
       </div>
       {fileError && <p className="lt-error" role="alert">{fileError}</p>}
-      <p className="lt-note in-note">
-        The file is read as Instrumental exports it.
-        <Toggletip variant="how-to" label="Device list file">
-          <p>Only the columns CPA uses are read: tag, device id, type, manufacturer, model, protocol, area, unit, lifecycle, health and its time. The other columns are ignored. Nothing is changed until you apply.</p>
-        </Toggletip>
-      </p>
     </>
   );
 };
@@ -202,10 +196,7 @@ export const DeviceImportDialog: React.FC<{ onClose: () => void }> = ({ onClose 
         {step === 'review' && plan && <ReviewStep plan={plan} />}
         {step === 'apply' && counts && (applied
           ? (
-            <>
-              <p className="in-applied"><LtPill>Applied</LtPill>{`${summary(counts)} ${n(counts.rejected, 'row', 'rows')} refused.`}</p>
-              <p className="lt-note">Refused rows are not imported. Fix them in Instrumental and import again.</p>
-            </>
+            <p className="in-applied"><LtPill>Applied</LtPill>{`${summary(counts)} ${n(counts.rejected, 'row', 'rows')} refused.`}</p>
           )
           : (
             <p>

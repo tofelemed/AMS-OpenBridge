@@ -9,77 +9,48 @@
  * its own label with the ? (shown only there, in place of the generated column name); one ? per card, as the brief asked.
  * CHG-317 (loop types, owner-approved sample loop-types-registry-list.html): a Structure column after Type, its kinds behind the
  * ? in the head (and a card's own label at a narrow width), each loop's memberships from one read of every structure.
+ * CHG-450 (UI cleanup, owner review 21 Dec): Loop · Type · Structure · Ready for analysis · ›. The loop cell is the tag only (the
+ * description on hover); Plant unit and Valve position left (the loop's page shows both; "Degraded" still filters the valve
+ * position); no ? in the heads, so no card labels at a narrow width.
  */
 import React from 'react';
 import { Link } from 'react-router-dom';
 import type { CpmLoop } from '../../../api/cpmApi';
 import { DataTable, type Column } from '../../../ui/DataTable';
-import { Toggletip } from '../../../ui/Toggletip';
 import { TonePill } from '../shared';
 import { abnormalPill } from '../registryGap';
-import { describeLoop, placeOf, vpWord, type PlantLocations } from './loopFacts';
+import { describeLoop } from './loopFacts';
 import { loopTypeWord } from './loopWords';
 import { loopReadiness, readinessPill } from './readinessRules';
 import { WordPill } from './WordPill';
-import { StructureCell, StructureLabel } from './structures/StructureCell';
+import { StructureCell } from './structures/StructureCell';
 import type { Membership } from './structures/structureWords';
-
-const VP_HELP = [
-  'Connected: the valve’s position signal is read.',
-  'Not connected: the valve has a position signal, but it is not connected here.',
-  'Not fitted: the valve has no position signal.',
-  'Not applicable: the loop drives no valve.',
-];
-
-/** "Valve position" with its ?: the column head, and (CHG-203) a card's own label at a narrow width. */
-const VpLabel: React.FC<{ className: string }> = ({ className }) => (
-  <span className={className}>
-    Valve position
-    <Toggletip variant="how-to" label="Valve position">{VP_HELP.map(t => <p key={t}>{t}</p>)}</Toggletip>
-  </span>
-);
 
 export const RegistryList: React.FC<{
   rows: CpmLoop[];
-  locations: PlantLocations | undefined;
   hrefFor: (loopId: string) => string;
   onOpen: (loopId: string) => void;
   /** CHG-317: each loop's open structures, keyed by the upper-case loop id; undefined while the read is on its way. */
   structures?: Map<string, Membership[]>;
-}> = ({ rows, locations, hrefFor, onOpen, structures }) => {
+}> = ({ rows, hrefFor, onOpen, structures }) => {
   const columns: Array<Column<CpmLoop>> = [
     {
       key: 'loop', header: 'Loop',
       cell: loop => {
         const pill = abnormalPill(loop);
-        const text = describeLoop(loop);
         return (
-          <>
-            <span className="cpm-reg-tagline">
-              <Link to={hrefFor(loop.loopId)} className="cpm-reg-tag" tabIndex={-1} onClick={e => e.stopPropagation()}>{loop.loopId}</Link>
-              {pill && <TonePill tone={pill.tone} glyph={pill.glyph}>{pill.label}</TonePill>}
-            </span>
-            {text && <span className="cpm-reg-desc">{text}</span>}
-          </>
+          <span className="cpm-reg-tagline">
+            <Link to={hrefFor(loop.loopId)} className="cpm-reg-tag" tabIndex={-1} title={describeLoop(loop) || undefined}
+              onClick={e => e.stopPropagation()}>{loop.loopId}</Link>
+            {pill && <TonePill tone={pill.tone} glyph={pill.glyph}>{pill.label}</TonePill>}
+          </span>
         );
       },
     },
     { key: 'type', header: 'Type', cell: loop => loopTypeWord(loop.loopType) },
     {
-      key: 'structure', label: 'Structure',
-      header: <StructureLabel className="cpm-title-row" />,
-      cell: loop => (
-        <>
-          <StructureLabel className="cpm-reg-cardlabel" />
-          {structures ? <StructureCell memberships={structures.get(loop.loopId.toUpperCase())} hrefFor={hrefFor} /> : '—'}
-        </>
-      ),
-    },
-    { key: 'unit', header: 'Plant unit', cell: loop => placeOf(locations, loop).unit ?? '—' },
-    {
-      key: 'vp', label: 'Valve position',
-      header: <VpLabel className="cpm-title-row" />,
-      cell: loop => <><VpLabel className="cpm-reg-cardlabel" /><WordPill word={vpWord(loop)} /></>,
+      key: 'structure', header: 'Structure',
+      cell: loop => (structures ? <StructureCell memberships={structures.get(loop.loopId.toUpperCase())} hrefFor={hrefFor} /> : '—'),
     },
     {
       key: 'ready', header: 'Ready for analysis',
