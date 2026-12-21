@@ -7460,6 +7460,7 @@ switches a unit to ENFORCE after 14 days of watching.
 | CHG-445 | Closed-loop fits rank every dead time on one sample range; a best delay on the search edge or tau at its maximum = model not identified; a response faster than the samples gives no model (`RESPONSE_FASTER_THAN_SAMPLES`) (Flink) |
 | CHG-446 | Cascade speed ratio only from same-kind, identified models; a slave faster than its samples gives NOT_RESOLVABLE `SAMPLES_TOO_SLOW` with a lower bound (3 x the slave's sample grid) (Flink, frontend words) |
 
+- CHG-448: the plant savepoint script moves Short and Condition by savepoint too (`flink-stop-with-savepoint.sh short|condition|all`, `04b` restores them from `RESUME_SHORT_FROM` / `RESUME_CONDITION_FROM`); plant restore rehearsal on the lab PASS for all four jobs.
 - CHG-447: a cascade master step is no longer cut off as "cascade not closed" when the slave's samples arrive late (the job reading the slave's Kafka partition behind the master's, e.g. while catching up after a start): the last known slave mode is held while the step is open; only a slave mode seen out of CAS / RCAS censors it. Engine only (Response job); new optional state fields, no hash change. Tests: CascadePartnerCatchUpTest + 5 cascade classes, 27 run, 0 failures.
 
 **Lab results (details in the release notes):**
@@ -7504,7 +7505,7 @@ switches a unit to ENFORCE after 14 days of watching.
   quiet slot; use the v2.10.1 "Long only slow" rule (up to 60 min) before treating it as a failed restore.
 - **No recorded rehearsal from the plant jar for the final code:** the 18 Dec drill restored the Phase 2 jar from savepoints of the
   plant-code jar; later phases changed Long / Fusion state again (Phase 3 / 5 `Membership`, CHG-444 keyed state). The release notes
-  record the 20 Dec lab switch but not from which jar. Rehearse a strict restore from a savepoint of `8ba5d201` before the bundle (owner approved 21 Dec; CHG-448, in progress).
+  record the 20 Dec lab switch but not from which jar. DONE 21 Dec (CHG-448): savepoints taken on the plant jar `8ba5d201` restored strictly into the final jar for Short, Long, Condition and Fusion (no state skipped, no restore error); Long marks continuous across the swap (05:30, 05:45 plant jar; 06:00 final jar, buffer carried). The lab state was 30 min old, so plan the plant Long restore at 15-45 min.
 - **Long marks after the restore (CHG-444):** marks computed during the catch-up are recalculated when late samples arrive, so expect
   repeated records for the catch-up hour; marks of a loop that sent nothing while the clock jumped stay skipped (only in a real feed
   outage). Check with the query in the run sheet.
