@@ -81,9 +81,11 @@ export function lastChange(s: ControlStructure): string {
 export const StructuresTab: React.FC<{
   loops: CpmLoop[];
   addOpen: boolean;
+  /** The tab's own buttons, shown at the end of its filter row. */
+  actions?: React.ReactNode;
   importOpen: boolean;
   onDialogClose: () => void;
-}> = ({ loops, addOpen, importOpen, onDialogClose }) => {
+}> = ({ loops, addOpen, importOpen, onDialogClose, actions }) => {
   const [u, update, params] = useListParams(LIST_DEFAULTS);
   const navigate = useNavigate();
   const scope = useCpmScope();
@@ -142,6 +144,7 @@ export const StructuresTab: React.FC<{
             {STATUS_OPTIONS.map(([v, t]) => <option key={v} value={v}>{t} ({inScope.filter(s => inStatus(statusOf(s), v) && search(s) && (!kind || s.kind === kind)).length})</option>)}
           </select>
           <ObcButton variant="normal" onClick={exportCsv}>Export CSV</ObcButton>
+          {actions && <span className="lt-row-end">{actions}</span>}
         </div>
         {isLoading && <EmptyState title="Loading structures…" />}
         {isError && <QueryError title="Structures unavailable" error={error} retry={() => void refetch()} />}

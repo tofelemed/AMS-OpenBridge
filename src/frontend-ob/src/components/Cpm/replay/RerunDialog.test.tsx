@@ -120,7 +120,9 @@ describe('RerunCard and dialog', () => {
     renderCard();
     open();
     expect((screen.getByLabelText(/Current configuration/) as HTMLInputElement).disabled).toBe(true);
-    expect(screen.getByText('Not available yet.')).toBeTruthy();   // CHG-184: no release wording
+    // CHG-184: no release wording; CHG-449: the reason is hover text on the choice, not a line under it
+    expect(screen.getByLabelText(/Current configuration/).closest('label')?.getAttribute('title')).toBe('Not available yet');
+    expect(screen.queryByText('Not available yet.')).toBeNull();
     // CHG-192 (owner review item 16): the Configuration label in sentence case, no caps label
     expect(screen.getByText('Configuration').className).toBe('cpm-kv__label');
     expect(document.querySelector('[role="dialog"] .cpm-field__label')).toBeNull();

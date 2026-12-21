@@ -102,7 +102,7 @@ export const DeviceChip: React.FC<{
   <span className="lt6-device" title={deviceTip(health, conditions, diagnostics)}>
     {label && <span className="lt6-device__label">{label}</span>}
     <Link className="lt-link lt-mono" to={`/cpm/registry/instruments/${encodeURIComponent(tag)}`} title={`Open device ${tag}`}>{tag}</Link>
-    <DeviceState health={health} showSource={false} />
+    <DeviceState health={health} />
   </span>
 );
 

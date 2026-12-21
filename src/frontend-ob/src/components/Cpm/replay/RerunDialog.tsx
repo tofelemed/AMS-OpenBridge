@@ -41,10 +41,9 @@ export const RerunDialog: React.FC<{
         <label className="cpm-check">
           <input type="radio" name="rerun-config" checked readOnly /> Settings of this window
         </label>
-        <label className="cpm-check">
+        <label className="cpm-check" title="Not available yet">
           <input type="radio" name="rerun-config" disabled /> Current configuration
         </label>
-        <span className="cpm-reasoned__why">Not available yet.</span>
       </fieldset>
       {refusal && <p role="alert"><TonePill tone="bad">Not started</TonePill> {refusal}</p>}
       {line && <p role={line.tone === 'bad' ? 'alert' : 'status'}><TonePill tone={line.tone}>{line.pill}</TonePill> {line.text}</p>}

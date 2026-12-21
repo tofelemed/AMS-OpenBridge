@@ -22,6 +22,7 @@ export const FilterChip: React.FC<{
         aria-pressed={selected}
         aria-disabled={disabled || undefined}
         aria-describedby={why.describedBy}
+        title={why.title}
         onClick={() => { if (!disabled) onToggle(); }}
       >
         {selected && <span className="ui-icon ui-icon--small"><ObiCheckGoogle /></span>}

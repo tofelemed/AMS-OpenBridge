@@ -2,7 +2,7 @@
 
 /**
  * CHG-339 (loop types Phase 6B round 1, H2 design section 6 "Review"; owner decision 10: no side drawers):
- * /cpm/registry/instruments/health/effects, "What health would change", a sub-page of the Instruments tab ("‹ Instruments"
+ * /cpm/registry/instruments/health/effects, "Health effects", a sub-page of the Instruments tab ("‹ Instruments"
  * keeps the tab's filters in the address). The HEALTH_EFFECT records: per loop window, whether health changed the result
  * (Applied) or only would have (watch only), the effects in words, what changed, and the finding with and without device health.
  * The summary on top (windows, loops, each effect's count) is clickable: an effect narrows the list, the total shows all. Its own
@@ -32,7 +32,7 @@ import {
 import '../../looptypes/looptypes.css';
 import './health.css';
 
-const TITLE = 'What health would change';
+const TITLE = 'Health effects';
 
 const columns: Array<Column<HealthEffectItem>> = [
   { key: 'loop', header: 'Loop', cell: i => <Link className="lt-link" to={explorerHref(i.loopId)}>{i.loopId}</Link> },
@@ -111,7 +111,7 @@ export const HealthEffectsPage: React.FC = () => {
 
   return (
     <SubPage backHref={back} backLabel="Instruments" title={TITLE}
-      actions={<Link className="lt-link" to={healthModeHref(currentParams)}>Settings and history</Link>}>
+      actions={<Link className="lt-link" to={healthModeHref(currentParams)}>Health settings</Link>}>
       <section className="cpm-surface cpm-reg-section cpm-reg-section--wide" aria-label={TITLE}>
         <div className="cpm-compact cpm-reg-filters hl-filters" role="group" aria-label="Filters">
           <select className="cpm-select" aria-label="Plant unit" value={p.hunit} onChange={e => set({ hunit: e.target.value })}>

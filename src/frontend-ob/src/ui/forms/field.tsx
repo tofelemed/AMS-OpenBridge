@@ -33,12 +33,13 @@ export const FieldMessages: React.FC<FieldStateProps & { id: string }> = ({ id, 
   </>
 );
 
-/** For a button-like control: the visible reason, and the id that ties it to the control. */
+/** For a button-like control: the reason as hover text (title) plus a screen-reader copy tied to the control. */
 export function useDisabledReason(disabled?: boolean, reason?: string | null) {
   const id = useId();
   const show = !!disabled && !!reason;
   return {
     describedBy: show ? id : undefined,
-    note: show ? <span id={id} className="ui-meta">{reason}</span> : null,
+    title: show ? reason ?? undefined : undefined,
+    note: show ? <span id={id} className="ui-sr">{reason}</span> : null,
   };
 }

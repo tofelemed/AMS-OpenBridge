@@ -120,16 +120,11 @@ export const LoopRegistry: React.FC = () => {
   const hrefFor = (id: string) => loopPageHref(id, params);
 
   const narrowed = !!search || view !== 'current' || !!structureFilter;
-  // The Structures tab's own buttons stay beside the tabs until its filter row takes them (the structures phase).
-  const actions = (
+  const actions = <Tabs idBase="cpm-registry" label="Loop Registry" value={tab} options={TABS} onChange={onTab} />;
+  const structureActions = (
     <>
-      {tab === 'structures' && (
-        <>
-          <ReasonedButton variant="normal" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setLtDialog('import')}>Import CSV</ReasonedButton>
-          <ReasonedButton variant="raised" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setLtDialog('add')}>Add structure</ReasonedButton>
-        </>
-      )}
-      <Tabs idBase="cpm-registry" label="Loop Registry" value={tab} options={TABS} onChange={onTab} />
+      <ReasonedButton variant="normal" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setLtDialog('import')}>Import CSV</ReasonedButton>
+      <ReasonedButton variant="raised" disabled={!canManage} reason={NEEDS_MANAGE} onClick={() => setLtDialog('add')}>Add structure</ReasonedButton>
     </>
   );
   return (
@@ -137,7 +132,8 @@ export const LoopRegistry: React.FC = () => {
       <WorkspaceHeader page="/cpm/registry" title="Loop Registry" copy="" actions={actions} />
       {tab === 'structures' && (
         <div {...tabPanelProps('cpm-registry', 'structures')}>
-          <StructuresTab loops={loops} addOpen={ltDialog === 'add'} importOpen={ltDialog === 'import'} onDialogClose={() => setLtDialog(null)} />
+          <StructuresTab loops={loops} addOpen={ltDialog === 'add'} importOpen={ltDialog === 'import'} onDialogClose={() => setLtDialog(null)}
+            actions={structureActions} />
         </div>
       )}
       {tab === 'instruments' && (

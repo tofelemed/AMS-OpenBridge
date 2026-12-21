@@ -25,6 +25,7 @@ export const Accordion: React.FC<{
           className="ui-accordion__summary"
           aria-disabled={disabled || undefined}
           aria-describedby={why.describedBy}
+          title={why.title}
           onClick={e => {
             e.preventDefault();
             if (!disabled) onToggle(!open);
