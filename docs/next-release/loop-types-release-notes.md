@@ -1434,3 +1434,13 @@ untouched. Back-out savepoints of the pre-rehearsal loop-types jobs (a33252b2), 
 `savepoint-f63985-1ce57af1e2bf`, Condition `savepoint-09d500-8cdd0c6a4999`, Fusion `savepoint-0e508b-485e5657e0e1`.
 
 **Blockers.** None.
+
+### Lab containers on the final code (21 Dec 2026)
+
+Images built from 6093554d with the branch's compose file and the lab env file: `cplm-api` (code identical to its 19 Dec image,
+build cached), `traverse-ingestion-service` and `ams-frontend` rebuilt; the three containers recreated (frontend rollback tag
+`docker-ams-frontend:pre-lt-final`). All three healthy; gateway and API reads 200 (structures, cascade pair response, response
+events, instruments); :3000 serves the loop-class screen; a 2 min `cascade-closed` feed reached the samples topic through the new
+ingestion service (modes CAS / AUT as sent). The ingestion service's first loop-list fetch failed while cplm-api was still
+starting and the next fetches succeeded (start-order noise, no action). The lab has no instruments imported (0 rows), so the
+instrument screens show their empty state there. All 9 Flink jobs run the final jar 5e91d73e.
