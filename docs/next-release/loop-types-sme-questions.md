@@ -80,6 +80,6 @@ and, for a cascade, the master and the slave. "Not in the list" = add it to *All
 | B | Extruder melt temperature | Not in the list (TIC51406 heating medium, TIC51402 cooling water are D) |
 | B | Extruder melt pressure | PIC51208 (polymer pressure)? |
 
-*Crtical-Anser*: all 13 loops are in *All Loops* with the same priority. CPA will use its ranges and units for these loops; only
+*Crtical-Anser*: all 13 loops are in *All Loops* with the same priority. We will check its ranges and units against the ones CPA holds; only
 question 2.10 is open.
 
