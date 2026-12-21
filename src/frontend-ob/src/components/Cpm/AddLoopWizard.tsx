@@ -17,12 +17,14 @@
  * device (Administrators link); the review lists those changes and the line after saving says whether a structure waits.
  * CHG-381..383 (loop types Phase 6B round 2b): any structure kind with its settings and readiness; the Signals tab's "Structure
  * signals" (the extra signals a ratio, split range, override or feedforward needs), checked like the paths, saved as tags.
+ * CHG-451 (owner review 21 Dec 2026): in an edit every tab opens at once and "Update loop" saves from any tab (Add keeps its
+ * step order); the subtitle is the tag only; labels without the word "loop"; devices are linked on the loop page, not here;
+ * `startOn` opens any tab and `addStructure` starts a new structure on the Structure tab (the loop page's cards).
  */
 import React, { useMemo, useState } from 'react';
 import { useAuthStore } from '../../store/authStore';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import { Dialog } from '../../ui/Dialog';
-import { serviceName } from './loopName';
 import { Tabs, tabPanelProps } from '../../ui/Tabs';
 import { useActivateLoop, useCpmReadiness, useCpmRegistryContract } from '../../hooks/useCpm';
 import type { CpmLoop } from '../../api/cpmApi';
@@ -41,15 +43,10 @@ import { useLoopTypesEdit } from './registry/wizard/useLoopTypesEdit';
 import { isElevated } from './registry/structures/structureWords';
 import { memberSignalChecks, useStructureSignals } from './registry/wizard/memberSignals';
 import { memberSignalWord } from './looptypes/structureTypeWords';
+import { sourceTagOf } from './registry/loopFacts';
+import { LOOP_EDITOR_TAB_LIST as TABS, type LoopEditorTab } from './registry/wizard/editorTabs';
 
-const TABS = [
-  { value: 'identity', label: 'Identity' },
-  { value: 'classification', label: 'Classification' },
-  { value: 'structure', label: 'Structure' },
-  { value: 'signals', label: 'Signals' },
-  { value: 'review', label: 'Review' },
-] as const;
-type Tab = (typeof TABS)[number]['value'];
+type Tab = LoopEditorTab;
 const REVIEW = TABS.length - 1;
 const STRUCTURE = 2;
 const SIGNALS = 3;
@@ -61,17 +58,19 @@ const FALLBACK_TYPES = ['FIC', 'PIC', 'PIC_GAS', 'PIC_VAPOUR', 'LIC', 'TIC', 'UN
 export const AddLoopWizard: React.FC<{
   existing: CpmLoop[];
   editLoop?: CpmLoop;
-  /** CHG-326: "Link devices" on Instruments opens an edit straight on the Signals tab. */
-  startOn?: 'signals';
+  /** CHG-451: the tab an edit opens on (the loop page's card Edit, a readiness fix, ?edit=<tab>). */
+  startOn?: LoopEditorTab;
+  /** CHG-451: the loop page's "+ Add structure": a new structure is started on the Structure tab. */
+  addStructure?: boolean;
   onClose: () => void;
-}> = ({ existing, editLoop, startOn, onClose }) => {
+}> = ({ existing, editLoop, startOn, addStructure, onClose }) => {
   const contract = useCpmRegistryContract();
   const activate = useActivateLoop();
   const isEdit = !!editLoop;
   const canManage = useAuthStore(s => s.hasPermission('cpm.manage'));
   const elevated = useAuthStore(s => isElevated(s.user));
-  const lt = useLoopTypesEdit(editLoop?.loopId, elevated);
-  const [step, setStep] = useState(() => (isEdit && startOn === 'signals' ? SIGNALS : 0));
+  const lt = useLoopTypesEdit(editLoop?.loopId, elevated, isEdit && addStructure);
+  const [step, setStep] = useState(() => (isEdit && startOn ? Math.max(0, TABS.findIndex(t => t.value === startOn)) : 0));
   const [savedLoopId, setSavedLoopId] = useState<string | null>(null);
   // CHG-098 (SME review 2 #28): the prefilled form is kept as the "before" side of the review diff.
   const [original] = useState<WizardState | undefined>(() => editLoop ? initialForm(editLoop) : undefined);
@@ -96,14 +95,14 @@ export const AddLoopWizard: React.FC<{
   const nodeClash = !isEdit && form.loopId.trim() !== '' && !duplicate
     ? existing.find(l => historianNode(l.loopId) === historianNode(form.loopId))?.loopId ?? null
     : null;
-  const identityProblem = !form.loopId.trim() ? 'Loop tag is required'
-    : duplicate ? 'Loop tag: this tag already exists'
-    : loopIdIssue ? `Loop tag: ${loopIdIssue}`
-    : nodeClash ? `Loop tag collides with “${nodeClash}” in the historian`
-    : !form.displayName.trim() ? 'Service / description is required'
+  const identityProblem = !form.loopId.trim() ? 'Tag is required'
+    : duplicate ? 'Tag: this tag already exists'
+    : loopIdIssue ? `Tag: ${loopIdIssue}`
+    : nodeClash ? `Tag: same historian device as “${nodeClash}”`
+    : !form.displayName.trim() ? 'Description is required'
     : !form.site.trim() ? 'Site is required' : null;
   const modelIssue = isExplicit(form.model) && modelOf(form.model) === null;
-  const classificationProblem = modelIssue ? 'Loop model: complete or clear the explicit classification' : null;
+  const classificationProblem = modelIssue ? 'Model: complete or clear the explicit classification' : null;
   const ranges = rangeChecks(form);
   const paths = signalChecks(form, original);
   // CHG-383 (loop types Phase 5): the extra signals this loop carries for its structures (never required)
@@ -116,6 +115,8 @@ export const AddLoopWizard: React.FC<{
     ?? firstProblem(ranges, RANGE_LABELS) ?? memberProblem;
   const stepProblem = step === 0 ? identityProblem : step === 1 ? classificationProblem
     : step === STRUCTURE ? lt.problem : step === SIGNALS ? signalProblem : null;
+  // An edit saves from any tab, so it waits for every tab's first problem.
+  const editProblem = identityProblem ?? classificationProblem ?? lt.problem ?? signalProblem;
 
   const [finishing, setFinishing] = useState(false);
   const save = () => activate.mutate(activateRequestOf(form, editLoop, manualLoc), {
@@ -129,32 +130,33 @@ export const AddLoopWizard: React.FC<{
   const next = TABS[step + 1];
   const tab: Tab = TABS[step].value;
 
+  // A new structure that waits (an Engineer's, or one not ready) says so on the button's hover.
+  const saveButton = (
+    <ReasonedButton variant="raised" disabled={busy || (isEdit && editProblem !== null)} reason={busy ? null : editProblem}
+      title={lt.saveNote ?? undefined} onClick={save}>
+      {busy ? (isEdit ? 'Updating…' : 'Activating…') : (isEdit ? 'Update loop' : 'Activate loop')}
+    </ReasonedButton>
+  );
   const footer = savedLoopId
     ? <ObcButton variant="raised" onClick={onClose}>Close</ObcButton>
     : (
       <>
-        <ObcButton variant="flat" disabled={busy} onClick={onClose}>Cancel</ObcButton>
-        {step > 0 && <ObcButton variant="normal" disabled={busy} onClick={() => setStep(s => s - 1)}>Back</ObcButton>}
-        {next
+        <ObcButton variant="normal" disabled={busy} onClick={onClose}>Cancel</ObcButton>
+        {!isEdit && step > 0 && <ObcButton variant="normal" disabled={busy} onClick={() => setStep(s => s - 1)}>Back</ObcButton>}
+        {!isEdit && next
           ? <ReasonedButton variant="raised" disabled={stepProblem !== null} reason={stepProblem} onClick={() => setStep(s => s + 1)}>Next: {next.label} {'→'}</ReasonedButton>
-          : (
-            <span className="cpm-reasoned">
-              <ObcButton variant="raised" disabled={busy} onClick={save}>
-                {busy ? (isEdit ? 'Updating…' : 'Activating…') : (isEdit ? 'Update loop' : 'Activate loop')}
-              </ObcButton>
-              {lt.saveNote && <span className="cpm-reasoned__why">{lt.saveNote}</span>}
-            </span>
-          )}
+          : saveButton}
       </>
     );
+  const saveError = activate.isError ? (activate.error instanceof Error ? activate.error.message : String(activate.error)) : null;
 
   return (
     <Dialog open size="wide" title={isEdit ? 'Edit loop' : 'Add loop'} onClose={close} footer={footer}
-      subtitle={editLoop ? [editLoop.loopId, serviceName(editLoop)].filter(Boolean).join(' · ') : undefined}>
+      subtitle={editLoop?.loopId}>
       {savedLoopId ? <><SavedStructureNote after={lt.after} /><SavedReadiness readiness={readiness.data} /></> : (
         <div className="cpm-reg-editor">
           <Tabs idBase="cpm-loop-editor" label={isEdit ? 'Edit loop' : 'Add loop'} value={tab}
-            options={TABS.map((t, i) => ({ value: t.value, label: t.label, disabled: i > step }))}
+            options={TABS.map((t, i) => ({ value: t.value, label: t.label, disabled: !isEdit && i > step }))}
             onChange={v => setStep(TABS.findIndex(t => t.value === v))} />
           <div className="cpm-reg-editor__panel" {...tabPanelProps('cpm-loop-editor', tab)}>
             {step === 0 && (
@@ -163,19 +165,19 @@ export const AddLoopWizard: React.FC<{
             )}
             {step === 1 && <ClassificationTab form={form} contract={contract.data?.model} set={set} onForm={setForm} />}
             {step === STRUCTURE && (
-              <StructureTab loopId={editLoop?.loopId ?? form.loopId} {...lt.tab} earlierTopology={original?.model.topology ?? ''}
-                elevated={elevated} canManage={canManage} registered={!!editLoop} /* CHG-435: Normal mode required */ />
+              <StructureTab loopId={editLoop?.loopId ?? form.loopId} {...lt.tab} canManage={canManage} />
             )}
             {step === SIGNALS && (
               <SignalsTab form={form} original={original} paths={paths} ranges={ranges} set={set} onForm={setForm}
-                instruments={editLoop ? { loopId: editLoop.loopId, admin: elevated && canManage, onLinked: lt.onLinked, onGoStructure: () => setStep(STRUCTURE) } : undefined}
+                dcsTagOf={editLoop ? role => sourceTagOf(editLoop, role) : undefined}
                 structureSignals={{ signals: structureSignals, checks: memberChecks }} />
             )}
             {step === REVIEW && (
               <ReviewStep form={form} original={original} extra={lt.reviewRows}
                 // ApiError carries the server's problem detail (422 validation, 409 case-collision) — String() prefixed it with "Error:".
-                error={activate.isError ? (activate.error instanceof Error ? activate.error.message : String(activate.error)) : null} />
+                error={saveError} />
             )}
+            {step !== REVIEW && saveError && <p className="cpm-field__error" role="alert">{saveError}</p>}
           </div>
         </div>
       )}

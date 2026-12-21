@@ -3,9 +3,10 @@
 // CHG-168 (owner review, the approved sample and the answers of 11 Nov): a dialog titled "Add loop" / "Edit configuration" with
 // tabs Identity · Classification · Signals · Review and "Next: X →" (forward only through Next, back any time); help behind ?;
 // the ranges beside the signal paths; the review open; a Monitored switch (3a) and three valve-position choices (3b).
+// CHG-451 (owner review 21 Dec 2026): an edit opens every tab and saves from any tab; only the Ranges ? is left; no Copy.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { CpmLoop, CpmReadiness } from '../../../../api/cpmApi';
 
 vi.mock('@oicl/openbridge-webcomponents-react/components/button/button', () => ({
@@ -16,7 +17,6 @@ vi.mock('@oicl/openbridge-webcomponents-react/components/icon-button/icon-button
   ObcIconButton: (p: { children?: React.ReactNode; disabled?: boolean; onClick?: () => void }) =>
     React.createElement('button', { disabled: p.disabled, onClick: p.onClick }, p.children),
 }));
-vi.mock('@oicl/openbridge-webcomponents-react/icons/icon-content-copy-google', () => ({ ObiContentCopyGoogle: () => null }));
 // CHG-317..328: the loop-types reads (structures, normal mode, devices) answer empty here.
 vi.mock('../../../../hooks/useLoopTypes', () => {
   const q = (data: unknown) => ({ data, isLoading: false, isError: false, isSuccess: true, error: null, refetch: () => undefined });
@@ -54,6 +54,7 @@ vi.mock('../../../../hooks/useCpm', () => ({
 vi.mock('../../plantLocation', async (orig) => ({
   ...(await orig<typeof import('../../plantLocation')>()),
   PlantLocationPicker: () => null,
+  usePlantLocations: () => ({ data: undefined }),
 }));
 
 import { AddLoopWizard } from '../../AddLoopWizard';
@@ -70,12 +71,12 @@ const next = () => screen.getByRole('button', { name: /^Next: / }) as HTMLButton
 const tab = (name: string) => screen.getByRole('tab', { name }) as HTMLButtonElement;
 const pathInput = (role: string) => document.getElementById(`cpm-wizard-path-${role}`) as HTMLInputElement;
 const edit = (l: CpmLoop = loop) => render(<AddLoopWizard existing={[l]} editLoop={l} onClose={() => {}} />);
-const toTab = (n: number) => { for (let i = 0; i < n; i++) fireEvent.click(next()); };
+const update = () => screen.getByRole('button', { name: 'Update loop' }) as HTMLButtonElement;
+const go = (name: string) => fireEvent.click(tab(name));
 const saveEdit = (l: CpmLoop, change?: () => void) => {
   edit(l);
   change?.();
-  while (screen.queryByRole('button', { name: /^Next: / })) fireEvent.click(next());
-  fireEvent.click(screen.getByRole('button', { name: 'Update loop' }));
+  fireEvent.click(update());
   return mutate.mock.calls[0][0] as Record<string, unknown>;
 };
 
@@ -88,24 +89,33 @@ describe('AddLoopWizard tabs', () => {
     expect(screen.getByRole('dialog', { name: 'Edit loop' })).toBeTruthy();
     expect(screen.getAllByRole('tab').map(t => t.textContent)).toEqual(['Identity', 'Classification', 'Structure', 'Signals', 'Review']);
     for (const gone of ['Step 1 of 4', 'Governed registry workflow', 'Edit loop 45FIC-109', 'Windows & profile']) expect(screen.queryByText(gone)).toBeNull();
-    expect(next().textContent).toBe('Next: Classification →');
-    // CHG-192 (owner review item 16): the loop under the title on the band
-    expect(document.querySelector('.ui-dialog__subtitle')?.textContent).toBe('45FIC-109 · Feed flow');
+    // CHG-451: the tag only under the title; an edit has no Next / Back, Update loop on every tab
+    expect(document.querySelector('.ui-dialog__subtitle')?.textContent).toBe('45FIC-109');
+    expect(screen.queryByRole('button', { name: /^Next: / })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    expect(update().disabled).toBe(false);
   });
 
-  it('goes forward only through Next, and back by Back or an earlier tab', () => {
+  it('opens every tab of an edit at once, and saves from any of them', () => {
     edit();
+    for (const name of ['Signals', 'Structure', 'Review', 'Classification']) {
+      go(name);
+      expect(tab(name).getAttribute('aria-selected')).toBe('true');
+      expect(update()).toBeTruthy();
+    }
+  });
+
+  it('opens an edit on the tab asked for (the loop page)', () => {
+    render(<AddLoopWizard existing={[loop]} editLoop={loop} startOn="signals" onClose={() => {}} />);
+    expect(tab('Signals').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('keeps Add step by step: forward only through Next', () => {
+    render(<AddLoopWizard existing={[]} onClose={() => {}} />);
     expect(tab('Signals').getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(tab('Signals'));
     expect(tab('Identity').getAttribute('aria-selected')).toBe('true');
-    toTab(3);
-    expect(tab('Signals').getAttribute('aria-selected')).toBe('true');
-    expect(next().textContent).toBe('Next: Review →');
-    fireEvent.click(tab('Identity'));
-    expect(tab('Identity').getAttribute('aria-selected')).toBe('true');
-    toTab(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(tab('Identity').getAttribute('aria-selected')).toBe('true');
+    expect(next().textContent).toBe('Next: Classification →');
   });
 
   it('is titled Add loop for a new loop, and says why Next waits', () => {
@@ -113,56 +123,58 @@ describe('AddLoopWizard tabs', () => {
     expect(screen.getByRole('dialog', { name: 'Add loop' })).toBeTruthy();
     expect(document.querySelector('.ui-dialog__subtitle')).toBeNull();
     expect(next().disabled).toBe(true);
-    expect(screen.getByText('Loop tag is required')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Loop tag *'), { target: { value: '45fic-109' } });
+    expect(next().title).toBe('Tag is required');
+    fireEvent.change(screen.getByLabelText('Tag *'), { target: { value: '45fic-109' } });
     expect(screen.getByText('This tag already exists')).toBeTruthy();
-    expect(next().title).toBe('Loop tag: this tag already exists');
+    expect(next().title).toBe('Tag: this tag already exists');
   });
 
-  it('keeps the tag fixed in an edit and says why', () => {
+  it('keeps the tag fixed in an edit, without a note under it', () => {
     edit();
-    expect((screen.getByLabelText('Loop tag *') as HTMLInputElement).disabled).toBe(true);
-    expect(screen.getByText('The identity; it cannot change')).toBeTruthy();
+    expect((screen.getByLabelText('Tag *') as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByText('The identity; it cannot change')).toBeNull();
   });
 
-  it('keeps the help behind ? instead of paragraphs', () => {
+  it('keeps only the Ranges ?, its words without gate codes', () => {
     edit();
-    toTab(1);
-    expect(screen.queryByText(/The tag type only suggests a model/)).toBeNull();
-    expect(screen.queryByText('Classification source')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Loop model' }));
-    expect(screen.getByText(/The tag type only suggests a model/)).toBeTruthy();
-    toTab(2);
-    expect(screen.queryByText(/neither is cosmetic/)).toBeNull();
+    const helps = () => document.querySelectorAll('.ui-toggletip__button');
+    for (const name of ['Identity', 'Classification', 'Structure', 'Review']) {
+      go(name);
+      expect(helps()).toHaveLength(0);
+    }
+    go('Signals');
+    expect(helps()).toHaveLength(1);
+    expect(screen.queryByText(/OP range scales the output/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ranges' }));
-    expect(screen.getByText(/OP range normalises the output to 0–100/)).toBeTruthy();
+    expect(screen.getByText(/OP range scales the output to 0–100 %/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/G3|G10|G2r|G13|G14/);
   });
 });
 
 describe('AddLoopWizard checks (edit)', () => {
-  it('blocks Next on a half-declared range on the Signals tab, beside the field and the button', () => {
+  it('blocks Update loop on a half-declared range, the reason beside the field and on the button, from any tab', () => {
     edit();
-    toTab(3);
+    go('Signals');
     fireEvent.change(screen.getByLabelText('OP minimum'), { target: { value: '5' } });
-    expect(next().disabled).toBe(true);
-    expect(screen.getAllByText(/OP range is half-declared/).length).toBe(2);
-    expect(next().title).toMatch(/^OP maximum: OP range is half-declared/);
+    expect(update().disabled).toBe(true);
+    expect(screen.getAllByText(/OP range is half-declared/).length).toBeGreaterThan(0);
+    expect(update().title).toMatch(/^OP maximum: OP range is half-declared/);
+    go('Identity');
+    expect(update().disabled).toBe(true);
   });
 
-  it('blocks a malformed path, copies a path, and reviews only the changes with their effect, every setting open', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  it('lays the signals out as one table, blocks a malformed path, and reviews only the changes with their effect', () => {
     edit();
-    toTab(3);
+    go('Signals');
+    expect([...document.querySelectorAll('.cpm-sig-table thead th')].map(th => th.textContent!.replace('?', '').trim())).toEqual(['Signal', 'Path', 'Range / unit']);
+    expect([...document.querySelectorAll('.cpm-sig-table tbody th')].map(th => th.textContent)).toEqual(['PV *', 'SP *', 'OP *', 'Mode *', 'VP']);
+    expect(screen.queryByRole('button', { name: /^Copy / })).toBeNull();
     expect(pathInput('pv').title).toBe('marun/hdpe/u45/45fic-109.pv');
     fireEvent.change(pathInput('pv'), { target: { value: 'root.marun.u45.fic.pv' } });
-    expect(next().disabled).toBe(true);
-    expect(next().title).toMatch(/^PV path: Not a UNS contextual path/);
+    expect(update().disabled).toBe(true);
+    expect(update().title).toMatch(/^PV path: Not a UNS contextual path/);
     fireEvent.change(pathInput('pv'), { target: { value: 'marun/hdpe/u45/45fic-109x.pv' } });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy PV · Process variable * path' })); });
-    expect(writeText).toHaveBeenCalledWith('marun/hdpe/u45/45fic-109x.pv');
-    expect(screen.getByText('Copied')).toBeTruthy();
-    fireEvent.click(next());
+    go('Review');
     expect(screen.getByRole('heading', { name: 'Changes' })).toBeTruthy();
     const changes = screen.getByTestId('cpm-review-changes');
     expect(changes.textContent).toContain('marun/hdpe/u45/45fic-109.pv');
@@ -172,39 +184,18 @@ describe('AddLoopWizard checks (edit)', () => {
     const all = screen.getByRole('region', { name: 'All settings' });
     expect(within(all).getByText('…/45fic-109.sp').getAttribute('title')).toBe('marun/hdpe/u45/45fic-109.sp');
     expect(screen.queryByText('All settings after saving')).toBeNull();
-    expect(screen.getByRole('button', { name: 'How this loop is evaluated' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'How this loop is evaluated' })).toBeNull();
   });
 
-  it('says nothing has changed when nothing has', () => {
+  it('says No changes when nothing has changed', () => {
     edit();
-    toTab(4);
-    expect(screen.getByText('Nothing has changed. Saving re-submits the loop as it is.')).toBeTruthy();
-  });
-
-  it('copies through the http fallback when the clipboard API is missing (B11)', async () => {
-    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
-    const exec = vi.fn(() => true);
-    Object.defineProperty(document, 'execCommand', { value: exec, configurable: true });
-    edit();
-    toTab(3);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy SP · Setpoint * path' })); });
-    expect(exec).toHaveBeenCalledWith('copy');
-    expect(screen.getByText('Copied')).toBeTruthy();
-    Object.defineProperty(document, 'execCommand', { value: undefined, configurable: true });
-  });
-
-  it('says so when neither clipboard route works', async () => {
-    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
-    Object.defineProperty(document, 'execCommand', { value: () => false, configurable: true });
-    edit();
-    toTab(3);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy SP · Setpoint * path' })); });
-    expect(screen.getByText('Copy failed: select the text')).toBeTruthy();
+    go('Review');
+    expect(screen.getByText('No changes.')).toBeTruthy();
   });
 
   it('shows the empty VP field as a hint, not as a value, and adds the derived VP on request', () => {
     edit();
-    toTab(3);
+    go('Signals');
     expect(pathInput('vp').placeholder).toBe('Not mapped');
     fireEvent.click(screen.getByRole('button', { name: '+ add VP as …/45fic-109.vp' }));
     expect(pathInput('vp').value).toBe('marun/hdpe/u45/45fic-109.vp');
@@ -232,7 +223,7 @@ describe('AddLoopWizard saving (edit)', () => {
 
   it('offers three valve-position choices and saves Not fitted (owner answer 3b; CHG-201: the word the list uses)', () => {
     const req = saveEdit(loop, () => {
-      toTab(3);
+      go('Signals');
       const vp = screen.getByLabelText('Valve position') as HTMLSelectElement;
       expect(Array.from(vp.options).map(o => o.textContent)).toEqual(['Expected', 'Not fitted', 'Not applicable']);
       fireEvent.change(vp, { target: { value: 'NOT_INSTALLED' } });
@@ -243,20 +234,20 @@ describe('AddLoopWizard saving (edit)', () => {
 
   it('drops Not installed from Interacting loops, unless the loop already has it', () => {
     edit();
-    toTab(3);
-    const peers = () => Array.from((screen.getByLabelText('Interacting loops (G13)') as HTMLSelectElement).options).map(o => o.textContent);
+    go('Signals');
+    const peers = () => Array.from((screen.getByLabelText('Interacting loops') as HTMLSelectElement).options).map(o => o.textContent);
     expect(peers()).toEqual(['Derive (expected)', 'Expected', 'Not applicable']);
     cleanup();
     edit({ ...loop, engineering: { ...loop.engineering, peerApplicability: 'NOT_INSTALLED' } } as unknown as CpmLoop);
-    toTab(3);
+    go('Signals');
     expect(peers()).toEqual(['Derive (expected)', 'Expected', 'Not fitted', 'Not applicable']);
   });
 
   it('switches monitoring off and on, with the change and its effect in the review (owner answer 3a)', () => {
     const req = saveEdit(loop, () => {
-      toTab(1);
+      go('Classification');
       fireEvent.click(screen.getByRole('checkbox', { name: 'Monitored' }));
-      toTab(3);
+      go('Review');
       expect(screen.getByTestId('cpm-review-changes').textContent).toMatch(/on.*off.*No new results are produced after saving/);
       fireEvent.click(screen.getByRole('tab', { name: 'Identity' }));
     });
@@ -264,7 +255,7 @@ describe('AddLoopWizard saving (edit)', () => {
     mutate.mockReset();
     cleanup();
     const req2 = saveEdit({ ...loop, monitoringEnabled: false } as unknown as CpmLoop, () => {
-      toTab(1);
+      go('Classification');
       expect((screen.getByRole('checkbox', { name: 'Monitored' }) as HTMLInputElement).checked).toBe(false);
       fireEvent.click(screen.getByRole('checkbox', { name: 'Monitored' }));
       fireEvent.click(screen.getByRole('tab', { name: 'Identity' }));
@@ -290,7 +281,7 @@ describe('AddLoopWizard saving (edit)', () => {
     expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy();
   });
 
-  it('keeps the server error on the review', () => {
+  it('keeps the server error in sight', () => {
     activateError = new Error('Loop is locked by another change');
     saveEdit(loop);
     expect(screen.getByText('Loop is locked by another change')).toBeTruthy();
@@ -300,8 +291,8 @@ describe('AddLoopWizard saving (edit)', () => {
 describe('AddLoopWizard (add)', () => {
   it('waits for a site before Classification', () => {
     render(<AddLoopWizard existing={[]} onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Loop tag *'), { target: { value: 'fic9' } });
-    fireEvent.change(screen.getByLabelText('Service / description *'), { target: { value: 'Feed' } });
+    fireEvent.change(screen.getByLabelText('Tag *'), { target: { value: 'fic9' } });
+    fireEvent.change(screen.getByLabelText('Description *'), { target: { value: 'Feed' } });
     expect(next().disabled).toBe(true);
     expect(next().title).toBe('Site is required');
   });

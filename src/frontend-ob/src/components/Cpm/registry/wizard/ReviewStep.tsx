@@ -6,13 +6,18 @@
  * plant path ("…/fic10401.pv"), whole on hover; the pipeline windows are behind the All settings ?.
  * CHG-324 (loop types Phase 6A): the normal mode, a new structure and devices linked in this session join the Changes list
  * (a new loop shows Changes too when it has any of them).
+ * CHG-451 (owner review 21 Dec 2026): All settings without its "?" (engine internals), in the loop page's words (plant names,
+ * type and criticality words); "No changes." when nothing changed.
  */
 import React from 'react';
 import { SIGNAL_ROLES } from '../../plantLocation';
 import { applicabilitySummary } from '../../optionalInputs';
 import { shortPath } from '../signalPath';
-import { diffSettings, locationText, modelSummary, rangeText } from './changeSummary';
-import { PipelineHelp } from './PipelineHelp';
+import { usePlantLocations } from '../../plantLocation';
+import { placeOf } from '../loopFacts';
+import { criticalityWord, loopTypeWord } from '../loopWords';
+import { isExplicit } from './ClassificationStep';
+import { diffSettings, locationText, rangeText } from './changeSummary';
 import type { WizardState } from './wizardForm';
 import { MEMBER_SIGNAL_ROLES } from '../../../../api/cpm/structures';
 import { memberSignalWord } from '../../looptypes/structureTypeWords';
@@ -29,13 +34,17 @@ const Row: React.FC<{ label: string; children: React.ReactNode }> = ({ label, ch
 
 const AllSettings: React.FC<{ form: WizardState; isNew: boolean }> = ({ form, isNew }) => {
   const loc = { site: form.site, area: form.area, unit: form.unit };
+  const locations = usePlantLocations().data;
+  const place = placeOf(locations, form);
+  const placeText = locations ? [place.plant, place.area, place.unit].filter(Boolean).join(' · ') : '';
   return (
     <div className="cpm-review-list cpm-review-list--two">
-      {isNew && <Row label="Loop tag">{form.loopId || '—'}</Row>}
-      <Row label="Service">{form.displayName}</Row>
-      <Row label="Location">{locationText(form)}</Row>
-      <Row label="Type · criticality">{form.loopType} · {form.criticality}</Row>
-      <Row label="Loop model">{modelSummary(form.model, form.loopType)}</Row>
+      {isNew && <Row label="Tag">{form.loopId || '—'}</Row>}
+      <Row label="Description">{form.displayName}</Row>
+      <Row label="Location">{placeText || locationText(form)}</Row>
+      <Row label="Type">{loopTypeWord(form.loopType)}</Row>
+      <Row label="Criticality">{criticalityWord(form.criticality)}</Row>
+      <Row label="Model">{isExplicit(form.model) ? 'Set by a person' : 'Set from the loop type'}</Row>
       <Row label="Gate profile">{form.thresholdProfileId.trim() || 'default'}</Row>
       {SIGNAL_ROLES.map(role => (
         <Row key={role} label={`${role.toUpperCase()} path`}>
@@ -50,10 +59,10 @@ const AllSettings: React.FC<{ form: WizardState; isNew: boolean }> = ({ form, is
           <span className="cpm-mono" title={form.memberSignals![r]!.trim()}>{shortPath(form.memberSignals![r]!.trim(), loc)}</span>
         </Row>
       ))}
-      <Row label="PV range">{rangeText(form.pvMin, form.pvMax, form.pvUnit)}{!form.pvMin.trim() && !form.pvMax.trim() ? ' (PV band stays ±0.5 EU)' : ''}</Row>
+      <Row label="PV range">{rangeText(form.pvMin, form.pvMax, form.pvUnit)}</Row>
       <Row label="OP range">{rangeText(form.opMin, form.opMax)}</Row>
       <Row label="Optional inputs">{applicabilitySummary(form.vpApplicability, form.peerApplicability)}</Row>
-      <Row label="Monitoring">{form.enableMonitoring ? 'Enabled on save' : 'Registered only'}</Row>
+      <Row label="Monitored">{form.enableMonitoring ? 'Yes' : 'No'}</Row>
     </div>
   );
 };
@@ -72,7 +81,7 @@ export const ReviewStep: React.FC<{
       {(original || extra.length > 0) && (
         <Part title="Changes">
           {changes.length === 0
-            ? <p className="cpm-copy">Nothing has changed. Saving re-submits the loop as it is.</p>
+            ? <p className="cpm-copy">No changes.</p>
             : (
               <div className="cpm-review-list" data-testid="cpm-review-changes">
                 {changes.map(c => (
@@ -90,7 +99,7 @@ export const ReviewStep: React.FC<{
             )}
         </Part>
       )}
-      <Part title="All settings" help={<PipelineHelp />}>
+      <Part title="All settings">
         <AllSettings form={form} isNew={!original} />
       </Part>
       {error && <p className="cpm-field__error">{error}</p>}

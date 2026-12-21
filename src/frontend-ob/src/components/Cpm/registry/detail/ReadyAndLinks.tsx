@@ -1,33 +1,48 @@
 /**
  * CHG-201 (owner-approved mockup, 15 Nov 2026): the Loop detail page's Ready for analysis and Linked loops cards.
  * Ready for analysis: the checklist from the one shared rule (readinessRules, the list column's too), ✓ in the neutral tone and !
- * in amber (owner Q3: no green for a normal state), each missing item with why it matters and how to fix it; the count's pill at
- * the head's end. Linked loops: each link said from this loop's side, the other loop a link to its page (the list's address kept);
- * an empty card says what to do (CHG-203: in one short sentence), and a stand-alone loop that none are expected.
+ * in amber (owner Q3: no green for a normal state); the count's pill at the head's end. Linked loops: each link said from this
+ * loop's side, the other loop a link to its page (the list's address kept).
+ * CHG-451 (owner review 21 Dec 2026): a missing item's "... in Edit loop" sentence became a link that opens Edit loop on the tab
+ * that fixes it; the sentence itself is the item's hover text. An empty Linked loops card says "None" or "Stand-alone".
  */
 import React from 'react';
 import { Link } from 'react-router-dom';
 import type { CpmLoop } from '../../../../api/cpmApi';
 import { peerApplicabilityOf } from '../../optionalInputs';
 import { relationWord } from '../loopWords';
-import type { LoopReadiness } from '../readinessRules';
+import type { LoopReadiness, ReadinessKey } from '../readinessRules';
 import { readinessPill } from '../readinessRules';
 import { WordPill } from '../WordPill';
+import type { LoopEditorTab } from '../wizard/editorTabs';
 import { Section } from './Section';
 
-export const ReadySection: React.FC<{ readiness: LoopReadiness }> = ({ readiness }) => (
+/** Where each missing item is fixed: the Edit loop tab and the link's words. The plant model item is fixed by Resend. */
+const FIX: Partial<Record<ReadinessKey, [LoopEditorTab, string]>> = {
+  signals: ['signals', 'Connect'],
+  ranges: ['signals', 'Set ranges'],
+  vp: ['signals', 'Connect'],
+  links: ['signals', 'Set interacting loops'],
+  monitoring: ['classification', 'Turn on'],
+  loopType: ['identity', 'Choose type'],
+};
+
+export const ReadySection: React.FC<{ readiness: LoopReadiness; onFix?: (tab: LoopEditorTab) => void }> = ({ readiness, onFix }) => (
   <Section title="Ready for analysis" end={<WordPill word={readinessPill(readiness.missing)} />}>
     <ul className="cpm-reg-checklist">
-      {readiness.items.map(item => (
-        <li key={item.key} className="cpm-reg-checklist__item">
-          <span className={`cpm-reg-checklist__mark cpm-reg-checklist__mark--${item.ok ? 'ok' : 'warn'}`} aria-hidden>{item.ok ? '✓' : '!'}</span>
-          <span>
-            <span className="ui-sr">{item.ok ? 'Done: ' : 'To set: '}</span>
-            {item.title}
-            {item.why && <span className="cpm-reg-checklist__why">{item.why}</span>}
-          </span>
-        </li>
-      ))}
+      {readiness.items.map(item => {
+        const fix = !item.ok && onFix ? FIX[item.key] : undefined;
+        return (
+          <li key={item.key} className="cpm-reg-checklist__item" title={item.why}>
+            <span className={`cpm-reg-checklist__mark cpm-reg-checklist__mark--${item.ok ? 'ok' : 'warn'}`} aria-hidden>{item.ok ? '✓' : '!'}</span>
+            <span>
+              <span className="ui-sr">{item.ok ? 'Done: ' : 'To set: '}</span>
+              {item.title}
+              {fix && <button type="button" className="lt-link cpm-reg-checklist__fix" onClick={() => onFix!(fix[0])}>{fix[1]}</button>}
+            </span>
+          </li>
+        );
+      })}
     </ul>
   </Section>
 );
@@ -45,11 +60,7 @@ export const LinksSection: React.FC<{ loop: CpmLoop; hrefFor: (loopId: string) =
           ))}
         </ul>
       ) : (
-        <p className="cpm-reg-empty">
-          {standAlone
-            ? 'A stand-alone loop: no linked loops are expected.'
-            : 'No linked loops yet: link them in the plant model, then use Resend to analysis.'}
-        </p>
+        <p className="cpm-reg-empty">{standAlone ? 'Stand-alone' : 'None'}</p>
       )}
     </Section>
   );

@@ -12,12 +12,11 @@
  * placeholder). Picking from the asset model removes the whole class.
  *
  * Manual entry stays available because the UNS is often loaded AFTER the first
- * loops are onboarded — but it is an explicit opt-in, and unmodelled locations
- * are flagged rather than silently accepted.
+ * loops are onboarded: it is used when the asset model has no sites or cannot
+ * be read (CHG-451 removed the "Enter manually" button), and unmodelled
+ * locations are flagged rather than silently accepted.
  */
-import React, { useId, useState } from 'react';
-import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
-import { Toggletip } from '../../ui/Toggletip';
+import React, { useId } from 'react';
 import { Field, Grid, Part } from './registry/wizard/editorParts';
 import { useQuery } from '@tanstack/react-query';
 import { apiFetch } from '../../api/apiFetch';
@@ -206,8 +205,9 @@ export function isResolvablePath(path: string): boolean {
 // ── the picker ─────────────────────────────────────────────────────────────
 
 /**
- * CHG-168 (owner review): a titled part, "Plant location", its help behind the ? and Enter manually (or Pick from asset model)
- * at the title's end. Before a site is picked, Area and Unit say "— choose a site first —" (they said nothing was modelled).
+ * CHG-168 (owner review): a titled part, "Plant location".
+ * CHG-451 (owner review 21 Dec 2026): its "?" and the Enter manually / Pick from asset model button went; the location is typed
+ * only when the asset model has no sites or cannot be read. Before a site is picked, Area and Unit say "— choose a site first —" (they said nothing was modelled).
  * The manual-entry and unknown-location sentences are warnings, so they stay on screen.
  */
 export const PlantLocationPicker: React.FC<{
@@ -224,7 +224,6 @@ export const PlantLocationPicker: React.FC<{
   const sites = useSiteFilters();
   const areas = useAreaFilters(value.site);
   const units = useUnitFilters(value.site, value.area);
-  const [manual, setManual] = useState(false);
   const id = useId();
 
   const siteOptions = sites.data ?? [];
@@ -238,7 +237,7 @@ export const PlantLocationPicker: React.FC<{
   const unitUnknown = !!value.unit && !!units.data && !unitOptions.some(o => o.segment === value.unit);
 
   const modelEmpty = !!sites.data && siteOptions.length === 0;
-  const useManual = manual || modelEmpty;
+  const useManual = modelEmpty || sites.isError;
 
   // Effective mode (explicit toggle OR forced by an empty model) drives the
   // wizard's allowUnmodelledLocation, so report the derived value, not the flag.
@@ -263,11 +262,7 @@ export const PlantLocationPicker: React.FC<{
   const noSite = !value.site;
 
   return (
-    <Part title="Plant location"
-      help={<Toggletip variant="how-to" label="Plant location"><p>Picked from the UNS asset model, so the loop’s signal paths resolve against real assets.</p></Toggletip>}
-      end={!modelEmpty && !sites.isError
-        ? <ObcButton variant="flat" disabled={disabled} onClick={() => setManual(!useManual)}>{useManual ? 'Pick from asset model' : 'Enter manually'}</ObcButton>
-        : undefined}>
+    <Part title="Plant location">
       <Grid>
         <Field id={`${id}-site`} label="Site *">
           {useManual ? (
@@ -319,18 +314,10 @@ export const PlantLocationPicker: React.FC<{
         </Field>
       </Grid>
       {sites.isError && (
-        <p className="cpm-field__error">Could not read the asset model — enter the location manually and verify it later.</p>
+        <p className="cpm-field__error">Could not read the asset model: type the location.</p>
       )}
       {modelEmpty && !sites.isError && (
-        <p className="cpm-copy">
-          No sites exist in the asset model yet, so the location is entered manually. Load the UNS
-          hierarchy to pick from a list and to have loop signals resolve against real assets.
-        </p>
-      )}
-      {useManual && !modelEmpty && (
-        <p className="cpm-copy cpm-tone-warn">
-          Manual entry — the value is not checked against the asset model, and activation will need the &quot;allow unmodelled location&quot; override.
-        </p>
+        <p className="cpm-copy">No sites in the asset model yet: type the location.</p>
       )}
       {(siteUnknown || unitUnknown) && (
         <p className="cpm-copy cpm-tone-warn">

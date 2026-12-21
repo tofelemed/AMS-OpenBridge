@@ -17,6 +17,8 @@ export const DATA_WORD: Record<DataState, string> = {
 };
 
 export interface SignalRow {
+  /** The signal's key in the tag map (PV, SP, OP, MODE, VP, VP_B ...). */
+  key: string;
   role: string;
   name: string;
   /** The pen in the one signal colour source (--signal-*); null for a role that has none. */
@@ -69,10 +71,10 @@ export function signalRows(loop: CpmLoop, readiness: Readiness | undefined): Sig
     if (!sourceTag) {
       const expected = REQUIRED.has(key) || (key === 'VP' && vpExpected);
       const missing = key === 'VP' ? vpWord(loop).label : 'Not connected';
-      return { role, name, pen, sourceTag, missing, unit, range, data: expected ? 'expected' : 'none-expected' };
+      return { key, role, name, pen, sourceTag, missing, unit, range, data: expected ? 'expected' : 'none-expected' };
     }
     const data: DataState = samples === null ? 'unknown' : !samples || (key === 'VP' && vpHeld) ? 'none' : 'receiving';
-    return { role, name, pen, sourceTag, missing: null, unit, range, data };
+    return { key, role, name, pen, sourceTag, missing: null, unit, range, data };
   };
 
   return [

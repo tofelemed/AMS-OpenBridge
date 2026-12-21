@@ -1,10 +1,12 @@
 // CHG-321..324 (loop types Phase 6A, owner decisions 1 and 4 of 18 Dec): the loop form's Structure tab sits between
 // Classification and Signals. It holds the normal mode and this loop's structures; a new structure is saved right after the
 // loop (it needs the loop registered), listed in the review first. An Engineer's cascade is sent for confirmation, an
-// Administrator's is confirmed on save. The replaced "Control structure" value is kept as it was and shown read-only.
+// Administrator's is confirmed on save. The replaced "Control structure" value is kept as it was.
+// CHG-451 (owner review 21 Dec 2026): every tab of an edit opens at once; Normal mode required, Loop class and device links
+// moved to the loop page; the structures link to their pages (no Change / End here).
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { CpmLoop } from '../../../../api/cpmApi';
 import { useAuthStore } from '../../../../store/authStore';
@@ -54,7 +56,7 @@ vi.mock('../../../../hooks/useCpm', () => ({
   useCpmResolutions: () => ({ data: undefined }),
   useCpmLoops: () => ({ data: { loops: [{ loopId: 'LIC20601', isActive: true, displayName: 'Level' }] } }),
 }));
-vi.mock('../../plantLocation', async (orig) => ({ ...(await orig<typeof import('../../plantLocation')>()), PlantLocationPicker: () => null }));
+vi.mock('../../plantLocation', async (orig) => ({ ...(await orig<typeof import('../../plantLocation')>()), PlantLocationPicker: () => null, usePlantLocations: () => ({ data: undefined }) }));
 
 import { AddLoopWizard } from '../../AddLoopWizard';
 
@@ -67,7 +69,8 @@ const loop = {
 } as unknown as CpmLoop;
 
 const as = (role: string) => useAuthStore.setState({ user: { user_id: '1', username: 'u', email: 'u@x', role, is_active: true, permissions: ['cpm.manage'] } });
-const next = () => fireEvent.click(screen.getByRole('button', { name: /^Next: / }));
+const go = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
+const update = () => screen.getByRole('button', { name: 'Update loop' }) as HTMLButtonElement;
 const open = () => render(<MemoryRouter><AddLoopWizard existing={[loop]} editLoop={loop} onClose={() => undefined} /></MemoryRouter>);
 
 beforeEach(() => { createStructure.mockReset(); setNormalMode.mockReset(); mutate.mockReset(); createLink.mockReset(); });
@@ -78,42 +81,35 @@ describe('loop form Structure tab', () => {
     as('Engineer');
     open();
     expect(screen.getAllByRole('tab').map(t => t.textContent)).toEqual(['Identity', 'Classification', 'Structure', 'Signals', 'Review']);
-    next();
+    go('Classification');
     expect(screen.queryByLabelText('Control structure')).toBeNull();
-    next();
+    go('Structure');
     expect(screen.getByRole('combobox', { name: 'Normal mode' })).toBeTruthy();
-    // CHG-435: Normal mode required, changed in its centred dialog
-    expect(screen.getByText('Always, except in Automatic')).toBeTruthy();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Change' })[0]);
-    expect((screen.getByRole('combobox', { name: 'Required' }) as HTMLSelectElement).value).toBe('EXCEPT_MODES');
-    expect((screen.getByRole('checkbox', { name: 'Automatic' }) as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Normal mode required' })).getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('dialog', { name: 'Normal mode required' })).toBeNull();
-    // CHG-428: Loop class beside it, changed in its centred dialog
-    expect(screen.getByText('Voted measurement (2 of 3)')).toBeTruthy();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Change' })[1]);
-    expect((screen.getByRole('combobox', { name: 'Measurement' }) as HTMLSelectElement).value).toBe('VOTED_2OO3');
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Loop class' })).getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('dialog', { name: 'Loop class' })).toBeNull();
+    // CHG-451: Normal mode required and Loop class are on the loop page; no Change / End / "?" / Earlier setting here
+    expect(screen.queryByText('Always, except in Automatic')).toBeNull();
+    expect(screen.queryByText('Voted measurement (2 of 3)')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
+    expect(document.querySelectorAll('.ui-toggletip__button')).toHaveLength(0);
     expect(screen.getByText('Single loop')).toBeTruthy();
-    expect(screen.getByText(/Earlier setting:/)).toBeTruthy();
+    expect(screen.queryByText(/Earlier setting:/)).toBeNull();
   });
 
   it('saves the normal mode and an Engineer’s cascade after the loop, sent for confirmation', async () => {
     as('Engineer');
     mutate.mockImplementation((req: Record<string, unknown>, o: { onSuccess: (l: CpmLoop) => unknown }) => o.onSuccess(loop));
     open();
-    next(); next();
+    go('Structure');
     fireEvent.change(screen.getByRole('combobox', { name: 'Normal mode' }), { target: { value: 'AUT' } });
     fireEvent.click(screen.getByRole('button', { name: '+ Add structure' }));
-    expect((screen.getByRole('button', { name: /^Next: / }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText('Slave loop'), { target: { value: 'LIC20601' } });
-    next(); next();
+    expect(update().disabled).toBe(true);
+    // Phase 4 (CHG-45x) role-only labels: "Slave" (was "Slave loop")
+    fireEvent.change(screen.getByLabelText('Slave'), { target: { value: 'LIC20601' } });
+    go('Review');
     expect(screen.getByTestId('cpm-review-changes').textContent).toMatch(/Normal mode.*Not set.*Automatic/);
     expect(screen.getByText(/Cascade master of LIC20601/)).toBeTruthy();
     expect(screen.getByText('Waits for a second person to confirm')).toBeTruthy();
-    expect(screen.getByText('The cascade is sent for confirmation')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Update loop' }));
+    expect(update().title).toBe('The cascade is sent for confirmation');
+    fireEvent.click(update());
     expect((mutate.mock.calls[0][0] as { model?: { topology?: string } }).model?.topology).toBe('CASCADE_MASTER');
     expect(await screen.findByText('Sent for confirmation')).toBeTruthy();
     expect(setNormalMode).toHaveBeenCalledWith({ loopId: 'TIC20601', normalMode: 'AUT' });
@@ -122,17 +118,12 @@ describe('loop form Structure tab', () => {
     });
   });
 
-  it('shows the PV device on Signals: an Administrator links the suggested one, an Engineer reads why not', () => {
-    as('Engineer');
-    open();
-    next(); next(); next();
-    expect(screen.getAllByText('Only an administrator can link devices').length).toBeGreaterThan(0);
-    cleanup();
+  it('links no device on Signals: that is on the loop page', () => {
     as('Admin');
     open();
-    next(); next(); next();
-    expect((screen.getByRole('combobox', { name: 'Instrument' }) as HTMLSelectElement).value).toBe('TT20601');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Confirm' })[0]);
-    expect(createLink.mock.calls[0][0]).toMatchObject({ loopId: 'TIC20601', req: { signalRole: 'PV', tagName: 'TT20601', fromSuggestion: true } });
+    go('Signals');
+    expect(screen.queryByRole('combobox', { name: 'Instrument' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull();
+    expect(createLink).not.toHaveBeenCalled();
   });
 });

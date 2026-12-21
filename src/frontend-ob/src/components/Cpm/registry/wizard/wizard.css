@@ -1,15 +1,31 @@
-/* CHG-098 (SME review 2 #28): registry wizard - full-width signal paths, change review, pipeline help.
+/* CHG-098 (SME review 2 #28): registry wizard - signal paths, change review.
    CHG-168 (owner review): the role's pen beside its label, the review's settings in two columns. Tokens only. */
 
-/* One path per row: the label (with the role's pen) over the field, which takes the dialog's width, so a long UNS path is not cut off. */
-.cpm-path-list { display: flex; flex-direction: column; gap: var(--traverse-space-3); }
-.cpm-path-field { min-width: 0; }
+/* CHG-451: the Signals tab's one table, Signal - Path - Range / unit; the path takes the room, the range inputs stay narrow. */
+.cpm-sig-table { width: 100%; border-collapse: collapse; }
+.cpm-sig-table th, .cpm-sig-table td {
+  padding: var(--traverse-space-2) var(--traverse-space-3) var(--traverse-space-2) 0; border-bottom: 1px solid var(--traverse-border-subtle);
+  text-align: start; vertical-align: top;
+}
+.cpm-sig-table thead th { color: var(--traverse-text-secondary); font-size: var(--cpm-text-small); font-weight: 600; }
+.cpm-sig-table__signal { width: 8rem; white-space: nowrap; font-weight: 400; }
+.cpm-sig-table__path { width: 100%; min-width: 14rem; }
+.cpm-sig-table__path > .cpm-input, .cpm-sig-table__path > span, .cpm-sig-table__range > span:not(.cpm-sig-table__ranges) { display: block; }
+.cpm-sig-table__path > .cpm-input { width: 100%; box-sizing: border-box; }
+.cpm-sig-table__range { white-space: nowrap; }
+.cpm-sig-table__ranges { display: inline-flex; align-items: center; gap: var(--traverse-space-1); }
+.cpm-sig-table__num { width: 5rem; }
+.cpm-sig-table__unit { width: 6rem; }
 .cpm-path-field__label { display: inline-flex; align-items: center; gap: var(--traverse-space-2); }
-.cpm-path-field__row { display: flex; align-items: center; gap: var(--traverse-space-1); flex-wrap: wrap; min-width: 0; }
-.cpm-path-field__input { flex: 1 1 18rem; min-width: 0; }
-.cpm-path-field__status { font-size: var(--cpm-text-caption); color: var(--traverse-text-secondary); min-width: 0; }
 .cpm-path-field__warn { color: var(--tone-warning); font-size: var(--cpm-text-caption); }
-.cpm-path-field__add { cursor: pointer; align-self: flex-start; }
+.cpm-path-field__add { margin-top: var(--traverse-space-1); }
+
+@media (max-width: 720px) {
+  .cpm-sig-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .cpm-sig-table tr { display: grid; padding: var(--traverse-space-2) 0; border-bottom: 1px solid var(--traverse-border-subtle); }
+  .cpm-sig-table th, .cpm-sig-table td { display: block; width: auto; min-width: 0; padding: 2px 0; border: 0; }
+  .cpm-sig-table__range { white-space: normal; }
+}
 
 /* Review: label over value on narrow screens, side by side otherwise; All settings in two columns. */
 .cpm-review-list { display: flex; flex-direction: column; margin: var(--traverse-space-2) 0 0; }
@@ -30,3 +46,6 @@
   .cpm-review-row { grid-template-columns: 1fr; }
   .cpm-review-change__effect { grid-column: 1; }
 }
+
+/* CHG-451: the Monitored box alone in its grid cell sits level with the fields beside it. */
+.cpm-reg-field--check { align-self: end; min-height: var(--traverse-space-8); justify-content: center; }

@@ -1,0 +1,11 @@
+/* CHG-451 (owner review 21 Dec 2026): the Loop detail page's device actions, Structure card and readiness actions. Tokens only. */
+
+.cpm-reg-devacts { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--traverse-space-2); }
+.cpm-reg-section__end { display: inline-flex; align-items: center; gap: var(--traverse-space-2); }
+
+/* Structure card: the memberships, then the mode facts with their Change. */
+.cpm-reg-struct__add { margin: var(--traverse-space-2) 0 var(--traverse-space-3); }
+.cpm-reg-kv__value .cpm-reg-change { margin-inline-start: var(--traverse-space-2); }
+
+/* Ready for analysis: the fix as a link after the item's title. */
+.cpm-reg-checklist__fix { margin-inline-start: var(--traverse-space-2); }

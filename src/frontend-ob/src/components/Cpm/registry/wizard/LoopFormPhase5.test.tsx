@@ -61,7 +61,7 @@ vi.mock('../../../../hooks/useCpm', () => ({
   useCpmResolutions: () => ({ data: undefined }),
   useCpmLoops: () => ({ data: { loops: ['FIC10401', 'PV30320A', 'PV30320B'].map(loopId => ({ loopId, isActive: true, displayName: '' })) } }),
 }));
-vi.mock('../../plantLocation', async (orig) => ({ ...(await orig<typeof import('../../plantLocation')>()), PlantLocationPicker: () => null }));
+vi.mock('../../plantLocation', async (orig) => ({ ...(await orig<typeof import('../../plantLocation')>()), PlantLocationPicker: () => null, usePlantLocations: () => ({ data: undefined }) }));
 
 import { AddLoopWizard } from '../../AddLoopWizard';
 
@@ -77,7 +77,8 @@ const ratio: ControlStructure = {
 };
 
 const as = (role: string) => useAuthStore.setState({ user: { user_id: '1', username: 'u', email: 'u@x', role, is_active: true, permissions: ['cpm.manage'] } });
-const next = () => fireEvent.click(screen.getByRole('button', { name: /^Next: / }));
+const go = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
+const update = () => screen.getByRole('button', { name: 'Update loop' }) as HTMLButtonElement;
 const open = (l: CpmLoop = loop) => render(<MemoryRouter><AddLoopWizard existing={[l]} editLoop={l} onClose={() => undefined} /></MemoryRouter>);
 const plain = { ...loop, tags: { ...(loop.tags as Record<string, string>), VP_B: undefined } } as unknown as CpmLoop;
 
@@ -89,32 +90,33 @@ describe('loop form, Phase 5 kinds', () => {
     as('Engineer');
     structures.list = [ratio];
     open();
-    next(); next(); next();
-    expect(screen.getByRole('heading', { name: 'Structure signals' })).toBeTruthy();
+    go('Signals');
+    // CHG-451: rows of the one Signals table, after the main signals
     // its ratio role carries wild flow and ratio set point; valve B position shows because it is stored
     expect(screen.getByRole('textbox', { name: 'Wild flow' })).toBeTruthy();
     expect(screen.getByRole('textbox', { name: 'Ratio set point' })).toBeTruthy();
     expect((screen.getByRole('textbox', { name: 'Valve B position' }) as HTMLInputElement).value).toBe('marun/hdpe/u45/fic10403.vpb');
-    expect(screen.getByText('Needed unless the wild flow has its own loop in the structure.')).toBeTruthy();
+    expect(screen.getByText('Wild flow').closest('label')!.getAttribute('title')).toMatch(/^Needed unless the wild flow has its own loop in the structure\./);
     fireEvent.click(screen.getByRole('button', { name: /add as .*fic10403\.wild_flow/ }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Ratio set point' }), { target: { value: 'bad path' } });
     expect(screen.getByText('Contains a space: UNS paths have no spaces')).toBeTruthy();
-    expect((screen.getByRole('button', { name: /^Next: / }) as HTMLButtonElement).disabled).toBe(true);
+    expect(update().disabled).toBe(true);
     fireEvent.change(screen.getByRole('textbox', { name: 'Ratio set point' }), { target: { value: '' } });
-    next();
+    go('Review');
     expect(screen.getByTestId('cpm-review-changes').textContent).toMatch(/Wild flow.*not set.*fic10403\.wild_flow/);
-    fireEvent.click(screen.getByRole('button', { name: 'Update loop' }));
+    fireEvent.click(update());
     const tags = (mutate.mock.calls[0][0] as { tags: Array<{ signalRole: string; unsPath: string }> }).tags;
     expect(tags).toContainEqual({ signalRole: 'WILD_FLOW', unsPath: 'marun/hdpe/u45/fic10403.wild_flow' });
     expect(tags).toContainEqual({ signalRole: 'VP_B', unsPath: 'marun/hdpe/u45/fic10403.vpb' });
     expect(tags.some(t => t.signalRole === 'RATIO_SP')).toBe(false);
   });
 
-  it('a loop in no Phase 5 structure, with none stored, has no structure signals part', () => {
+  it('a loop in no Phase 5 structure, with none stored, has no structure signal rows', () => {
     as('Engineer');
     open(plain);
-    next(); next(); next();
-    expect(screen.queryByRole('heading', { name: 'Structure signals' })).toBeNull();
+    go('Signals');
+    expect(screen.queryByRole('textbox', { name: 'Wild flow' })).toBeNull();
+    expect(document.querySelectorAll('.cpm-sig-table tbody tr')).toHaveLength(5);
   });
 
   it('a split-range draft: settings, readiness without the note, and an Administrator saves it to wait', () => {
@@ -129,14 +131,15 @@ describe('loop form, Phase 5 kinds', () => {
       ],
     };
     open();
-    next(); next();
+    go('Structure');
     fireEvent.click(screen.getByRole('button', { name: '+ Add structure' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Structure' }), { target: { value: 'SPLIT_RANGE' } });
     expect(screen.getAllByRole('combobox', { name: 'This loop' })[0].textContent).toMatch(/Controller.*Valve A.*Valve B/);
-    fireEvent.change(screen.getByLabelText('Valve A loop (optional)'), { target: { value: 'PV30320A' } });
+    // Phase 4 role-only labels: "Valve A (optional)" (was "Valve A loop (optional)")
+    fireEvent.change(screen.getByLabelText('Valve A (optional)'), { target: { value: 'PV30320A' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Valve A closed at' }), { target: { value: '120' } });
     expect(screen.getByText('Valve A closed point must be a number from 0 to 100')).toBeTruthy();
-    expect((screen.getByRole('button', { name: /^Next: / }) as HTMLButtonElement).disabled).toBe(true);
+    expect(update().disabled).toBe(true);
     fireEvent.change(screen.getByRole('textbox', { name: 'Valve A closed at' }), { target: { value: '50' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Note' }), { target: { value: 'typing' } });
     expect(screen.getByText('Not ready to confirm')).toBeTruthy();
@@ -146,9 +149,9 @@ describe('loop form, Phase 5 kinds', () => {
     expect(asked.note).toBeNull();
     expect(asked.parameters).toEqual({ aClosedAt: 50 });
     expect(asked.members).toEqual([{ loopId: 'FIC10403', role: 'MASTER', outputDrives: null }, { loopId: 'PV30320A', role: 'VALVE_A', outputDrives: null }]);
-    next(); next();
+    go('Review');
     expect(screen.getByText('Saved to wait: not ready to confirm')).toBeTruthy();
-    expect(screen.getByText('The split range waits: not ready to confirm')).toBeTruthy();
+    expect(update().title).toBe('The split range waits: not ready to confirm');
     expect(screen.getByText(/Split range controller with PV30320A/)).toBeTruthy();
   });
 });

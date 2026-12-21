@@ -1,8 +1,8 @@
 // CHG-168 (owner review, found on the way): before a site is picked, Area and Unit read "— choose a site first —", not
-// "— no areas modelled —" / "— no units modelled —"; the picker is a titled part with its help behind ? and Enter manually.
+// "— no areas modelled —" / "— no units modelled —"; the picker is a titled part (CHG-451: no ?, no Enter manually).
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('@oicl/openbridge-webcomponents-react/components/button/button', () => ({
@@ -34,15 +34,11 @@ describe('PlantLocationPicker', () => {
     expect(screen.queryByText(/no areas modelled|no units modelled/)).toBeNull();
   });
 
-  it('is a titled part, its help behind ?, with Enter manually', async () => {
+  it('is a titled part, with no ? and no Enter manually (CHG-451)', async () => {
     show('hdpe');
     expect(screen.getByRole('heading', { name: 'Plant location' })).toBeTruthy();
-    expect(screen.queryByText(/Picked from the UNS asset model/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Plant location' }));
-    expect(screen.getByText(/Picked from the UNS asset model/)).toBeTruthy();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Enter manually' })).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: 'Enter manually' }));
-    expect((screen.getByLabelText('Site *') as HTMLInputElement).value).toBe('hdpe');
-    expect(screen.getByText(/Manual entry/)).toBeTruthy();
+    await waitFor(() => expect(optionsOf('Site *')).toContain('HDPE Plant (hdpe)'));
+    expect(screen.queryByRole('button', { name: 'Plant location' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Enter manually' })).toBeNull();
   });
 });

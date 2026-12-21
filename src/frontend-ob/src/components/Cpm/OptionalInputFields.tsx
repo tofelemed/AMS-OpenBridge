@@ -5,9 +5,9 @@
  * (the checkbox could only save Expected or Not applicable; Not installed came from a CSV alone). Interacting loops drops Not
  * installed, which means nothing for peers, unless the loop already has it (an edit keeps what is stored). The explanations are
  * behind each ?. CHG-201: Not installed reads "Not fitted", the Loop Registry's word.
+ * CHG-451 (owner review 21 Dec 2026): no "?" and no gate code; the explanations are the selects' hover text.
  */
 import React, { useId } from 'react';
-import { Toggletip } from '../../ui/Toggletip';
 import { APPLICABILITY_OPTIONS } from './optionalInputs';
 import { Field } from './registry/wizard/editorParts';
 
@@ -18,6 +18,8 @@ export const hasVpChecked = (vpApplicability: string): boolean =>
   vpApplicability !== 'NOT_APPLICABLE' && vpApplicability !== 'NOT_INSTALLED';
 
 const VP_CHOICES = APPLICABILITY_OPTIONS.filter(o => o.value !== '');
+const VP_HELP = 'Expected: the valve has positioner feedback. Not fitted: a valve with no position signal, so a valve cause is suspected, not '
+  + 'confirmed. Not applicable: a drive or a direct action, with no valve.';
 
 export const OptionalInputFields: React.FC<{
   form: OptionalInputForm;
@@ -30,26 +32,13 @@ export const OptionalInputFields: React.FC<{
   const peerChoices = APPLICABILITY_OPTIONS.filter(o => o.value !== 'NOT_INSTALLED' || keepNotInstalled);
   return (
     <div className="cpm-reg-form-grid cpm-reg-form-grid--two">
-      <Field id={`${id}-vp`} label="Valve position"
-        help={(
-          <Toggletip variant="how-to" label="Valve position choices">
-            <p>Expected: the valve has positioner feedback. Not mapped, the loop is degraded and a valve cause stops at suspected.</p>
-            <p>Not fitted: a valve with no position signal, so a valve cause is suspected, not confirmed.</p>
-            <p>Not applicable: a drive or a direct action, with no valve.</p>
-            <p>Not fitted or not applicable, the loop is never shown as missing its valve position.</p>
-          </Toggletip>
-        )}>
-        <select id={`${id}-vp`} className="cpm-select" value={form.vpApplicability || 'EXPECTED'} onChange={onChange('vpApplicability')}>
+      <Field id={`${id}-vp`} label="Valve position">
+        <select id={`${id}-vp`} className="cpm-select" title={VP_HELP} value={form.vpApplicability || 'EXPECTED'} onChange={onChange('vpApplicability')}>
           {VP_CHOICES.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       </Field>
-      <Field id={`${id}-peers`} label="Interacting loops (G13)"
-        help={(
-          <Toggletip variant="how-to" label="Interacting loops choices">
-            <p>Not applicable: a stand-alone loop with no upstream or peer loop to check against.</p>
-          </Toggletip>
-        )}>
-        <select id={`${id}-peers`} className="cpm-select" value={form.peerApplicability} onChange={onChange('peerApplicability')}>
+      <Field id={`${id}-peers`} label="Interacting loops">
+        <select id={`${id}-peers`} className="cpm-select" title="Not applicable: a stand-alone loop with no upstream or peer loop to check against." value={form.peerApplicability} onChange={onChange('peerApplicability')}>
           {peerChoices.map(o => <option key={o.value} value={o.value}>{o.value === '' ? 'Derive (expected)' : o.label}</option>)}
         </select>
       </Field>
