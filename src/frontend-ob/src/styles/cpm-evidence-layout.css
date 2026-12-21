@@ -94,7 +94,8 @@
 
 /* Empty states with a way forward; unavailable actions with their reason (SME #21, CHG-057). */
 .cpm-empty__next { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 16px; margin-top: 8px; }
-.cpm-reasoned { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 100%; }
+/* CHG-449: a ReasonedButton's reason is hover text (its hidden copy is .ui-sr); __why stays for the few hand-made reason lines */
+.cpm-reasoned { position: relative; display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 100%; }
 .cpm-reasoned__why { font-size: var(--cpm-text-caption); color: var(--traverse-text-secondary); max-width: 32ch; }
 
 /* Loop notes (SME #22, CHG-058): the plain list stays for an episode's notes on Loop Events (EpisodeNotes). */

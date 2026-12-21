@@ -251,7 +251,8 @@ html:root[data-theme='night'] {
 obc-button {
   --normal-enabled-background-color: transparent;
 
-  /* RD9: 40 px painted, 48 px hit area. The box is content-box with a 1 px border, so 38 paints 40. */
+  /* RD9: 40 px painted, 48 px hit area. The box is content-box with a 1 px border, so 38 paints 40. Since CHG-449 only
+     operator displays (the Designer canvas, the runtime view) keep it; app buttons are 32 px (styles/button-standard.css). */
   --ui-components-button-visual-size: 38px;
   --global-typography-ui-button-font-size: var(--traverse-type-body);
   --ui-components-button-border-radius-top-left: var(--traverse-radius-control);

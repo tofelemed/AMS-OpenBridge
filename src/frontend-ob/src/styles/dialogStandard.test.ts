@@ -42,3 +42,21 @@ describe('No caps labels in a CPA dialog', () => {
     expect(offenders).toEqual([]);
   });
 });
+
+// CHG-449 (owner decision 21 Dec 2026, every dialog app-wide): 32 px fields that stop at a width suited to their kind
+describe('Dialog fields', () => {
+  const css = read('ui/components.css');
+  const F = '.ui-dialog .ui-dialog__body :where(.cpm-input, .cpm-select, .ui-input, .ui-select)';
+  it('are 32 px high, except text areas and list boxes', () => {
+    const rule = block(css, `${F}:where(:not(textarea, select[multiple], select[size]))`);
+    expect(rule).toContain('height: var(--traverse-space-8)');
+    expect(rule).toContain('padding-block: 0');
+  });
+  it('do not stretch across the dialog; a long field opts out with .ui-wide', () => {
+    expect(block(css, `${F}:where(:not(textarea, .ui-wide))`)).toContain('max-width: 24rem');
+    expect(block(css, ".ui-dialog .ui-dialog__body :where(.cpm-input, .ui-input):where([type='number'])")).toContain('max-width: 10rem');
+    const grid = block(read('styles/cpm-registry.css'), '.cpm-reg-form-grid');
+    expect(grid).toContain('minmax(min(100%, 10rem), 14rem)');
+    expect(grid).not.toContain('1fr');
+  });
+});

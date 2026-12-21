@@ -1,7 +1,8 @@
 /**
  * CHG-168 (owner review, the approved sample, badge 12): the loop editor's building blocks. A part is a short title with its help
  * behind a ? (it replaced the paragraphs) and the fields under it in one grid; a field's label is in sentence case ("Loop tag *",
- * it was "LOOP TAG *") and names its control, with any note or error under it. The editor's fields stay 40 px.
+ * it was "LOOP TAG *") and names its control, with any note or error under it. CHG-449 (owner, 21 Dec 2026): fields are 32 px
+ * and the grid's columns stop at 14 rem, in every dialog that uses it (styles/cpm-registry.css, ui/components.css).
  */
 import React from 'react';
 
