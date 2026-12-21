@@ -1374,3 +1374,63 @@ owner decision.
 Frozen-result classes once on the merged branch (3f82071a), one Maven run: `LoopTypesPhase3ParityTest` 2 (live digest
 74fbb103, unchanged), `LoopTypesPhase4ResponseParityTest` 2, `ResponseHealthGateTest` 6, `StandaloneInputTestRuleTest` 7,
 `TypeResponseSplitTest` 3, `TypeResponseTest` 10: "Tests run: 30, Failures: 0, Errors: 0, Skipped: 0", BUILD SUCCESS.
+
+
+## Plant restore rehearsal (CHG-448)
+
+Branch `feat/loop-types-r02o` (from 1bfce416). Plant scripts and run sheet only; no engine code, no SQL, no jar rebuild.
+
+**Script change.** `migration/flink-stop-with-savepoint.sh` takes `short` and `condition` next to `long` and `fusion`, and `all`
+(= long short condition fusion, in that order; a job named twice stops once). It prints / appends `RESUME_SHORT_FROM` and
+`RESUME_CONDITION_FROM` like the two known lines. No job word = `long fusion`, unchanged for existing callers.
+`migration/04b-submit-flink-jobs.sh` restores Short from `RESUME_SHORT_FROM` and Condition from `RESUME_CONDITION_FROM` with the
+same `-s` path, the same uids and the same per-job arguments as before (both checked against `scripts/ensure_flink_jobs.py` and
+`lab-engine-switch.ps1`; the new jar reads no new argument for these two jobs). No `--allowNonRestoredState` for Short or Condition
+(optional `RESUME_SHORT_ALLOW_NON_RESTORED` / `RESUME_CONDITION_ALLOW_NON_RESTORED`, not needed: the rehearsal restored without
+them). Fusion keeps its flag (uid-less Kafka sources, unchanged rule); Long unchanged. Both scripts pass `bash -n`;
+`stub-04b.sh` with all four `RESUME_*` set shows the four restores. Run sheet `loop-types-plant-commands.md` steps 4, 7, 8, 9, 13,
+15, A0, R1 and `flink-savepoint-procedure.md` section 1 updated (step 7 = `... --out $B/flink-resume.env all`).
+
+**Condition at the plant.** Exists: `CplmConditionStreamJob` is in the plant jar (v2.10.1, `8ba5d201`, source `c435f895`) with
+the same keyed uid `cplm-condition-detect`; neither its job class nor `ConditionDetector` changed up to 1bfce416. Short's job
+class, `CplmIngestPipeline` and the sink uids did not change either (only POJO fields were added to the sample).
+
+**Rehearsal (lab, 21 Dec 2026, UTC).** Plant jar sha256 `8ba5d201c5875458` (verified), final jar md5 `5e91d73e` (sha256
+`60df9ad8`, built from 3f82071a; `git diff 3f82071a 1bfce416 -- src/flink` empty). Lab supervisor stopped throughout.
+
+| # | Step | Result |
+|---|---|---|
+| 0 | Back-out savepoints of the running loop-types Short / Long / Condition / Fusion (`... all`, the new script) | 4 x OK in 68 s (05:16) |
+| 1 | Plant jar copied to `/opt/flink/usrlib/ams-flink-plant-v2.10.1.jar`; the four jobs started fresh with the plant's own 04b (`git show 6b2b8873:migration/04b-...`) | 4 submitted 05:18-05:21; capability rows `8ba5d201c5875458 / c435f895` |
+| 2 | Feed `lt_batch.py run LTA=cascade-sp-steps LT=standalone-sp-step` from 05:22 (4 loops, 5 s) | Long marks 05:30, 05:45 per loop; Short and Fusion output |
+| 3 | Stop with savepoint (`... all`, the new script) | 4 x OK, 7 s each (05:52) |
+| 4 | Restore on the final jar with the release's 04b, the four `RESUME_*` set | 4 x "restored from ... and completed a checkpoint", exit 0; capability rows `60df9ad8f96c9c7e / 3f82071a` |
+
+Lab only: on a fresh start the first Long marks waited ~30 min (05:49): the lab feeds 4 loops onto a 16-partition topic. At the
+plant every partition carries samples.
+
+**Per-job restore** (all PASS; strict, no `--allowNonRestoredState` except Fusion's standing rule):
+
+| Job | Savepoint (plant jar) | Restored | First checkpoint after submit |
+|---|---|---|---|
+| Short Feature | `savepoint-998000-d6c0847c8e25` (1.3 MB) | PASS | 81 s |
+| Long Diagnostics | `savepoint-828d35-70f5f6f13b80` (2.4 MB) | PASS | 186 s (5 min interval) |
+| Condition | `savepoint-64f89f-7a4df4230ccd` (436 KB) | PASS | 36 s |
+| Gate Fusion | `savepoint-7abeb8-4b1aaedaa800` (456 KB) | PASS, no state skipped | 64 s |
+
+JobManager / TaskManager logs from the stop on: no `StateMigrationException`, `Cannot map`, "incompatible" or restore failure;
+only the known JMX `InstanceAlreadyExists` warnings and one RPC to the stopped job's JobMaster. Times are small because the state
+was 30 min old; the plant's Long restore stays 15-45 min (full buffer).
+
+**Mark continuity** (`traverse.cpa.clpm.feature.long.v1`, read without committing offsets; every fed loop, 4h / 12h / 24h alike):
+05:30 n=90, 05:45 n=270 (plant jar), swap 05:52-05:59, 06:00 n=450/451 (final jar) - each mark once, no gap, and the 06:00 count
+is the restored buffer plus 15 min of samples (270 + 180), so the buffer came through the restore. Short: 188 records in the 15 min
+before the stop, 132 after (newest 06:02:59). Fusion gate results: the 06:00 mark fused for every loop after the restore.
+Condition emitted no event before or after (the feed has no condition); its restore is proven by the checkpoint.
+
+**Lab end state.** All 9 jobs RUNNING; Short / Long / Condition / Fusion on the final jar (5e91d73e), Response / On-Demand /
+Instrument Context / RBE / Analysis untouched. The plant jar copy was removed from usrlib; `ams-flink-1.0-SNAPSHOT.pre-looptypes.jar`
+untouched. Back-out savepoints of the pre-rehearsal loop-types jobs (a33252b2), kept: Long `savepoint-fc8b9d-9c8e29f2f51f`, Short
+`savepoint-f63985-1ce57af1e2bf`, Condition `savepoint-09d500-8cdd0c6a4999`, Fusion `savepoint-0e508b-485e5657e0e1`.
+
+**Blockers.** None.

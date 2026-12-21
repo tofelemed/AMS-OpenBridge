@@ -3,8 +3,12 @@
 # the 12 h / 24 h windows run straight through. Prints, per job, the line 04b takes:
 #   export RESUME_LONG_FROM=s3://ams-flink/savepoints/savepoint-...
 #   export RESUME_FUSION_FROM=s3://ams-flink/savepoints/savepoint-...
-# usage: ALLOW_FLINK_STOP=yes bash migration/flink-stop-with-savepoint.sh [--out FILE] [long] [fusion]
-#   jobs   default "long fusion"; Long first, so a failed Long savepoint leaves everything running.
+#   export RESUME_SHORT_FROM=...       export RESUME_CONDITION_FROM=...      (CHG-448, only when named)
+# usage: ALLOW_FLINK_STOP=yes bash migration/flink-stop-with-savepoint.sh [--out FILE] [long] [short] [condition] [fusion] | all
+#   jobs   default "long fusion" (unchanged); "all" = long short condition fusion. Stopped in the order given, Long first
+#          in the default and in "all", so a failed Long savepoint leaves everything running. A job named twice stops once.
+#          CHG-448: Short and Condition by savepoint from the loop-types release on (rehearsed plant jar -> new jar,
+#          loop-types-release-notes.md "Plant restore rehearsal (CHG-448)"); 04b restores them from the two new lines.
 #   --out  also appends the lines to FILE (then `source FILE` before deploy.sh / 04b; the newest line wins).
 # Never drains: a drain fires every pending window timer and writes windows that end in the future.
 # Refuses to go on when a savepoint fails; the job it failed on keeps running. Uses the JobManager REST API
@@ -27,10 +31,16 @@ KEYS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT="${2:?--out needs a file}"; shift 2 ;;
-    long|fusion) KEYS+=("$1"); shift ;;
-    *) die "unknown argument '$1' (long | fusion | --out FILE). Response is stateless by rule and the other jobs refill within the hour: they restart fresh" ;;
+    long|fusion|short|condition) KEYS+=("$1"); shift ;;
+    all) KEYS+=(long short condition fusion); shift ;;
+    *) die "unknown argument '$1' (long | short | condition | fusion | all | --out FILE). Response is stateless by rule; Live RBE, Instrument Context and On-Demand restart fresh" ;;
   esac
 done
+if [[ ${#KEYS[@]} -gt 0 ]]; then   # a job named twice ("all long") would be looked for again after its stop
+  UNIQ=()
+  for k in "${KEYS[@]}"; do [[ " ${UNIQ[*]-} " == *" $k "* ]] || UNIQ+=("$k"); done
+  KEYS=("${UNIQ[@]}")
+fi
 [[ ${#KEYS[@]} -gt 0 ]] || KEYS=(long fusion)
 [[ "$FORMAT" == CANONICAL || "$FORMAT" == NATIVE ]] || die "SAVEPOINT_FORMAT must be CANONICAL or NATIVE"
 
@@ -97,6 +107,8 @@ for key in "${KEYS[@]}"; do
   case "$key" in
     long)   stop_one "AMS - CPLM Long Diagnostics Engine" RESUME_LONG_FROM ;;
     fusion) stop_one "AMS - CPLM Gate Fusion Engine" RESUME_FUSION_FROM ;;
+    short)  stop_one "AMS - CPLM Short Feature Engine" RESUME_SHORT_FROM ;;
+    condition) stop_one "AMS - CPLM Condition Engine" RESUME_CONDITION_FROM ;;
   esac
 done
 info "next: cancel the other jobs, deploy, then 04b with these variables set${OUT:+ (source $OUT)}."

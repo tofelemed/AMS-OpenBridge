@@ -50,9 +50,13 @@ job_present() {
 #   RESUME_LONG_FROM=s3://ams-flink/savepoints/savepoint-...    (+ RESUME_LONG_ALLOW_NON_RESTORED=yes only when the lab
 #                                                                 rehearsal of this jar needed it)
 #   RESUME_FUSION_FROM=s3://ams-flink/savepoints/savepoint-...  (always --allowNonRestoredState: its Kafka sources have no uid)
+# CHG-448 (loop-types release on): Short and Condition the same way, from the same script's lines; without the flag, as
+# rehearsed plant jar -> new jar (their keyed operator and sample source have uids, their topology did not change):
+#   RESUME_SHORT_FROM=s3://...      (+ RESUME_SHORT_ALLOW_NON_RESTORED=yes only when the lab rehearsal of this jar needed it)
+#   RESUME_CONDITION_FROM=s3://...  (+ RESUME_CONDITION_ALLOW_NON_RESTORED=yes, same rule)
 # RESUME_MAX_AGE_MIN (240) refuses an older savepoint: the topics it resumes from keep 6 h (long features) / 12 h (samples).
-# RESUME_VERIFY_TIMEOUT_S (900) bounds the restore check at the end. The Response job is stateless by rule and the other
-# jobs refill within the hour: they always start fresh. Procedure: docs/next-release/flink-savepoint-procedure.md.
+# RESUME_VERIFY_TIMEOUT_S (900) bounds the restore check at the end. The Response job is stateless by rule; Live RBE,
+# Instrument Context and On-Demand always start fresh. Procedure: docs/next-release/flink-savepoint-procedure.md.
 unset JOB_RESUME_FROM JOB_ALLOW_NON_RESTORED   # set per call below, never inherited
 RESUMED=()                                      # "job id|savepoint|name", checked at the end
 
@@ -104,7 +108,8 @@ submit_if_missing() {
 }
 
 # CHG-226: a restored job proves the restore: RUNNING, restored from exactly that path, and one checkpoint completed
-# since (the state is in use; from then on the savepoint is not needed). Long checkpoints every 5 min, Fusion every 3.
+# since (the state is in use; from then on the savepoint is not needed). Long checkpoints every 5 min, Fusion and Short
+# every 3, Condition every minute.
 verify_restore() {
   local jid="$1" path="$2" name="$3" t st ck from done again limit="${RESUME_VERIFY_TIMEOUT_S:-900}"
   path="${path%/}"; path="${path%/_metadata}"
@@ -188,6 +193,7 @@ EVIDENCE_CLOCK=(
 # long tier and fusion keep emitting). It must come BEFORE "${COMMON[@]}": EvidencePolicy.fromArgs
 # takes the FIRST --evidence-emit it sees. Prove any edit here with migration/deploy/stub-04b.sh.
 # CHG-061b: CPLM_SHORT_MAX_SAMPLES_PER_LOOP caps each loop's Short buffer (0 = max(ceil(1.4 x 66 min / grid), 1100), 1,109 at 5 s).
+JOB_RESUME_FROM="${RESUME_SHORT_FROM:-}" JOB_ALLOW_NON_RESTORED="${RESUME_SHORT_ALLOW_NON_RESTORED:-}" \
 SUBMIT_PARALLELISM="${CPLM_SHORT_PARALLELISM:-1}" \
 submit_if_missing "AMS - CPLM Short Feature Engine" \
   com.ams.flink.cplm.CplmShortFeatureStreamJob \
@@ -212,7 +218,8 @@ submit_if_missing "AMS - Loop Live RBE Engine" \
   --consumer-group-id "$GROUP" \
   --deadband "${CPLM_LIVE_DEADBAND:-0.05}"
 
-# v2.5 (Task 1D.4): fast G10/G11 condition path.
+# v2.5 (Task 1D.4): fast G10/G11 condition path. CHG-448: optional resume like Short.
+JOB_RESUME_FROM="${RESUME_CONDITION_FROM:-}" JOB_ALLOW_NON_RESTORED="${RESUME_CONDITION_ALLOW_NON_RESTORED:-}" \
 submit_if_missing "AMS - CPLM Condition Engine" \
   com.ams.flink.cplm.condition.CplmConditionStreamJob \
   "${COMMON[@]}" \

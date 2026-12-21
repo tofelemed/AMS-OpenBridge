@@ -25,8 +25,8 @@
 | CPLM Long Diagnostics | **savepoint** (`RESUME_LONG_FROM`) | 24 h buffer: a fresh start costs 11.4 h / 22.8 h |
 | CPLM Gate Fusion | **savepoint** (`RESUME_FUSION_FROM`, always `--allowNonRestoredState`) | persistence history and open conditions. Its Kafka sources have no uid (section 6) |
 | CPLM Response | fresh | stateless by rule (`prod_decision.md`, System Response deploy rule): new keyed-state fields |
-| CPLM Short Feature | fresh | refills within the hour and does not feed the 12 h / 24 h screens. Heap backend; never restore a checkpoint from before CHG-061 |
-| CPLM Condition | fresh | works in minutes. Its detector state is Kryo-stored (private fields) |
+| CPLM Short Feature | fresh; **savepoint** from the loop-types release on (`RESUME_SHORT_FROM`, CHG-448, `all` in the stop script) | refills within the hour and does not feed the 12 h / 24 h screens. Heap backend; never restore a checkpoint from before CHG-061 |
+| CPLM Condition | fresh; **savepoint** from the loop-types release on (`RESUME_CONDITION_FROM`, CHG-448) | works in minutes. Its detector state is Kryo-stored (private fields): a field change in `ConditionDetector` breaks the restore, so rehearse it whenever that class changes |
 | CPLM Instrument Context | fresh | rebuilds from the health records that follow. Device state is Kryo-stored |
 | Loop Live RBE | fresh | its only state is the last value sent: one extra send per value. Its source has no uid |
 | CPLM On-Demand Evaluation | fresh | request-driven, no window state |
