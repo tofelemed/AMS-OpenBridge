@@ -40,23 +40,14 @@
 
 /*
  * CHG-159 (owner review of Historical, 10 Nov): a compact size class on the page, as OpenBridge's size classes sit on
- * an ancestor. Buttons and fields are 32 px, as the pager is, and table rows take the compact 40 px; text sizes do not
- * change. Only Historical carries it. (Traverse tokens are defined only in traverse-tokens.css, so the sizes are set
+ * an ancestor. Fields are 32 px, as the pager is, and table rows take the compact 40 px; text sizes do not change (CHG-449:
+ * buttons are 32 px app-wide now, styles/button-standard.css, so the button rules left this class). Only Historical carries it. (Traverse tokens are defined only in traverse-tokens.css, so the sizes are set
  * here rule by rule.)
  */
 .cpm-compact .ui-control { height: var(--traverse-space-8); }
-/* CHG-183: a plain Secondary A button (ui-btn) is 32 px here too, padded 12 as the ObcButtons are */
-.cpm-compact .ui-btn { min-height: var(--traverse-space-8); padding: 0 var(--traverse-space-3); }
 .cpm-compact .ui-control--icon { width: var(--traverse-space-8); }
 .cpm-compact .cpm-loop-combo { min-height: var(--traverse-space-8); }
 .cpm-compact .ui-segmented__option { height: calc(var(--traverse-space-8) - 2px); }
 .cpm-compact .ui-table td { height: var(--traverse-size-row-compact); }
-.cpm-compact obc-button::part(wrapper) { min-height: var(--traverse-space-8); }
-.cpm-compact obc-button {
-  /* Each side is twice this plus the 8 px label spacing: 2 px pads 12, against 16 elsewhere */
-  --ui-components-button-padding-horizontal: calc(var(--traverse-space-1) / 2);
-}
 /* The page's own selects (range, KPI overlay) are 32 px too. */
 .cpm-compact .cpm-select { height: var(--traverse-space-8); padding-block: 0; }
-/* The bridge pins the painted box at 38 px (+ a 1 px border = 40); the compact page paints 32. */
-.cpm-compact obc-button::part(visible-wrapper) { min-height: calc(var(--traverse-space-8) - 2px); }

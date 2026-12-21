@@ -9,8 +9,14 @@
  * not app chrome: every Secondary A rule excludes the two stage roots, so those buttons keep the bridge's earlier look.
  * :where() keeps the exclusion at zero specificity, so the rules weigh what they weighed before.
  * Opt-outs on the host: .ui-ghost (icon-only and close buttons) and .ui-link (opens another page, label ends in ↗).
+ * CHG-449 (owner review 21 Dec 2026): every app button, Primary and Secondary, is 32 px high with 12 px sides, the size that
+ * Historical's compact class had (CHG-159); that local rule is gone. The box is content-box with a 1 px border, so 30 paints
+ * 32; each side is twice the padding variable plus the 8 px label spacing, so 2 px pads 12. Operator displays keep 40 px.
  */
 obc-button:not(:where(.designer-canvas__stage *, .display-viewer__stage *)) {
+  --ui-components-button-visual-size: calc(var(--traverse-space-8) - 2px);
+  --ui-components-button-padding-horizontal: calc(var(--traverse-space-1) / 2);
+
   --normal-enabled-background-color: var(--traverse-surface-raised);
   --normal-enabled-border-color: var(--traverse-border-subtle);
   --normal-hover-background-color: var(--traverse-surface-raised);
@@ -34,6 +40,11 @@ obc-button:not(:where(.designer-canvas__stage *, .display-viewer__stage *)) {
   --on-flat-active-color: var(--traverse-text-primary);
   --on-flat-neutral-color: var(--traverse-text-primary);
   --on-flat-disabled-color: var(--traverse-text-muted);
+}
+/* CHG-449: the bridge's 40 px minimums (a wrapped label still grows the box) give way to 32 px. */
+obc-button:not(:where(.designer-canvas__stage *, .display-viewer__stage *))::part(wrapper) { min-height: var(--traverse-space-8); }
+obc-button:not(:where(.designer-canvas__stage *, .display-viewer__stage *))::part(visible-wrapper) {
+  min-height: calc(var(--traverse-space-8) - 2px);
 }
 
 /* CHG-193: OpenBridge has one weight variable for every variant; the host carries its variant (ui/obcButtonVariant.ts). */

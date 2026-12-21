@@ -1,4 +1,4 @@
-// SME review #21 (CHG-057): an unavailable action says why on screen; empty states give a way forward.
+// SME review #21 (CHG-057): an unavailable action says why (CHG-449: as hover text); empty states give a way forward.
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -7,20 +7,34 @@ import { ReasonedButton } from './ReasonedButton';
 import { EmptyState } from './shared';
 
 vi.mock('@oicl/openbridge-webcomponents-react/components/button/button', () => ({
-  ObcButton: (p: { children?: React.ReactNode; disabled?: boolean; 'aria-describedby'?: string; onClick?: () => void }) =>
-    React.createElement('button', { disabled: p.disabled, 'aria-describedby': p['aria-describedby'], onClick: p.onClick }, p.children),
+  ObcButton: (p: { children?: React.ReactNode; disabled?: boolean; title?: string; 'aria-describedby'?: string; onClick?: () => void }) =>
+    React.createElement('button', { disabled: p.disabled, title: p.title, 'aria-describedby': p['aria-describedby'], onClick: p.onClick }, p.children),
 }));
 afterEach(cleanup);
 
 describe('ReasonedButton', () => {
-  it('shows the reason under a disabled action and ties it to the button', () => {
-    render(<ReasonedButton disabled reason="Needs the cpm.manage permission">Acknowledge</ReasonedButton>);
+  // CHG-449 (owner review 21 Dec 2026): the reason is hover text, not a line under the button
+  it('gives a disabled action its reason as hover text and as its description, with no visible line under it', () => {
+    const { container } = render(<ReasonedButton disabled reason="Needs the cpm.manage permission">Acknowledge</ReasonedButton>);
+    const button = screen.getByRole('button', { name: 'Acknowledge' });
+    expect(button.getAttribute('title')).toBe('Needs the cpm.manage permission');
+    expect((container.firstChild as HTMLElement).getAttribute('title')).toBe('Needs the cpm.manage permission');
     const why = screen.getByText('Needs the cpm.manage permission');
-    expect(screen.getByRole('button', { name: 'Acknowledge' }).getAttribute('aria-describedby')).toBe(why.id);
+    expect(button.getAttribute('aria-describedby')).toBe(why.id);
+    expect(why.className).toBe('ui-sr');
+    expect(container.querySelector('.cpm-reasoned__why')).toBeNull();
+  });
+  it('puts the reason before an explicit title while disabled, and the title back once enabled', () => {
+    const { rerender } = render(<ReasonedButton disabled reason="Nothing to save" title="Save the loop">Save</ReasonedButton>);
+    expect(screen.getByRole('button', { name: 'Save' }).getAttribute('title')).toBe('Nothing to save');
+    rerender(<ReasonedButton reason="Nothing to save" title="Save the loop">Save</ReasonedButton>);
+    expect(screen.getByRole('button', { name: 'Save' }).getAttribute('title')).toBe('Save the loop');
   });
   it('says nothing while the action is available', () => {
-    render(<ReasonedButton reason="Needs the cpm.manage permission">Acknowledge</ReasonedButton>);
+    const { container } = render(<ReasonedButton reason="Needs the cpm.manage permission">Acknowledge</ReasonedButton>);
     expect(screen.queryByText('Needs the cpm.manage permission')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Acknowledge' }).getAttribute('title')).toBeNull();
+    expect((container.firstChild as HTMLElement).getAttribute('title')).toBeNull();
   });
 });
 

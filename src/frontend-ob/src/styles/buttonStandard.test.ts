@@ -87,7 +87,24 @@ describe('Secondary A for a plain <button> action', () => {
   it('has the same look as the ObcButton', () => {
     expect(block(components, '.ui-btn--secondary')).toMatch(new RegExp(`background: ${t('surface-raised')};\\s*border-color: ${t('border-subtle')};\\s*color: ${t('text-primary')};\\s*font-weight: var\\(--font-weight-regular\\)`));
     expect(components).toMatch(new RegExp(`\\.ui-btn--secondary:hover \\{ border-color: ${t('action-primary')}; color: ${t('action-primary')}; \\}`));
-    expect(block(components, '.ui-btn')).toMatch(new RegExp(`min-height: ${t('size-control-min-height')}`));
+    // CHG-449 (owner review 21 Dec 2026): 32 px with 12 px sides, as the ObcButton
+    expect(block(components, '.ui-btn')).toMatch(new RegExp(`min-height: ${t('space-8')};\\s*padding: 0 ${t('space-3')};`));
+  });
+});
+
+// CHG-449 (owner review 21 Dec 2026): every app button, Primary and Secondary, is 32 px high with 12 px sides
+describe('Button size', () => {
+  it('paints 32 px with 12 px sides on the app host, and lets the bridge minimums go', () => {
+    const rule = block(standard, host());
+    expect(rule).toContain('--ui-components-button-visual-size: calc(var(--traverse-space-8) - 2px)');
+    expect(rule).toContain('--ui-components-button-padding-horizontal: calc(var(--traverse-space-1) / 2)');
+    expect(standard).toContain(`${host('::part(wrapper)')} { min-height: var(--traverse-space-8); }`);
+    expect(block(standard, host('::part(visible-wrapper)'))).toContain('min-height: calc(var(--traverse-space-8) - 2px)');
+  });
+  it('leaves operator displays on the bridge 40 px and drops the page-local compact button rules', () => {
+    expect(block(bridge, 'obc-button')).toContain('--ui-components-button-visual-size: 38px');
+    expect(read('styles/cpm-historical.css')).not.toMatch(/cpm-compact (obc-button|\.ui-btn)/);
+    expect(read('styles/cpm-config.css')).not.toMatch(/obc-button(::part|\s*\{\s*--ui-components)/);
   });
 });
 

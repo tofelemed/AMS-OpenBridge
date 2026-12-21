@@ -8,9 +8,6 @@
 }
 .cpm-config-band__name { font-weight: 600; }
 .cpm-config-workspace .cpm-band .cpm-loop-combo { min-height: var(--traverse-space-8); }
-.cpm-config-workspace .cpm-band obc-button::part(wrapper) { min-height: var(--traverse-space-8); }
-.cpm-config-workspace .cpm-band obc-button::part(visible-wrapper) { min-height: calc(var(--traverse-space-8) - 2px); }
-.cpm-config-workspace .cpm-band obc-button { --ui-components-button-padding-horizontal: calc(var(--traverse-space-1) / 2); }
 
 /* ── A list card: the filter row (32 px) or the head, the rows, the pager, the foot strip ── */
 .cpm-config-list { display: flex; flex-direction: column; gap: var(--traverse-space-3); min-width: 0; }

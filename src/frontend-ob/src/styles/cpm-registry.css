@@ -147,11 +147,13 @@
 .cpm-reg-part__title { margin: 0; color: var(--traverse-text-primary); font-size: var(--traverse-type-key); font-weight: 600; }
 /* a button that belongs to the part (Enter manually, Download template) sits at the title's end */
 .cpm-reg-part__head > obc-button { margin-inline-start: auto; }
-.cpm-reg-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: var(--traverse-space-3); }
-.cpm-reg-form-grid--two { grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); }
+/* CHG-449 (owner, every dialog): columns stop at 14 rem (20 in the two-up grid) instead of stretching; fields are 32 px
+   (ui/components.css, the dialog body), so a check row matches them */
+.cpm-reg-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 14rem)); gap: var(--traverse-space-3); }
+.cpm-reg-form-grid--two { grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 20rem)); }
 .cpm-reg-field { min-width: 0; }
 .cpm-reg-field .cpm-input, .cpm-reg-field .cpm-select, .cpm-reg-field .cpm-textarea { width: 100%; min-width: 0; }
-.cpm-reg-check { min-height: var(--traverse-size-control-min-height); }
+.cpm-reg-check { min-height: var(--traverse-space-8); }
 /* Ranges: "PV range [min] – [max] [unit]", beside the paths they scale */
 .cpm-reg-range {
   display: grid;

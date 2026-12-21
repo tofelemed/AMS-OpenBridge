@@ -264,6 +264,22 @@
   color: var(--traverse-text-secondary);
   font-size: var(--traverse-type-body);
 }
+/*
+ * CHG-449 (owner decision 21 Dec 2026, every dialog app-wide): fields are 32 px high and stop at a width that suits their
+ * kind instead of stretching across the dialog; labels and text sizes stay. Text areas and list boxes keep their height.
+ * A field that needs the room (a long path) opts out with .ui-wide. :where() keeps the weight at two classes, so a dialog's
+ * own rule for one field still wins.
+ */
+.ui-dialog .ui-dialog__body :where(.cpm-input, .cpm-select, .ui-input, .ui-select):where(:not(textarea, select[multiple], select[size])) {
+  height: var(--traverse-space-8);
+  padding-block: 0;
+}
+.ui-dialog .ui-dialog__body :where(.cpm-input, .cpm-select, .ui-input, .ui-select):where(:not(textarea, .ui-wide)) { max-width: 24rem; }
+.ui-dialog .ui-dialog__body :where(.cpm-input, .ui-input):where([type='number']) { max-width: 10rem; }
+.ui-dialog .ui-dialog__body :where(.cpm-input, .ui-input):where([type='date'], [type='time']) { max-width: 12rem; }
+.ui-dialog .ui-dialog__body :where(.cpm-input, .ui-input):where([type='datetime-local']) { max-width: 16rem; }
+.ui-dialog .ui-dialog__body .ui-control { height: var(--traverse-space-8); }
+.ui-dialog .ui-dialog__body .ui-control--icon { width: var(--traverse-space-8); }
 .ui-dialog__foot {
   display: flex;
   flex-wrap: wrap;
@@ -296,16 +312,16 @@
 
 /*
  * CHG-183: Secondary A for a plain <button> action (owner review item 17), the same look and size as a normal or
- * flat ObcButton: 40 px, a neutral tint; hover turns border and text to the action colour. CHG-193 (owner decision
- * 15 Nov 2026): quieter, as the ObcButton: the subtle border and the regular weight.
+ * flat ObcButton: a neutral tint; hover turns border and text to the action colour. CHG-193 (owner decision
+ * 15 Nov 2026): quieter, as the ObcButton: the subtle border and the regular weight. CHG-449: 32 px, 12 px sides.
  */
 .ui-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--traverse-space-2);
-  min-height: var(--traverse-size-control-min-height);
-  padding: 0 var(--traverse-space-4);
+  min-height: var(--traverse-space-8);
+  padding: 0 var(--traverse-space-3);
   border: 1px solid transparent;
   border-radius: var(--traverse-radius-control);
   font: inherit;
