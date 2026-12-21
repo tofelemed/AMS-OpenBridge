@@ -818,6 +818,7 @@ DCS inputs and what the app does until they arrive: `docs/next-release/loop-type
 | Topic | Decision |
 |---|---|
 | Button and input sizes (CHG-449) | owner 21 Dec, replaces the earlier "keep current sizes" rule for these two parts only: buttons 32 px high with 12 px side padding app-wide (Designer canvas and runtime unchanged); dialog inputs 32 px high with width caps (text / select 24rem, number 10rem, date 12rem, date-time 16rem; `.ui-wide` opts out); form-grid columns capped at 14rem / 20rem. Page spacing, tables and fonts unchanged |
+| Buttons inside content (CHG-453) | a button in a table row, a card or panel (head, fact row, body) or a side panel is 28 px high with 8 px sides, 14 px type, only as wide as its label. Page heads, filter rows, toolbars, the context band and dialogs keep 32 px. Every filter row's search box and dropdowns are 32 px |
 | "?" help marks | only next to critical formulas (structure KPIs keep theirs); everywhere else removed. A disabled control's reason is hover text, kept for screen readers |
 | Where things are changed | loop: Edit loop from the loop page; instrument link: the loop page's signal rows only (not in Edit loop); structure Change / End / Confirm: the structure page only (Edit loop links to it) |
 | Lists | Loop Registry: Loop, Type, Structure, Ready; Structures: Name, Type, Status, From; Instruments: Device, Type, State, Linked loop, Last report. Detail stays on the sub pages |

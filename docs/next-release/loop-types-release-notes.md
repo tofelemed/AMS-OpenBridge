@@ -1454,6 +1454,7 @@ Plan and owner decisions: `docs/next-release/ui-cleanup-plan.md`.
 | 449 | App-wide | Buttons 32 px / 12 px side padding (Designer canvas and runtime unchanged); dialog inputs 32 px with width caps; a disabled control's reason is hover text |
 | 450 | Loop Registry, Instruments | Registry: tabs top right, How to read removed, columns Loop / Type / Structure / Ready. Instruments: KPI cards at the Overview size, Export CSV / Health settings / Health effects / Import buttons, columns Device / Type / State / Linked loop / Last report, device page without ids and repeats |
 | 451 | Loop page, Add / Edit loop | Loop page: one head line, Edit on each card, Structure card, Device column with Link device (`?link=PV` / `?link=VP`), fix links in Ready for analysis. Dialog: Edit opens every tab with Update loop on each, one Signals table without Copy or device boxes, Structure tab = Normal mode + membership links, Enter manually removed from plant location |
+| 453 | App-wide, Instruments, Edit loop | Buttons inside tables, cards and side panels 28 px at label width (a Change in a fact row no longer stretches); every filter row 32 px (Loop Events was 40); Health settings / Health effects / Import top right of Instruments; a long signal path shows its end until edited |
 | 452 | Structures | Columns Name / Type / Status / From; formula "?" only; role-only labels; End |
 
 Owner decisions: instrument links only on the loop page; structure Change / End / Confirm only on the structure page; smaller
