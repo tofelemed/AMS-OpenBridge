@@ -7244,7 +7244,7 @@ Flink job-graph tests at parallelism 2 (HEAD `6e9f4ae8` code, 29-30 Nov): **28/2
 
 ## Release v2.11.0 (DEPLOYED at Marun 23 Dec 2026, swap 07:12:56Z-07:17:58Z)
 
-**Deployment 23 Dec:** cpm-26..33 ran clean; savepoints Long 1.5 GB (41 s), Short 28 MB, Condition 108 KB, Fusion 148 KB; all four restored with a completed checkpoint at once (Long did not need the 45 min seen on the lab); 8 jobs RUNNING; every capability row jar 3aa88553910d5e07 / src c1a3deb6; cplm-api and ingestion Healthy; result groups 1 member each; frontend 200; republished 194/194 loops; bindings 0 / reseed 0 (no device links yet); health mode site WATCH; old checkpoints swept (314 MB). Pending: step 14 (marks + kept windows after 1 h), step 15 savepoint delete, browser, next-morning daily check.
+**Deployment 23 Dec:** cpm-26..33 ran clean; savepoints Long 1.5 GB (41 s), Short 28 MB, Condition 108 KB, Fusion 148 KB; all four restored with a completed checkpoint at once (Long did not need the 45 min seen on the lab); 8 jobs RUNNING; every capability row jar 3aa88553910d5e07 / src c1a3deb6; cplm-api and ingestion Healthy; result groups 1 member each; frontend 200; republished 194/194 loops; bindings 0 / reseed 0 (no device links yet); health mode site WATCH; old checkpoints swept (314 MB). Step 14 (08:25Z) passed: 85 loops on every Long 15-min mark 02:30-08:15, avg samples 2571-2775 (07:45 / 08:00 slightly higher = catch-up, CHG-444); kept windows 12h 85/85 and 24h 85/85, emptied 0 (avg 7865 -> 7801, 16375 -> 16307). Pending: step 15 savepoint delete, browser, next-morning daily check.
 
 ### Build — loop types + instrument health (CHG-260..453)
 
