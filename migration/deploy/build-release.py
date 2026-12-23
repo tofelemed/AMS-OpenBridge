@@ -100,6 +100,10 @@ OPS_FILES = [
     "migration/instrumental/zookeeper-start-guard.override.yml",  # CHG-068 - compose override: guard mount + command for Instrumental's zookeeper
     "scripts/set-quality-protocol.py",             # v2.5       - declare quality_protocol on every MQTT_LOOP_SAMPLES source
     "migration/kafka/topics.txt",                  # v2.5        - the 8 new topics (reference copy; 04 reads the extracted tree's)
+] + [  # v2.11.0 loop types + instrument health: cpm-26..33 and their rollbacks (traverse_cplm, BEFORE the cplm-api swap)
+    f"scripts/{n}{k}.sql" for n in ("cpm-26-control-structures", "cpm-27-instruments", "cpm-28-cascade-response",
+                                    "cpm-29-instrument-health-h2", "cpm-30-loop-types-phase4", "cpm-31-member-signal-roles",
+                                    "cpm-32-loop-types-r02", "cpm-33-loop-class") for k in ("", ".rollback")
 ]
 
 

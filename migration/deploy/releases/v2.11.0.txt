@@ -1,0 +1,20 @@
+# Release v2.11.0 - loop types + instrument health (CHG-260..453), on top of plant v2.10.3 (6b2b8873, Flink jar 8ba5d201c5875458).
+# Branch feat/loop-types (worktree AMS-open-looptypes), committed locally, not pushed. Bundle approved by the owner, 23 Dec 2026.
+# Consumed by: python migration/deploy/build-release.py --release v2.11.0        (the jar IS rebuilt: no --skip-jar)
+# Build box migration/.env keeps LOOP_ROOT_PREFIX=root.hdpe.cpm (the frontend bakes it). The tree must be clean.
+#
+#   flink-jobmanager   (the TaskManager uses the same image) cascade / ratio / split range / override / feedforward structures,
+#                      role-aware gates, System Response for structure members, instrument-health context (WATCH by default),
+#                      the R02 fixes. Long, Short, Condition and Fusion move by savepoint (CHG-448, rehearsed from 8ba5d201);
+#                      Instrument Context, System Response and On-Demand start fresh. Standalone loops: frozen digests unchanged.
+#   cplm-api           structures, instruments (CSV import, links, bindings, reseed), health mode, role defaults, loop class, KPIs.
+#   traverse-ingestion-service  PRM device health adapter (MQTT, read-only, change-only feed), Phase 5 member signals.
+#   ams-frontend       Loop Registry Structures / Instruments, loop page, role-aware pages, owner UI review (CHG-449..453).
+#
+# Schema: ops/cpm-26 .. cpm-33 (and rollbacks), by hand BEFORE the swap. No compose or .env change; ams-api untouched.
+# The plant guide is docs/next-release/loop-types-plant-commands.md (it supersedes the generic VM-STEPS.md): deploy.sh always
+# --skip-migration (R-21). Records: changes_tracker.md "Release v2.11.0", prod_decision.md "Loop types and instrument health".
+flink-jobmanager
+cplm-api
+traverse-ingestion-service
+ams-frontend
