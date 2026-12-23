@@ -745,7 +745,7 @@ Why: finding F2 (24 Nov). A deployed gate configuration could be lost at a later
 | Unaligned checkpoints carry data in flight | a Long checkpoint can hold queued records | restoring such a checkpoint into a jar with a changed job graph can fail. Releases use savepoints, which are always aligned |
 | Before a savepoint swap | Long must be caught up (newest long result within 30 min of now) | a lagging Long carries its backlog into the restore; with the fix it recovers, but the first checkpoint comes later than the 15 min check |
 
-## Loop types and instrument health (next release, proposed v2.11.0; not built)
+## Loop types and instrument health (v2.11.0, built 23 Dec 2026, not deployed)
 
 Services: `cplm-api`, `traverse-ingestion-service`, `ams-frontend`, Flink jar. SQL `cpm-26` .. `cpm-33` (see `changes_tracker.md`,
 "Next release (proposed v2.11.0 ..."). Full list of behaviour changes: `docs/next-release/loop-types-release-notes.md`, every

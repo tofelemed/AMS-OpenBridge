@@ -1,6 +1,6 @@
-# Loop types + instrument health (proposed v2.11.0): plant run sheet
+# Loop types + instrument health v2.11.0: plant run sheet
 
-Not built. Bundle only on the owner's yes. Base at the plant: v2.10.3 (source `6b2b8873`, Flink jar `8ba5d201c5875458`).
+BUILT 23 Dec 2026: bundle `release-out/v2.11.0-20261223` (930 MB), source `c1a3deb6`, Flink jar sha256 `3aa88553910d5e076f33cea756091b6a98daef07f18a865e63f58a11d9c25051` (`<jar16>` = `3aa88553910d5e07`, the same jar inside `ams-flink:1.0-SNAPSHOT`); `SHA256SUMS.txt` 0 failures; four images fingerprint PROD. Not deployed. Base at the plant: v2.10.3 (source `6b2b8873`, Flink jar `8ba5d201c5875458`).
 Release record: `changes_tracker.md` "Next release (proposed v2.11.0 ...)"; settings: `prod_decision.md` "Loop types and instrument
 health"; item list and lab results: `loop-types-release-notes.md`. The command forms follow `v2.10.1-PROD-RUNBOOK.md` (the last
 release with a savepoint swap); when a check there is more detailed, it is named.
@@ -13,9 +13,9 @@ Fill before the window:
 | Placeholder | Value |
 |---|---|
 | `<bundle folder>` | the VM folder holding `SHA256SUMS.txt`, `ops/`, the jar, `*.tar.gz` and `src-<commit>.tar.gz`, e.g. `/tmp/v2.11.0` |
-| `<release>` | e.g. `v2.11.0` |
-| `<commit>` | the bundle's source commit (the `src-<commit>.tar.gz` name) |
-| `<jar16>` | the first 16 characters of the new jar's sha256 (bundle facts) |
+| `<release>` | `v2.11.0` |
+| `<commit>` | `c1a3deb6` (`src-c1a3deb6.tar.gz`) |
+| `<jar16>` | `3aa88553910d5e07` |
 
 ## A. Before the window (read-only, any time)
 

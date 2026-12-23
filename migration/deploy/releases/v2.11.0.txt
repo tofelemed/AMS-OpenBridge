@@ -1,4 +1,4 @@
-# Release v2.11.0 - loop types + instrument health (CHG-260..453), on top of plant v2.10.3 (6b2b8873, Flink jar 8ba5d201c5875458).
+# Release v2.11.0 - BUILT 23 Dec (v2.11.0-20261223, c1a3deb6, jar 3aa88553), not deployed - loop types + instrument health (CHG-260..453), on top of plant v2.10.3 (6b2b8873, Flink jar 8ba5d201c5875458).
 # Branch feat/loop-types (worktree AMS-open-looptypes), committed locally, not pushed. Bundle approved by the owner, 23 Dec 2026.
 # Consumed by: python migration/deploy/build-release.py --release v2.11.0        (the jar IS rebuilt: no --skip-jar)
 # Build box migration/.env keeps LOOP_ROOT_PREFIX=root.hdpe.cpm (the frontend bakes it). The tree must be clean.
