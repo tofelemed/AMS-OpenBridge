@@ -7242,7 +7242,11 @@ Flink job-graph tests at parallelism 2 (HEAD `6e9f4ae8` code, 29-30 Nov): **28/2
 - Plant-scale recalculation time (drill D10): **release risk**. The loops-per-job cap is built (CHG-233 `2541b5da`: 20 loops per job; lab: 25.4 min for a job of 20 loops, against `Cplm:Backfill:JobTimeoutMinutes` 180). Not measured: time per loop at parallelism 2 on plant hardware. Lab basis at parallelism 1: 1.27 min per loop (D10, 72 h read) gives about 228 min for 161 loops per 72.5 h chunk; the heal run took 55 min for 50 loops x 1.5 h.
 - Fixed by CHG-238 (was pre-existing): `CplmResultConsumerService` and the other Postgres consumers dropped rows during a Postgres outage.
 
-## Release v2.11.0 (BUILT 23 Dec 2026, not deployed) — loop types + instrument health (CHG-260..453)
+## Release v2.11.0 (DEPLOYED at Marun 23 Dec 2026, swap 07:12:56Z-07:17:58Z)
+
+**Deployment 23 Dec:** cpm-26..33 ran clean; savepoints Long 1.5 GB (41 s), Short 28 MB, Condition 108 KB, Fusion 148 KB; all four restored with a completed checkpoint at once (Long did not need the 45 min seen on the lab); 8 jobs RUNNING; every capability row jar 3aa88553910d5e07 / src c1a3deb6; cplm-api and ingestion Healthy; result groups 1 member each; frontend 200; republished 194/194 loops; bindings 0 / reseed 0 (no device links yet); health mode site WATCH; old checkpoints swept (314 MB). Pending: step 14 (marks + kept windows after 1 h), step 15 savepoint delete, browser, next-morning daily check.
+
+### Build — loop types + instrument health (CHG-260..453)
 
 **Bundle:** BUILT 23 Dec 2026: bundle `release-out/v2.11.0-20261223` (930 MB), source `c1a3deb6`, Flink jar sha256 `3aa88553910d5e076f33cea756091b6a98daef07f18a865e63f58a11d9c25051` (`<jar16>` = `3aa88553910d5e07`, the same jar inside `ams-flink:1.0-SNAPSHOT`); `SHA256SUMS.txt` 0 failures; four images fingerprint PROD. Not deployed. Manifest `migration/deploy/releases/v2.11.0.txt` (flink-jobmanager, cplm-api, traverse-ingestion-service, ams-frontend; ams-api untouched); `ops/` carries cpm-26..33 and their rollbacks. The bundle's generic `VM-STEPS.md` restarts Flink fresh: at the plant follow `docs/next-release/loop-types-plant-commands.md` (savepoint swap) instead.
 
