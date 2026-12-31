@@ -217,8 +217,8 @@ time: on an overloaded host with 1,171 loops, values were up to 43 s old and 5-s
 
 | Where | What it tells |
 |---|---|
-| `/gw/upstreams/ingestion-service/health`, `checks.feed` | per source: `status`, `reasons`, `lagP95Seconds`, `lagMaxSeconds`, `queueDepth`, `oldestUnsentSeconds`, `loopsWithoutData` (count and the first ten names) |
-| `/api/ingestion/loop-health` | per loop: `lagMs`, `secondsWithoutMessage` |
+| `/gw/upstreams/ingestion-service/health`, `checks.feed` | per source: `status`, `reasons`, `lagP95Seconds`, `lagMaxSeconds`, `queueDepth`, `oldestUnsentSeconds`, `loopsWithoutData` (a count; the names need the login, see the next row) |
+| `/api/ingestion/loop-health` | per loop: `lagMs`, `secondsWithoutMessage` (more than 120 = without data) |
 | service log, level Error | one line `FEED DEGRADED: <reasons>` when it starts and one `FEED RECOVERED` a clear minute after it ends |
 | `/metrics` | `ingestion_feed_lag_seconds{stat}`, `ingestion_feed_degraded`, `ingestion_message_queue_depth`, `ingestion_unsent_samples` |
 

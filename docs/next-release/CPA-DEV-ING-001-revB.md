@@ -67,6 +67,8 @@ never waits plus an outbox on the output side:
 - The service asks the MQTT broker for a window of 1,000 messages (MQTT 5 `Receive Maximum`). Without it a Mosquitto broker sends 20
   messages and then waits for our acknowledgements. Both work, but with 1,171 loops the larger window makes the values 1 to 2 s fresher
   (section 6). Nothing changes on the broker.
+- A sample that Kafka can never take, for example with a MODE text of more than 1 MB, is dropped, counted and logged as an error. v2.11.0
+  sent it again for ever, and no loop delivered any more.
 - When the outbox is full, the oldest samples are dropped, counted and logged as an error. When Kafka is back, the hole is recorded as
   one data gap of the whole source, and the automatic backfill takes it.
 
@@ -81,7 +83,8 @@ never waits plus an outbox on the output side:
 
 It is healthy again after one clear minute. The state is in `/health` (`checks.feed`), with HTTP 200, because the service still works;
 503 stays for a lost database. Values per loop are in `/api/ingestion/loop-health`, not in metric labels. Registered loops without data
-are listed for information; a stopped unit is not a fault.
+are counted for information; a stopped unit is not a fault. `/health` needs no login, so the names of these loops are only in
+`/api/ingestion/loop-health`.
 
 At Marun, where no monitoring reads metrics, the alarm shows as an error line in the log at the start and at the end, and in
 `migration/daily-check.sh`. **Nobody is alerted within minutes** until the Pipeline Health page shows it (next frontend release).
@@ -121,7 +124,7 @@ New: `ingestion_ot_deadletter_dropped_total`, `ingestion_samples_dropped_total`,
 | Kafka stalls and the process stops | the same | unsent samples lost; the start-up check finds a hole of 10 minutes or more |
 | Planned stop | the same as a kill | samples already made are sent, for up to 2 s |
 | MQTT broker disconnects | broker's queue lost | the same (`clean_session true` stays). A gap of 10 minutes or more is backfilled |
-| Dead letters | waited for | up to 10,000 can be lost in a crash. This is the only point that is weaker, by design |
+| Dead letters | waited for | up to 10,000 can be lost in a crash. This is the only point that is weaker, by design. A payload over 8 KB is cut and its size noted |
 
 `clean_session true` stays on purpose: with a kept session the broker would replay an outage within seconds, the grid would keep only a
 few of the values, and no gap would be recorded.
@@ -148,12 +151,13 @@ rows are the final code.
 | **T-5** MQTT broker restarted | **Pass.** Reconnects and subscribes again. 7 of 107,965 accepted messages lost in the restart, 4 of 2,695 slots empty, nothing double |
 | **T-6a** feed stopped for 3 min | **Pass.** `Degraded` after 120 s ("no message for 120 s"), `Healthy` after the return. Empty slots only during the stop |
 | **T-6b** Kafka stopped for 100 s | **Pass.** `Degraded` after 61 s ("samples have waited 61 s for Kafka"), then `Healthy`. No sample lost |
-| **T-7** ingestion test project | **Pass.** 934 of 934, then the window test (new) and the 56 tests around it again after the last change. The 26 database tests were not run; they cover two stores this change does not touch |
+| **T-7** ingestion test project | **Pass.** 934 of 934, then the 131 tests around the last changes again (MQTT window, unsendable sample, size of dead letters, no loop names in `/health`). The 26 database tests were not run; they cover two stores this change does not touch |
 | **T-8** Kafka frozen for 60 s | **Pass.** 3,234 samples, no empty slot, nothing double |
 | **T-9** 1,171 registered loops, 1,400/s | **Pass, 3 of 3 runs of 5 min with CPU priority.** 69,089 slots each: none empty, none with two samples, nothing out of order. Age p95 1.8 to 1.9 s, max 4.8 s. CPU 67 % of one core. Without CPU priority, on the overloaded PC, one of two runs failed |
 | **T-10** process killed under load, broker session kept | **Pass.** Running again after 20 s. Only the four slots of the downtime are empty, nothing double |
 | **T-11** malformed payloads from unregistered loops, in T-1 | **Pass.** 87 sources with such a payload stored, no failed write |
 | **Extra:** Kafka stopped for 12 min, room for only 1,000 samples | As designed: 10,241 oldest samples dropped and counted, exactly one whole-source data gap of 11.1 min. 2 of 3,621 samples arrived twice, see below |
+| **Extra:** a MODE text of 1.5 MB for one loop, 2 min, final code | Only the 2 samples with that text dropped and counted. The other 76 loops: no empty slot, values at most 4.6 s old |
 | **Extra:** `UnregisteredPolicy=deadletter` | 57,598 dead letters for 57,598 unregistered messages, no empty slot, age max 3.4 s |
 
 **T-9 and the CPU.** The development PC runs 37 containers on 6 CPUs, and programs there wait for a CPU 40 to 50 % of the time.

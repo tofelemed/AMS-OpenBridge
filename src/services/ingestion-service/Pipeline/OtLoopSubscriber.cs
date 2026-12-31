@@ -284,9 +284,13 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
         !string.IsNullOrEmpty(payloadValue) &&
         !string.Equals(topicValue, payloadValue, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>A real message has a few hundred bytes. Thousands of dead letters can wait in memory, so a huge one is cut.</summary>
+    private const int LetterBytes = 8 * 1024;
+
     private static string RawJson(byte[] body)
     {
-        var text = Encoding.UTF8.GetString(body);
+        var text = Encoding.UTF8.GetString(body, 0, Math.Min(body.Length, LetterBytes));
+        if (body.Length > LetterBytes) return System.Text.Json.JsonSerializer.Serialize(new { raw = text, bytes = body.Length });
         // Readers of the dead-letter topic get JSON in the payload field, whatever arrived.
         return text.Length > 0 && (text[0] == '{' || text[0] == '[')
             ? text

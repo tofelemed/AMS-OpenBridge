@@ -49,6 +49,22 @@ public class MessagePathTests
         _status.DeadLettered.Should().Be(500);
     }
 
+    [Theory]
+    [InlineData("not json ")]
+    [InlineData("{\"value\": ")]
+    public async Task The_payload_kept_in_a_dead_letter_has_a_size_limit(string start)
+    {
+        var sub = Subscriber();
+        await sub.ProcessAsync(Rig.Topic("FIC10302", "PV"), Encoding.UTF8.GetBytes(start + new string('x', 1_000_000)), false, default);
+
+        (await Rig.Until(() => _sink.DeadLetters.Count == 1)).Should().BeTrue();
+        var letter = _sink.DeadLetters.Single().Record;
+        letter.Payload.Length.Should().BeLessThan(20_000, "10,000 letters can wait in memory");
+        var kept = System.Text.Json.JsonDocument.Parse(letter.Payload).RootElement;
+        kept.GetProperty("raw").GetString().Should().StartWith(start);
+        kept.GetProperty("bytes").GetInt32().Should().Be(start.Length + 1_000_000);
+    }
+
     [Fact]
     public async Task An_unregistered_loop_is_counted_and_not_dead_lettered()
     {

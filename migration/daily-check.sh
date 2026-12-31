@@ -57,8 +57,8 @@ for s in feed["sources"]:
     if f["status"] == "Degraded": print("ACT   " + text + " - DEGRADED since " + str(f["degradedSince"])[:16] + ": " + "; ".join(f["reasons"]) + " - MARUN-DAILY-CHECK.md 3")
     elif p95 is not None and p95 >= 15: print("WARN  " + text)
     else: print("OK    " + text)
-    if dropped: print("ACT   feed " + s["name"] + ": " + str(dropped) + " samples dropped since the service started (Kafka stalled) - MARUN-DAILY-CHECK.md 3")
-    if s["loopsWithoutData"]: print("      registered loops without data: " + str(s["loopsWithoutData"]) + " (" + ", ".join(s["loopsWithoutDataNames"]) + ")")
+    if dropped: print("ACT   feed " + s["name"] + ": " + str(dropped) + " samples dropped since the service started (Kafka stalled or refused them) - MARUN-DAILY-CHECK.md 3")
+    if s["loopsWithoutData"]: print("      registered loops without data: " + str(s["loopsWithoutData"]))
 '
 fd=$(docker logs --since 24h traverse-ingestion-service 2>&1 | grep -c 'FEED DEGRADED'); [ "$fd" -eq 0 ] && ok "ingestion: feed never degraded (24 h)" || warn "ingestion: feed degraded $fd time(s) in 24 h - docker logs --since 24h traverse-ingestion-service 2>&1 | grep 'FEED '"
 auth=$(docker logs --since 24h traverse-ingestion-service 2>&1 | grep -ci 'not authori'); [ "$auth" -eq 0 ] && ok "ingestion: no authorisation errors (24 h)" || act "ingestion: $auth 'not authorised' lines - the broker user vanished (MARUN-CONTEXT 13)"

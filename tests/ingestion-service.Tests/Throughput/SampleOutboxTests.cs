@@ -1,3 +1,4 @@
+using Confluent.Kafka;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Traverse.IngestionService.Pipeline;
@@ -75,6 +76,23 @@ public sealed class SampleOutboxTests : IDisposable
         DeliveredTs("B").Should().Equal(5000, 10000);
         _status.KafkaFailures.Should().Be(3);
         _status.TuplesEmitted.Should().Be(4);
+    }
+
+    /// <summary>For example a MODE text of more than 1 MB: Kafka will never take that sample, however often it is sent.</summary>
+    [Fact]
+    public async Task A_sample_Kafka_can_never_take_is_given_up_and_the_other_loops_go_on()
+    {
+        _sink.Refuse = t => t.LoopId == "B";
+        _sink.Refusal = () => new ProduceException<string, string>(new Error(ErrorCode.MsgSizeTooLarge), new DeliveryResult<string, string>());
+        var box = Outbox();
+        for (var t = 1; t <= 3; t++) box.Enqueue(Tick(t * 5000, "A", "B"));
+
+        (await Rig.Until(() => box.Count == 0)).Should().BeTrue("one bad sample must not stop every loop");
+        DeliveredTs("A").Should().Equal(5000, 10000, 15000);
+        _status.SamplesDropped.Should().Be(3);
+        _sink.SampleAttempts.Should().Be(6, "sending it again is of no use");
+        _log.Lines.Should().Contain(l => l.Level == LogLevel.Error && l.Text.Contains("loop B"));
+        _holes.Should().BeEmpty("one loop's sample is not a gap of the whole source");
     }
 
     [Fact]

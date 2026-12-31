@@ -7562,6 +7562,8 @@ historian, Flink or frontend change; no `.env` change needed.** Host tooling: `m
   the oldest, counts them, logs an error and records one closed data gap of the whole source.
 - **MQTT window:** the service asks the broker for 1,000 messages on their way (MQTT 5 `Receive Maximum`; Mosquitto's own value is 20).
   With 1,171 loops the values are 1 to 2 s fresher. Nothing changes on the broker.
+- **Unsendable sample:** a sample Kafka can never take (too large, invalid) is dropped and counted; v2.11.0 sent it again for ever and
+  stopped every loop. Dead-letter payloads over 8 KB are cut. `/health` has no loop names, because it needs no login.
 - **Timers:** grid, loop state, unknown sources and gap register have one each; a slow database no longer stops the grid.
 - **Loop state:** the stored "last emitted" time stops at what Kafka confirmed, so the start-up gap check notices unsent samples.
 - **Alarm:** `FeedHealth`; `/health` `checks.feed`, `/api/ingestion/loop-health` (`lagMs`, `secondsWithoutMessage`), new metrics,
@@ -7578,7 +7580,7 @@ historian, Flink or frontend change; no `.env` change needed.** Host tooling: `m
 `INGESTION_DEAD_LETTER_CAPACITY` 10000, `INGESTION_LAG_WARN_SECONDS` 60, `INGESTION_STALL_SECONDS` 120.
 
 **Tests:** ingestion project 934 of 934 without the 26 database tests (they cover two stores this change does not touch and are run by
-hand); after the last change (MQTT window) its new test and the 56 tests around it again. Load rig `tests/ingestion-load` with the real
+hand); after the last changes (MQTT window, unsendable sample, dead-letter size, health names) the 131 tests around them again. Load rig `tests/ingestion-load` with the real
 image: 30 minutes at the plant's 600 messages/s, all 1,080,895 processed, no empty slot, values at most 2.8 s old; bursts, broker
 restart, Kafka stop and process kill as designed. 1,171 loops: 3 of 3 runs without an empty slot when the rig has CPU priority; without
 it, on the overloaded development PC, one of two runs left 784 of 67,918 slots empty. Full table: `docs/next-release/CPA-DEV-ING-001-revB.md` section 6.

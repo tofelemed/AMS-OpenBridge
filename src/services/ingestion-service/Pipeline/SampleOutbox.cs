@@ -1,3 +1,5 @@
+using Confluent.Kafka;
+
 namespace Traverse.IngestionService.Pipeline;
 
 /// <summary>
@@ -6,7 +8,8 @@ namespace Traverse.IngestionService.Pipeline;
 /// other cost a round trip each, which limited a source to roughly 700 loops.)
 ///
 /// Order: a tick holds at most one sample per loop, and the next tick is not sent before this one is confirmed, so a
-/// loop's samples can never overtake each other. Refused samples are sent again first.
+/// loop's samples can never overtake each other. Refused samples are sent again first; a sample Kafka can never take is
+/// given up and counted, so it cannot stop the others.
 ///
 /// During a Kafka stall the samples wait here instead of being overwritten in the joiner. When more than the capacity
 /// wait, the OLDEST ticks are dropped, counted and logged as an error; the hole they leave is reported once it has an end.
@@ -141,13 +144,26 @@ public sealed class SampleOutbox
         while (true)
         {
             var errors = await Task.WhenAll(samples.Select(t => TrySendAsync(t, ct)));
-            var refused = samples.Where((_, i) => errors[i] is not null).ToList();
+            var refused = samples.Where((s, i) => errors[i] is { } e && !GiveUp(s, e)).ToList();
             if (refused.Count == 0) return;
             _log.Log("publish-fail", LogLevel.Error, "[{Name}] Kafka refused {Count} sample(s), sending them again: {Message}",
                 _status.Name, refused.Count, errors.First(e => e is not null)!.Message);
             samples = refused;
             await Task.Delay(_retryDelay, ct);
         }
+    }
+
+    /// <summary>True when sending the sample again cannot help (it is too large, or not a valid record): it is dropped and counted.</summary>
+    private bool GiveUp(LoopTuple sample, Exception error)
+    {
+        if (error is not KafkaException { Error.Code: ErrorCode.MsgSizeTooLarge or ErrorCode.InvalidMsg or ErrorCode.InvalidRecord
+                or ErrorCode.Local_KeySerialization or ErrorCode.Local_ValueSerialization }) return false;
+        lock (_gate) _sending.Remove(sample);
+        Interlocked.Increment(ref _status.SamplesDropped);
+        IngestionMetrics.SamplesDropped(_status.Name, 1);
+        _log.Log("unsendable", LogLevel.Error, "[{Name}] Kafka cannot take a sample of loop {Loop}, it is dropped: {Message}",
+            _status.Name, sample.LoopId, error.Message);
+        return true;
     }
 
     /// <summary>Null when Kafka confirmed the sample.</summary>

@@ -20,7 +20,7 @@ public static class IngestionMetrics
     private static readonly Counter KafkaFailures = Metrics.CreateCounter(
         "ingestion_kafka_publish_failures_total", "Kafka publish failures (retried)", "source");
     private static readonly Counter SamplesDropped_ = Metrics.CreateCounter(
-        "ingestion_samples_dropped_total", "Samples dropped because the outbox was full (Kafka stalled too long)", "source");
+        "ingestion_samples_dropped_total", "Samples dropped: the outbox was full (Kafka stalled too long), or Kafka cannot take the sample", "source");
     private static readonly Counter DeadLettersDropped_ = Metrics.CreateCounter(
         "ingestion_ot_deadletter_dropped_total", "Dead letters not written: Kafka refused them or too many were waiting", "source");
     private static readonly Gauge FeedLagSeconds = Metrics.CreateGauge(

@@ -18,7 +18,7 @@ public sealed class SubscriberStatus
     public long DeadLettered;
     public long Parked;
     public long KafkaFailures;
-    /// <summary>CHG-454: samples lost to a full outbox, and dead letters that could not be written.</summary>
+    /// <summary>CHG-454: samples lost to a full outbox or refused by Kafka for good, and dead letters that could not be written.</summary>
     public long SamplesDropped;
     public long DeadLettersDropped;
     /// <summary>CHG-454: samples not confirmed by Kafka yet.</summary>

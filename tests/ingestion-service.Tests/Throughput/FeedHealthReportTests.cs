@@ -39,17 +39,16 @@ public class FeedHealthReportTests
     }
 
     [Fact]
-    public void Loops_without_data_are_counted_and_the_first_names_shown_without_degrading()
+    public void Loops_without_data_are_counted_without_names_and_without_degrading()
     {
         var loops = Enumerable.Range(1, 25).Select(i => ($"FIC{i:000}", 121L)).Reverse()
             .Append(("FIC900", 120L)).Append(("FIC901", 0L)).ToArray();   // these two are within the limit
         var (degraded, payload) = FeedHealthReport.Build(new[] { Source("a", false, loops) });
 
         degraded.Should().BeFalse();
-        var source = JsonSerializer.SerializeToElement(payload).GetProperty("sources")[0];
-        source.GetProperty("loopsWithoutData").GetInt32().Should().Be(25);
-        source.GetProperty("loopsWithoutDataNames").EnumerateArray().Select(n => n.GetString())
-            .Should().Equal(Enumerable.Range(1, 10).Select(i => $"FIC{i:000}"));
+        var json = JsonSerializer.SerializeToElement(payload);
+        json.GetProperty("sources")[0].GetProperty("loopsWithoutData").GetInt32().Should().Be(25);
+        json.GetRawText().Should().NotContain("FIC", "/health is open to everybody; the names are in loop-health, behind the login");
     }
 
     [Fact]

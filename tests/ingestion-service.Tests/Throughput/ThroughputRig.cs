@@ -19,6 +19,8 @@ internal sealed class GateSink : ILoopSampleSink
     public readonly ConcurrentQueue<(string Key, DeadLetterRecord Record)> DeadLetters = new();
     /// <summary>Asked once per sample attempt; true = this attempt is refused by Kafka.</summary>
     public Func<LoopTuple, bool> Refuse = _ => false;
+    /// <summary>What a refused attempt throws.</summary>
+    public Func<Exception> Refusal = () => new InvalidOperationException("broker refused");
     public int SampleAttempts, InFlight, MaxInFlight;
     public bool Enabled { get; init; } = true;
 
@@ -37,7 +39,7 @@ internal sealed class GateSink : ILoopSampleSink
         try
         {
             await _samples.Task.WaitAsync(ct);
-            if (Refuse(tuple)) throw new InvalidOperationException("broker refused");
+            if (Refuse(tuple)) throw Refusal();
             Delivered.Enqueue(tuple);
         }
         finally { Interlocked.Decrement(ref InFlight); }
