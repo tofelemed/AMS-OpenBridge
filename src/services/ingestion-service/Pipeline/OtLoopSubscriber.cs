@@ -239,11 +239,12 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
         if (mapped!.Role == "mode" && !ModeVocabulary.IsRecognised(mapped.ModeString))
         {
             IngestionMetrics.ModeUnrecognised(Name);
-            _log.Log($"mode-unrecognised-{mapped.ModeString}", LogLevel.Warning,
+            var mode = Short(mapped.ModeString) ?? "(null)";
+            _log.Log($"mode-unrecognised-{mode}", LogLevel.Warning,
                 "[{Name}] MODE '{Mode}' (loop {Loop}) is not in the engine's vocabulary — " +
                 "it will count as NOT auto and G1 will exclude this loop. Add it to " +
                 "profile_config.loop_ingest.mode_value_map (e.g. 1=AUT, 2=MAN, 3=CAS, 4=IMAN).",
-                Name, mapped.ModeString ?? "(null)", loop.LoopId);
+                Name, mode, loop.LoopId);
         }
 
         IngestionMetrics.SourceLatency(nowMs - payload.TsMs);
@@ -273,6 +274,7 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
     {
         IngestionMetrics.MessagesDeadLettered(Name, reason);
         Interlocked.Increment(ref _status.DeadLettered);
+        detail = Short(detail);   // it can repeat a value of the message
         _log.Log($"dlq-{reason}", LogLevel.Warning,
             "[{Name}] {Reason} on {Topic}: {Detail}", Name, reason, topic, detail ?? "-");
         _deadLetters.Write(key ?? topic, new DeadLetterRecord(reason, _row.ConfigId, topic, RawJson(body),
@@ -286,6 +288,8 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
 
     /// <summary>A real message has a few hundred bytes. Thousands of dead letters can wait in memory, so a huge one is cut.</summary>
     private const int LetterBytes = 8 * 1024;
+
+    private static string? Short(string? text) => text is { Length: > 500 } ? text[..500] + "..." : text;
 
     private static string RawJson(byte[] body)
     {
