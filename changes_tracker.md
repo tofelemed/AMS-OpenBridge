@@ -7543,7 +7543,7 @@ switches a unit to ENFORCE after 14 days of watching.
 - Rollback: run sheet section R (images re-tagged, previous jar, Long / Fusion from the pre-swap savepoints within 240 min, else
   fresh; SQL rollbacks optional, reverse order).
 
-## Release v2.11.1 (BUILT 31 Dec 2026, not deployed) — CHG-454: ingestion keeps up with the full plant feed (CPA-DEV-ING-001)
+## Release v2.11.1 (BUILT 31 Dec 2026, never deployed: part of v2.12.0) — CHG-454: ingestion keeps up with the full plant feed (CPA-DEV-ING-001)
 
 **Status: tested and BUILT 31 Dec 2026, not deployed.** Bundle `release-out/v2.11.1-20261231` (156 MB, 64 checksums OK), source `c1737a1f`, image ingestion-service `5ab1672927cd` (PROD); no Flink, SQL or `.env` part. Branch `fix/ingestion-throughput` (worktree
 `AMS-open-ingestion`) from `feat/loop-types` (`34f830b5`, plant v2.11.0 = `c1a3deb6` plus documents), pushed to origin.
@@ -7595,3 +7595,117 @@ unreadable MODE text (as v2.11.0); a data source that sends endless different te
 - Plant VM: `docs/next-release/v2.11.1-PROD-RUNBOOK.md`: one image, `deploy.sh --prod --skip-migration`, Flink untouched; then the
   subscription back to the 11 wildcard filters as a separate step with its own rollback.
 - Rollback: image tag `ams-cpa-traverse-ingestion-service:pre-v2.11.1` (runbook F).
+
+## CHG-455 (31 Dec 2026, release v2.12.0) — the dashboard keeps the last calculated picture
+
+**Status: code and tests done.** Branch `feat/last-calculated` (worktree `AMS-open-ingestion`) from `c101c28b`, so it contains
+v2.11.1 (CHG-454). Owner approval: 31 Dec 2026 ("Approved with recommendations"), changed the same day: the time shows only when the
+results are old, left of "How to read".
+
+**Services updated:** `cplm-api` and `ams-frontend`, deployed together. **No SQL, topic, Flink, historian or `.env` change** of its own; it
+ships in one release with CHG-456 to CHG-458, which do change Flink.
+
+**Why:** when data stopped, seven Overview cards fell to 0 after 60 minutes, which reads like a plant without problems.
+
+**What changed:**
+- **Rule (`FleetKpiPicture`):** a loop is current when its last complete result is at most 60 minutes old. While at least half of the
+  delivering loops are current, the page shows the present. With fewer, the performance figures, the review list and today's trend
+  point show the whole plant at one earlier time: the last at which half of them had a complete result. It ends when half are current again.
+- **Always as of now:** Not assessable, Stale, Never evaluated.
+- **Header text:** `Last calculated 31 Dec · 14:15` in amber, only when the figures are more than 60 minutes old; `No result available`
+  when there is none; nothing while results are current. On Overview (left of How to read), Performance, the KPI list and Loop Explorer.
+- **Older than one window length:** the numbers stay, their green and amber go.
+- **Nothing judged:** "—", never 0 or 0 %.
+- **Live PV / SP / OP / MODE on the Overview:** "—" when older than 10 minutes.
+- **Failed refresh:** numbers, trend and rows stay on screen without an error panel above them; the strip "No connection" says it once.
+- **Speed (`FleetKpiSql`):** each stored result is unpacked once instead of about 35 times. 200 loops on the lab: 0.25 to 0.48 s
+  instead of 4.6 to 5.9 s, with identical rows for 285 lab loops at two times and 200 test loops.
+
+**API:** `GET fleet/kpis`, `fleet/kpis/loops` and `fleet/rankings?orderBy=priority` have the new fields `pictureAt` and `lastPicture`.
+`previous` (the figures of 24 hours earlier, shown nowhere since CHG-155) is gone from `fleet/kpis`.
+
+**Changed decision:** CHG-226 let the figures go empty in a data gap and kept them only during an engine restart. In a gap they now stay
+too, with their time. The stored KPI days are unchanged: a day without data is still stored as such (rule version stays 5).
+
+**Tests:** cplm-api 119 of 119 around the change (29 new); frontend 194 of 194 in the 20 changed or related files, types and lint clean.
+Browser: results current, stopped for 5 hours, a month old, and service gone; Day and Night at 1440, 1000, 768 and 390 px.
+Three `FleetPrioritySqlTests` fail on the lab with the unchanged query too: its history is two years in compressed parts (30 s timeout) and has
+no result newer than 30 November. At the plant the table holds 14 days, not compressed.
+
+**Left as is:** `src/help/registry.json` entry M-039 (generated, on no screen) still describes the removed stale line.
+
+**Scripts to run (version):** see "Release v2.12.0" below.
+
+**Found on the way:** why the Oscillating and Excessive effort cards show 0 while loops are "detected":
+`docs/next-release/kpi-zero-count-check.md`. Fixed by CHG-456 and CHG-457.
+
+## CHG-456 (31 Dec 2026, release v2.12.0) — the cards say how many more loops are "detected"
+
+**Services updated:** `cplm-api`, `ams-frontend`. Owner approval: 31 Dec 2026 ("approved with recommendations and test it").
+
+- **Cards:** Oscillating, Valve and Excessive effort keep their limit (75 or more). A small "+N detected" beside the number opens the list of
+  loops that are weaker or were found in one window so far (`oscillating-detected`, `valve-detected`, `effort-detected`).
+- **Review list:** uses the cards' 60 minutes (it was one window length) and keeps a finding that has no open event; a comparison with an empty
+  value removed those rows silently.
+- **"(N windows)":** the count of an open event rises once per window that does not overlap the one counted last. It stayed at 1, because
+  every 15-minute result overlaps the one before. New nullable column `analytics.cplm_event_frames.counted_until`.
+- **How to read:** new part "Findings" with the rules of CHG-457 in five short lines.
+- **API:** `GET fleet/kpis` has `detected` on the three cards and in each trend point.
+
+## CHG-457 (31 Dec 2026, release v2.12.0) — a finding needs complete windows, a moving valve and a scaled effort
+
+**Services updated:** Flink jar (Fusion job; the backfill recalculation and the on-demand evaluation use the same step), `cplm-api`, `ams-frontend`.
+
+**Why:** at the plant 27 findings with a score of 0.75 to 1.0 were held at 0.54 on 31 Dec, because windows broken by the data gaps of 28 to
+30 Dec counted as "nothing found". Seven of the 11 effort findings and some oscillations would not have stood on their own evidence either.
+
+- **2 of 3 windows (`PersistenceHistory`):** the last 3 *complete* windows that do not overlap, within 96 hours. A window with missing data,
+  in manual, out of service or with the valve at its limit gives no vote.
+- **Effort (`FindingLimits`):** the score is the movement ratio on the valve range and the PV range divided by 8 (0.75 from a ratio of 6). No
+  usable PV range: "detected" at most. A range the PV cannot have (its spread is more than half of it) is named: "PV range looks wrong".
+- **Oscillation:** 3 full periods for the full score, 2 periods "suspected" at most, fewer "detected" at most. The valve must move at least the
+  loop type's minimum (`G9.min_command_range_pp`, 1 to 2 %); the same movement is needed for a sticking valve.
+- **Valve at a limit for more than half of the window:** oscillation, sticking and effort are not judged; the loop is on the Saturated card. An
+  open event of these families stays open (`CLEAR_AT_LIMIT`).
+
+**Known limits:** the period check looks back 2,000 samples (2.8 h at 5 s): an oscillation slower than about 50 minutes is "suspected" at most,
+slower than about 75 minutes "detected" at most. A loop that is always at its limit keeps an event that was open before. A loop whose newest
+window is incomplete stays in the review list until its last finding is 60 minutes old, while the cards already count it as not assessable.
+
+**Replay on lab data (old against new engine, 22 loops, 26 to 30 November, a result every 3 hours, 988 results each):**
+
+| Findings of 75 or more on the cards | v2.11.0 | v2.12.0 |
+|---|---|---|
+| Complete data, last result: oscillating / effort | 4 / 8 | 3 / 5 |
+| First three results after a gap of 14 hours | 0, 0, 0 | 3, 3, 2 |
+| 22 hours after a second gap of 3 hours | 0 (19 "detected") | 9 (8 "detected") |
+
+No valve finding appears or goes in either run. FQIC10103 changes between oscillation and effort from window to window and is "detected" then,
+because two windows must name the same problem (unchanged rule).
+
+**State and settings:** the limits are constants, no configuration properties (a new property changes the catalogue hash, and deployed regions are
+lost at the next Flink start). The Fusion state keeps its type; an old "NONE" entry is ignored, old family entries count. Savepoints fit.
+
+## CHG-458 (31 Dec 2026, release v2.12.0) — events are rebuilt after a backfill
+
+**Service updated:** `cplm-api`. Since v2.11.0 the rebuild of a loop's events after a backfill recalculation failed in the database
+(`operator is not unique: unknown - unknown`, `BackfillEpisodeSql`). The recalculated results were stored, the events were not. Found by the tests
+of CHG-456 on the lab database and fixed in the statement.
+
+## Release v2.12.0 (CHG-454 to CHG-458; contains v2.11.1)
+
+**Status:** bundle approved by the owner on 31 Dec 2026 ("build a single release bundle for all, also the ingestion service"). Not deployed. v2.11.1 was
+never deployed; this release replaces it.
+
+**Services updated:** `flink-jobmanager` (jar; the TaskManager uses the same image), `cplm-api`, `traverse-ingestion-service`, `ams-frontend`.
+
+**Scripts to run (version):**
+- Build box: `python migration/deploy/build-release.py --release v2.12.0` (manifest `migration/deploy/releases/v2.12.0.txt`; the jar is rebuilt).
+- Plant VM: `docs/next-release/v2.12.0-PROD-RUNBOOK.md`: Long, Short, Condition and Fusion move by savepoint, one
+  `deploy.sh --prod --skip-migration`, then on a later step the subscription back to the 11 wildcard filters.
+- **SQL: nothing to run at the plant.** `cplm-api` adds the column `counted_until` itself at its start. `database/scripts/82_cplm_event_window_count.sql`
+  is the same change for a new server; `migration/schema/03-traverse_cplm.sql` has it too.
+- Rollback: runbook section F, all four images and the jar together. The column stays (an older `cplm-api` ignores it). An older jar reads the new
+  history entries; the findings are then held back in a data gap as before.
+- After the deployment: the numbers change within one result (15 minutes). Fewer loops oscillate, fewer have excessive effort, and findings return
+  with the first complete window after a gap instead of the second.

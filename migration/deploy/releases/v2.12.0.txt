@@ -1,0 +1,20 @@
+# Release v2.12.0 - CHG-454 to CHG-458 on top of plant v2.11.0 (c1a3deb6, Flink jar 3aa88553910d5e07).
+# It contains v2.11.1 (ingestion, CHG-454), which was built on 31 Dec 2026 and never deployed: deploy this one instead.
+# Branch feat/last-calculated (worktree AMS-open-ingestion). Bundle approved by the owner, 31 Dec 2026.
+# Consumed by: python migration/deploy/build-release.py --release v2.12.0        (the jar IS rebuilt: no --skip-jar)
+# Build box migration/.env keeps LOOP_ROOT_PREFIX=root.hdpe.cpm (the frontend bakes it). The tree must be clean.
+#
+#   flink-jobmanager            (the TaskManager uses the same image) CHG-457: a finding needs 2 of the last 3 complete windows,
+#                               full periods and a moving valve; effort is scored on the PV range. Only Fusion's rules change;
+#                               every state keeps its type. Long, Short, Condition and Fusion move by savepoint.
+#   cplm-api                    CHG-455 last calculated picture, CHG-456 "+N detected" / review list / window count,
+#                               CHG-458 events after a backfill. Adds the column counted_until itself at its start.
+#   traverse-ingestion-service  CHG-454: keeps up with the full plant feed, waits out a Kafka stall, late-feed alarm.
+#   ams-frontend                the screens of CHG-455 to CHG-457.
+#
+# Schema: nothing to run at the plant. Compose: seven optional INGESTION_* settings with defaults. No .env, topic or historian change.
+# Plant guide: docs/next-release/v2.12.0-PROD-RUNBOOK.md (it supersedes the generic VM-STEPS.md); deploy.sh always --skip-migration.
+flink-jobmanager
+cplm-api
+traverse-ingestion-service
+ams-frontend

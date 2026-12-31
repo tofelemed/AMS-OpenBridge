@@ -824,7 +824,7 @@ DCS inputs and what the app does until they arrive: `docs/next-release/loop-type
 | Where things are changed | loop: Edit loop from the loop page; instrument link: the loop page's signal rows only (not in Edit loop); structure Change / End / Confirm: the structure page only (Edit loop links to it) |
 | Lists | Loop Registry: Loop, Type, Structure, Ready; Structures: Name, Type, Status, From; Instruments: Device, Type, State, Linked loop, Last report. Detail stays on the sub pages |
 
-## Live feed: speed, dead letters, late-feed alarm (CHG-454, v2.11.1, built 31 Dec 2026, not deployed)
+## Live feed: speed, dead letters, late-feed alarm (CHG-454, built as v2.11.1, ships in v2.12.0)
 
 Service: `traverse-ingestion-service` only. No SQL, topic or Flink change. Why: the incident of 30 Dec 2026 (section 6). Design and
 test results: `docs/next-release/CPA-DEV-ING-001-revB.md`. Operation: `docs/ot-data-integration/10-ot-loop-ingestion-runbook.md`
@@ -853,3 +853,44 @@ At another server: size `INGESTION_OUTBOX_CAPACITY` for its number of loops, and
 77 loops at 600 messages/s need about half a core, 1,171 loops at 1,400 messages/s about 0.7 core (peaks up to 1.7), 210 to 240 MiB of memory. On a host
 whose programs wait for a CPU 40 to 50 % of the time, 1,171 loops left 5-second slots empty in one of two runs; 77 loops never did.
 Check it with `docker exec traverse-ingestion-service cat /sys/fs/cgroup/cpu.pressure`: the `full` total should hardly grow (needs cgroup v2).
+
+## Dashboard when data stops (CHG-455, v2.12.0)
+
+Services: `cplm-api` and `ams-frontend` together. No SQL, Flink or `.env` change of its own. Analysis: `docs/next-release/dashboard-last-result-analysis.md`.
+
+| Decision | Value | Why |
+|---|---|---|
+| What the cards show when results stop | the last complete picture of the whole plant, at one time | zeros look like a plant without problems. Each loop's own last result would mix different times, and the cards would not add up |
+| When they switch to it | fewer than half of the delivering loops have a complete result of the last 60 minutes (`Cpm:Kpi:FreshSeconds`) | one unit that stops must not hold the whole page back |
+| Delivering loop | last complete result within two window lengths of the newest one | after a gap a window needs one full length to be complete again. With one length, the first loop to recover would empty the page |
+| When they switch back | half of the delivering loops are current again | incomplete windows after a gap never count as current |
+| Not assessable, Stale, Never evaluated | always as of now | these three say that data has stopped |
+| Header text | only when the figures are more than 60 minutes old, or when there is none | owner, 31 Dec: no status text while all is well |
+| Colours | removed when the figures are older than one window length (12 h or 24 h) | an old green no longer says that the plant is fine |
+| Live PV, SP, OP, MODE on the Overview | "—" when older than 10 minutes | an old live value must not look live |
+| Stored KPI days | unchanged | a day without data stays a day without data |
+| KPI query | each stored result is unpacked once per read | it was unpacked about 35 times; about 10 times faster on the lab |
+
+At another server: nothing to set. A plant that wants another freshness limit changes `Cpm:Kpi:FreshSeconds`; the text follows it.
+
+## When a problem counts as a finding (CHG-456, CHG-457, v2.12.0)
+
+Services: Flink jar, `cplm-api`, `ams-frontend`. Problem at the plant, 31 Dec: the Oscillating and Excessive effort cards showed 0 while 27
+loops had scores of 0.75 and more. Analysis: `docs/next-release/kpi-zero-count-check.md`.
+
+| Decision | Value | Why |
+|---|---|---|
+| Limit of a card | 75 or more, "suspected" or "confirmed" (unchanged) | a card with weaker loops would raise false alarms; they are shown as "+N detected" |
+| How often a problem must be seen | in 2 of the last 3 complete windows that do not overlap (unchanged) | SME R02 15.1 |
+| Windows with missing data, in manual, out of service or at the valve limit | give no vote | missing data is no proof that the problem is gone |
+| Look-back | 96 hours at most | the gap of 28 to 30 Dec needed about 82 hours to the last complete window before it |
+| Effort score | valve movement over PV movement, both in % of range, divided by 8 | the raw ratio depends on the unit of the PV; gate G4 already judged the scaled one |
+| No usable PV range | "detected" at most; an impossible range is named | it cannot be scaled. A correct PV range in the loop registry fixes it |
+| Oscillation | 3 full periods for the full score, 2 "suspected" at most, fewer "detected" at most; the valve must move 1 to 2 % (`G9.min_command_range_pp`) | findings stood on one period or on a valve that did not move |
+| Sticking valve | the same minimum valve movement; the number of periods does not limit it | a swing held back as an oscillation came out as a stronger valve finding. Its shape is measured on every cycle |
+| Valve at a limit for more than half of the window | no oscillation, sticking or effort finding; open events stay open | the loop is on the Saturated card |
+| Where the limits are | constants in `FindingLimits.java` and `PersistenceHistory.java` | a new configuration property changes the catalogue hash, and deployed regions are lost at the next Flink start |
+| Warm-up of a backfill recalculation | 72 hours (unchanged) | it reads the repaired historian, where the windows are complete; 96 would calculate one more day of history per loop |
+| Age limit of the review list | 60 minutes, as the cards (`Cpm:Kpi:FreshSeconds`) | it named findings of up to 12 hours ago that no card counted |
+
+At another server: check the PV ranges in the loop registry first; loops without one never reach the Excessive effort card.

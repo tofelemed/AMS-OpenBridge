@@ -129,7 +129,7 @@ flowchart TD
   F --> G["Selected family = argmax family score"]
   G --> H["confidence = min family score, G14 cap"]
   H --> I["Band -> diagnosis, G15, severity"]
-  I --> J["Persistence: same family in 2 of last 3 results?"]
+  I --> J["Persistence: same family in 2 of the last 3 complete windows?"]
   J -->|no| K["DETECTED_family, LOW, confidence at most 0.54, flag PERSISTENCE_CAP"]
   J -->|yes| L["Final verdict + hypotheses + recommendation"]
 ```
@@ -142,7 +142,7 @@ All exclusions carry confidence 0.
 |---|---|---|
 | oscillation | acf_regularity | G5 |
 | fft | fft_peak_ratio | G6 |
-| effort | effort_ratio / 8 | G4 |
+| effort | activity_norm / 8; without a usable PV range effort_ratio / 8 (6.1.1) | G4 |
 | stiction | triangularity | G7 |
 | horch | horch_oddness | G8 |
 | geometry | corner_score_qualified (only with a valid period) | G9 |
@@ -162,6 +162,21 @@ With configured peers, oscillation without actuator stress **blocks stiction** (
 
 Family labels: stiction / geometry → `FINAL_ELEMENT_NONLINEARITY`; oscillation → `OSCILLATION`; effort → `EXCESSIVE_EFFORT`.
 
+#### 6.1.1 What limits an oscillation, stiction or effort score (CHG-457, `FindingLimits`)
+
+| Condition | Effect | Flag |
+|---|---|---|
+| fewer than 6 half periods in the ACF (3 full periods) | oscillation at most 0.89 | `FEW_PERIODS` |
+| fewer than 4 half periods (2 full periods) | oscillation at most 0.54 | `FEW_PERIODS` |
+| OP range in the window below the loop type's minimum (`G9.min_command_range_pp`, 1 to 2 %) | oscillation and stiction at most 0.54 | `VALVE_NOT_MOVING` |
+| no PV range declared, or no PV variation | effort at most 0.54 | `EFFORT_NOT_SCALED` |
+| σ(PV) larger than half of the declared PV range (impossible inside that range) | the range is not used: effort at most 0.54 | `PV_RANGE_SUSPECT`, `EFFORT_NOT_SCALED` |
+| OP at a limit for more than 50 % of the window | oscillation, stiction and effort are not judged; an open event of theirs stays open; no vote in the history | `AT_LIMIT` |
+
+The stiction shape is measured on every cycle of the window, so the number of ACF periods does not limit it.
+An effort score of 0.75 is reached at a valve movement of 6 times the PV movement, both in % of their range. The ACF looks back 2,000 samples
+(2.8 h at 5 s), so an oscillation slower than about 50 minutes cannot show 3 periods and stays at 0.89, slower than about 75 minutes at 0.54.
+
 ### 6.2 Bands (`DiagnosisBands`)
 
 | Evidence score c | Diagnosis | G15 status | Severity |
@@ -176,7 +191,9 @@ The score is shown as "evidence score N" (0–100): an uncalibrated match score,
 
 ### 6.3 Persistence
 
-`need = 2 of the last 3` fused results of the same window kind with the same elevated family. Not met and the result is SUSPECTED / CONFIRMED → renamed DETECTED_family, severity LOW, confidence ≤ 0.54, flag PERSISTENCE_CAP. Note: three consecutive results of a sliding window are 45 min apart, so this is weaker than "three windows" suggests.
+The same elevated family in **2 of the last 3 complete windows that do not overlap**, all within 96 h (`PersistenceHistory`; CHG-421, CHG-457). A window that could not be judged (missing data, manual, out of service: `EXCLUDED_*`, `INSUFFICIENT_DATA`) is neither a yes nor a no. Not met and the result is banded → renamed DETECTED_family, severity LOW, confidence ≤ 0.54, flag PERSISTENCE_CAP.
+
+In v2.11.0 and v2.11.1 a window without enough data counted as "no finding": after a gap of more than 12 h, or several gaps close together, every finding was held at "detected" for about a day and the cards showed 0.
 
 ### 6.4 G14 valve-position confirmation
 
@@ -547,7 +564,7 @@ flowchart LR
 
 ## 14. Points for SME verification (known limitations, none change a stored value)
 
-1. Persistence "2 of 3" spans 45 min of a sliding window, not three independent windows.
+1. (Solved: CHG-421 counts windows that do not overlap, CHG-457 only complete ones.) Persistence "2 of 3" spanned 45 min of a sliding window.
 2. G5 is WARN whenever any ACF period exists, even out of band; validity (band, regularity) only gates G7 / G9 / fusion.
 3. G12 on the verdict is a registry flag; captured step responses do not feed the diagnosis.
 4. Fixed in code, not on Gate Configuration: G0 0.98 / 0.50, G1 0.90, G2r 0.05 / 0.20, G6 0.5, G9 0.30, G11 60 s / 10 %, G13 xcorr 0.5, bands 0.35 / 0.55 / 0.75 / 0.90, caps 0.89 / 0.54.

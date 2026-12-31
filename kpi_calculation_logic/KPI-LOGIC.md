@@ -117,6 +117,8 @@ Each entry: definition · formula · inputs (stored field) · threshold · denom
   summary, Calculations G5 rows, trend with the window).
 - **Lab finding:** 163 of 164 lab loops have `acf_period_s = 0` with `period_status = NO_VALID_CYCLE` while confirmed oscillating —
   the period is *not measured*, not 0 s. Show the status, never "0 s".
+- **Engine conditions (CHG-457):** at least 3 full periods for "confirmed", 2 for "suspected"; the valve must move at least the loop
+  type's minimum (1 to 2 %); a valve at its limit for more than half of the window is counted under K6 only.
 
 #### K4 — Suspected valve problem (final element)
 - **Definition:** share of assessed loops with an established final-element finding (stiction / backlash).
@@ -131,7 +133,13 @@ Each entry: definition · formula · inputs (stored field) · threshold · denom
 - **Inputs:** `diagnosis`, `effort_ratio` (CPLM-020), `travel_per_day` (CPLM-021), `reversals_per_hour` (CPLM-022).
 - **Why:** valve travel and reversals are the standard wear indicators (CPM tools report "valve travel" and "valve reversals");
   aggressive tuning wears the final element.
+- **Score (CHG-457):** valve movement over PV movement, both in % of their range (`activity_ratio_norm`), divided by 8; "suspected" from
+  a ratio of 6. Without a usable PV range the loop is "detected" at most.
 - **Drill-down:** loop · effort ratio · OP travel per day · reversals per hour · links.
+
+#### K3 to K5: "+N detected" (CHG-456)
+- Loops of the same family whose verdict is only DETECTED or CLASSIFIED: a weaker score (35 to 74), or found in one complete window so far.
+  Shown small beside the number, with its own list (`oscillating-detected`, `valve-detected`, `effort-detected`); never part of the card's count.
 
 #### K6 — Saturated / at limit
 - **Definition:** share of assessed loops whose OP sat at a limit (fully open / fully closed) for more than **10 %** of the window.
@@ -270,6 +278,7 @@ Sources checked (2026-10-10):
 | Tests | `tests/cplm-api.Tests/FleetKpiClassifierTests.cs`, `FleetKpiEndpointTests.cs` | every rule edge (95 % exactly, 10 % exactly, 1 h exactly, each reason, each band); reconciliation (states sum to monitored, outcomes sum to assessed, each figure = its list) |
 
 Drill-down keys: `all`, `assessed`, `acceptable`, `no-fault-limited`, `finding`, `symptom`, `oscillating`, `valve`, `effort`,
+`oscillating-detected`, `valve-detected`, `effort-detected`,
 `normal-mode`, `out-of-mode`, `saturated`, `not-assessable` (+ `reason=`), `stale`, `never-evaluated`.
 
 ## 10. Presentation (CHG-085) and the change since yesterday
@@ -277,11 +286,12 @@ Drill-down keys: `all`, `assessed`, `acceptable`, `no-fault-limited`, `finding`,
 - **Overview:** six compact cards (performing acceptably, in normal mode, oscillating, valve, effort, saturated) — icon, change,
   count, label, share of a named denominator; the whole card opens the drill-down. A coverage row holds not assessable / stale /
   never evaluated and the state bar (every monitored loop in one segment; legend links to each state's list).
-- **Change since 24 h ago:** cplm-api classifies a second snapshot *as of* now − 24 h (`FleetKpiSql @asOf`: each loop's newest rows
-  with `window_end ≤ asOf`, freshness judged against that instant) with the same rules. The card shows the change of the **share**
-  in percentage points (a growing fleet is not a change); green when it moved the right way for that KPI (up for acceptable /
-  normal mode, down for every problem KPI), red otherwise, grey when flat; hidden when there is no earlier picture. Registry
-  membership is today's (a loop added today reads "never evaluated" yesterday).
+- **Change since 24 h ago:** removed from the screens by CHG-155 and from the API by CHG-455.
+- **When data stops (CHG-455, `FleetKpiPicture`):** a loop is *current* when its last complete result (any diagnosis except
+  `INSUFFICIENT_DATA`) is at most 1 h old, or kept while the engine refills after a restart (CHG-226). A loop is *delivering* when
+  its last complete result is within two window lengths of the newest one in scope. At least half of the delivering loops current: K1 to K6
+  are counted as of now. Fewer: they are counted, with the same rules, as of the last time at which half of them had a complete
+  result; the header then says "Last calculated ...". K7 to K9 are always as of now. A figure no loop was judged for shows "—".
 - **Detail page:** summary cards (number + change, threshold, basis, computed), proof panel (rule, formula, why, reference), the
   loops with the measured value on a bar against the threshold marker, verdict, window, inputs and proof links.
 - **Vocabulary:** on these pages `NO_CALL` / `INSUFFICIENT_EVIDENCE` read **"No fault found"** — the shared vocabulary still says
@@ -312,3 +322,6 @@ Drill-down keys: `all`, `assessed`, `acceptable`, `no-fault-limited`, `finding`,
 | 2026-10-10 | 5 | 14-day trend with day drill-down (section 11) |
 | 2026-10-10 | — | Plant probe results (section 5.1): K1 confirmed, stale explained by the restart refill |
 | 2026-10-14 | CHG-093 | K1 also needs G3 pass and G4 not strong (SME review 2 #12); the Performance headline is computed over every assessed loop in scope, with exclusions, and error as % of PV span (SME review 2 #10 / #11) |
+| 2026-12-31 | CHG-455 | When data stops, K1 to K6 keep the last complete picture of the plant instead of 0 (section 10); the change since 24 h ago left the API |
+| 2026-12-31 | CHG-456 | K3 to K5 show "+N detected" with its own list; the review list has the cards' 60 minutes and keeps findings without an open event |
+| 2026-12-31 | CHG-457 | Findings count only complete windows (2 of the last 3 within 96 h); effort is scored on the PV range; an oscillation needs full periods and a moving valve; a valve at its limit is K6 only |
