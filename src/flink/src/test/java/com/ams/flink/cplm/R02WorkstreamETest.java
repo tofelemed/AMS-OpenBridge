@@ -86,7 +86,7 @@ public class R02WorkstreamETest {
         CplmGateResult r = o.result();
         assertEquals(SupportScope.DIAGNOSIS, r.diagnosis);
         assertEquals("NONE", r.selectedFamily);
-        assertTrue("no history vote", o.nextFamilies().stream().allMatch(e -> e.startsWith("NONE")));
+        assertTrue("no history vote", o.nextFamilies().isEmpty());
 
         Map<String, String[]> e = EligibilityStatus.of(r);
         for (String g : new String[]{"G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13", "G15"}) {

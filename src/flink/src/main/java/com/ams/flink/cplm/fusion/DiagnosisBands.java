@@ -94,6 +94,7 @@ public final class DiagnosisBands {
             if (d.contains("NO_VALID_CYCLE")) parts.add("no valid oscillation cycle");
             if (d.contains("GEOMETRY_ALONE_FORBIDDEN")) parts.add("geometry alone forbidden for this loop class");
             if (d.contains("DISTURBANCE_CONTEXT")) parts.add("disturbance/interaction context");
+            if (d.endsWith(":AT_LIMIT")) parts.add("valve at its limit for most of the window");   // CHG-457
         }
         if (parts.isEmpty()) {
             parts.add("no diagnosis family qualified");

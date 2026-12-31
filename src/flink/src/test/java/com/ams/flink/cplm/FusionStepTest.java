@@ -35,7 +35,7 @@ import static org.junit.Assert.assertTrue;
  * CHG-232: the Gate Fusion job's step for one long result - fuse, temporal persistence, the family history kept per
  * window kind - is {@link FusionStep#apply}, the same code the bounded recalculation job calls. The real operator's
  * output (through a harness) equals direct calls on the same inputs in the same order, the history it keeps equals the
- * returned {@code nextFamilies}, and the history is trimmed to {@code max(3, persistenceWindows)}.
+ * returned {@code nextFamilies}, and the history is trimmed to its look-back.
  */
 public class FusionStepTest {
     private static final String L1 = "L1";
@@ -46,8 +46,9 @@ public class FusionStepTest {
     /** Final review C (M2): the digest of the operator's verdicts over {@link #scenario()} (see FrozenOutput). R02 re-freeze: workstream D
      *  (eligibility map, null metrics, disjoint persistence) gave 9205c312...; workstream E (CHG-416) then publishes the G9 counts
      *  (corner_score_raw / _qualified, valid_turning_angles) of all 10 verdicts and the G7 counts of verdict 3 null - their gate
-     *  was NOT_EVALUATED, so the old 0 meant "not counted". */
-    private static final String FUSION_OUTPUT_SHA256 = "4b43c66a674e6ff11a6437e98d9a361333847b56603cc67b3780c1182435d172";
+     *  was NOT_EVALUATED, so the old 0 meant "not counted" (4b43c66a...). CHG-457: 8 of the 10 verdicts keep their diagnosis and
+     *  get the limited oscillation / effort family scores (0.54, with FEW_PERIODS and EFFORT_NOT_SCALED); the other 2 are equal. */
+    private static final String FUSION_OUTPUT_SHA256 = "8674e9f9c88609e42d98451f8124cdd84eb23c6b65ded1a7ae6602e1bb852922";
 
     private static CplmLoopDynamicsProfile fic() {
         return CplmLoopDynamicsProfile.forClass(CplmLoopDynamicsProfile.LoopClass.FIC);
@@ -215,9 +216,9 @@ public class FusionStepTest {
         assertEquals("the history keeps the family the cap hid, with its window (CHG-421)", Collections.singletonList(own),
                 first.nextFamilies());
 
-        // CHG-421: kept for the persistence span (max(3, persistenceWindows) - 1 window sizes before the newest start), not
-        // by count; legacy entries without a window are dropped
-        String old = com.ams.flink.cplm.fusion.PersistenceHistory.encode("NONE", T0 - 40 * HOUR, T0 - 28 * HOUR);
+        // CHG-421 / CHG-457: kept for the look-back (the 96 h that end with this window), not by count; legacy entries without a
+        // window are dropped
+        String old = com.ams.flink.cplm.fusion.PersistenceHistory.encode("CLEAR", T0 - 95 * HOUR, T0 - 83 * HOUR);
         String inSpan = com.ams.flink.cplm.fusion.PersistenceHistory.encode("stiction", T0 - 23 * HOUR, T0 - 11 * HOUR);
         List<String> prior = new ArrayList<>(Arrays.asList("NONE", old, inSpan, own));
         p.persistenceWindows = 2;

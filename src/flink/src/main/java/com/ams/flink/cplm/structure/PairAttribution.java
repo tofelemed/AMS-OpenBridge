@@ -73,6 +73,7 @@ public final class PairAttribution {
             return r;
         }
         RoleVerdict.flag(r, "PAIR_CAUSE");
+        if ("OSCILLATION".equals(label(cause)) && r.observabilityFlags.contains("AT_LIMIT")) return r;   // CHG-457: not judged
         return clear ? finding(r, p, d, cause, p.causeReason) : r;             // banded: kept; excluded: left as it is
     }
 

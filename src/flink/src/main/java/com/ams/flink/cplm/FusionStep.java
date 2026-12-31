@@ -52,7 +52,7 @@ public final class FusionStep {
      * Fuses {@code longD} and applies persistence against {@code priorFamilies} (this kind only; null = none; never
      * changed). The next history adds the family as classified BEFORE the persistence cap - the capped confidence would stop
      * a new family from ever reaching its second agreeing window - with the window's interval, and keeps the entries of the
-     * persistence span ({@code max(3, persistenceWindows)} window sizes; CHG-421, PersistenceHistory).
+     * look-back (CHG-457: 96 h; PersistenceHistory). A window that could not be judged leaves no entry: no vote.
      *
      * @param profile the profile to apply; null = {@link #profileFor} (the live job passes that)
      */
@@ -84,24 +84,30 @@ public final class FusionStep {
         com.ams.flink.cplm.structure.PairAttribution.apply(fused);           // CHG-270: one problem per pair
         com.ams.flink.cplm.structure.TypeAttribution.apply(fused);           // CHG-364: split range, the valve named
 
-        // CHG-421 (R02 15.1 / 15.5): one entry per window with its interval, kept for the persistence span; a re-fired window
+        // CHG-421 (R02 15.1 / 15.5): one entry per judged window with its interval, kept for the look-back; a re-fired window
         // replaces its own entry, so duplicates and checkpoint replays add no vote
         List<String> next = com.ams.flink.cplm.fusion.PersistenceHistory.next(prior, elevatedFamily,
                 fused.windowStartMs, fused.windowEndMs, Math.max(3, p.persistenceWindows));
         return new Outcome(fused, next);
     }
 
-    /** The family the history records for {@code result}: its selected family when banded, else NONE. */
+    /**
+     * The vote the history records for {@code result}: its selected family when banded, else CLEAR; null = no vote, because
+     * the window could not be judged (CHG-457: missing data, manual, out of service, not supported - {@code EXCLUDED_*} and
+     * INSUFFICIENT_DATA - or a valve at its limit). Until then such a window counted as "nothing found", so a data gap held every finding back.
+     */
     static String elevatedFamilyForHistory(CplmGateResult result) {
-        if (result == null
-                || result.selectedFamily == null
-                || "NONE".equalsIgnoreCase(result.selectedFamily)) {
-            return "NONE";
+        if (result == null) return null;
+        String d = result.diagnosis;
+        if (d == null || d.startsWith("EXCLUDED_") || "INSUFFICIENT_DATA".equals(d)) return null;
+        if (result.selectedFamily == null || "NONE".equalsIgnoreCase(result.selectedFamily)) {
+            if (result.observabilityFlags.contains("AT_LIMIT")) return null;                   // not judged at the limit
+            return com.ams.flink.cplm.fusion.PersistenceHistory.CLEAR;
         }
         // any banded call counts (CHG-094: G15 now names DETECTED / CLASSIFIED too, where it said SUSPECTED before)
         return Recommendations.bandOf(result.gate15Status) != null
                 ? result.selectedFamily
-                : "NONE";
+                : com.ams.flink.cplm.fusion.PersistenceHistory.CLEAR;
     }
 
     /**

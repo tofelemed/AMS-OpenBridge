@@ -15,17 +15,26 @@ import java.util.List;
  * in time: it is never a vote and is dropped at the next write.
  *
  * <p>Counting ({@link #agreeing}): from the current window back, the newest kept window that ENDS at or before the boundary is
- * the next disjoint interval (a vote for the current family when its family matches; a NONE window is a disjoint interval that
- * disagrees); its start becomes the next boundary; at most {@code windows - 1} prior intervals, all within
- * {@code (windows - 1) x window size} before the current start (so with the defaults, 3 windows / 2 agree on a 12 h kind, a
- * finding must stand in two of the three disjoint 12 h intervals of the last 36 h - the profile's G15.episode_persistence_s).
+ * the next disjoint interval (a vote for the current family when its family matches; a CLEAR window is a disjoint interval that
+ * disagrees); its start becomes the next boundary; at most {@code windows - 1} prior intervals, all within the
+ * {@link #LOOK_BACK_MS look-back} that ends with the current window.
+ *
+ * <p>CHG-457: a window that could not be judged (missing data, manual, ...) has no entry, so it is neither a yes nor a no: with
+ * the defaults a finding must stand in two of the last three COMPLETE disjoint windows of the last 96 h. Before, such a window
+ * was kept as {@code NONE} and voted "no": after a data gap every finding was held at "detected" for about a day (Marun,
+ * 31 Dec 2026: 27 findings). A stored {@code NONE} can mean either, so it is never a vote and is dropped at the next write.
  *
  * <p>Duplicate input, a re-fired window and a checkpoint replay re-deliver a window already in the history: it overlaps the
  * current window (never a second vote) and {@link #next} replaces its entry (one entry per window), so they add no vote.
  */
 public final class PersistenceHistory {
     private static final String SEP = "|";
-    /** Safety bound on the kept entries per kind (a 24 h kind every 15 minutes over two windows needs 193). */
+    /** CHG-457: a complete window in which no fault family stood - the "no" vote. */
+    public static final String CLEAR = "CLEAR";
+    /** CHG-457: how far back a vote may lie, from the end of the current window. */
+    static final long LOOK_BACK_MS = 96L * 3_600_000L;
+    private static final String LEGACY_NONE = "NONE";
+    /** Safety bound on the kept entries per kind (12 h windows every 15 minutes inside 96 h are 337). */
     static final int MAX_ENTRIES = 512;
 
     private PersistenceHistory() {
@@ -45,10 +54,10 @@ public final class PersistenceHistory {
     }
 
     public static String encode(String family, long startMs, long endMs) {
-        return (family == null ? "NONE" : family) + SEP + startMs + SEP + endMs;
+        return family + SEP + startMs + SEP + endMs;
     }
 
-    /** The entry of {@code s}; null for a legacy entry (no interval) or an unreadable one. */
+    /** The entry of {@code s}; null for a legacy entry (no interval, or NONE) or an unreadable one. */
     public static Entry decode(String s) {
         if (s == null) return null;
         int b = s.lastIndexOf(SEP);
@@ -57,7 +66,8 @@ public final class PersistenceHistory {
         try {
             long start = Long.parseLong(s.substring(a + 1, b));
             long end = Long.parseLong(s.substring(b + 1));
-            return end > start ? new Entry(s.substring(0, a), start, end) : null;
+            String family = s.substring(0, a);
+            return end > start && !LEGACY_NONE.equals(family) ? new Entry(family, start, end) : null;
         } catch (NumberFormatException e) {
             return null;
         }
@@ -70,15 +80,14 @@ public final class PersistenceHistory {
     public static int agreeing(String family, long startMs, long endMs, List<String> prior, int windows) {
         int agree = 1;
         if (prior == null || prior.isEmpty() || windows <= 1) return agree;
-        long size = Math.max(1L, endMs - startMs);
-        long floor = startMs - (long) (windows - 1) * size;
+        long floor = oldestStart(startMs, endMs, windows);
         List<Entry> entries = sortedNewestEndFirst(prior);
         long boundary = startMs;
         int slots = 1;
         for (Entry e : entries) {
             if (slots >= windows) break;
             if (e.endMs > boundary) continue;                                 // overlaps the current or the last counted window
-            if (e.startMs < floor) continue;                                  // older than the span the windows may cover
+            if (e.startMs < floor) continue;                                  // older than the look-back
             slots++;
             if (family.equals(e.family)) agree++;
             boundary = e.startMs;
@@ -88,11 +97,11 @@ public final class PersistenceHistory {
 
     /**
      * The history after the current window: {@code prior} without legacy entries, without the entry of this very window
-     * (a re-fire replaces it) and without entries older than the persistence span, plus this window's entry.
+     * (a re-fire replaces it) and without entries older than the look-back, plus this window's entry - none when
+     * {@code family} is null (the window could not be judged).
      */
     public static List<String> next(List<String> prior, String family, long startMs, long endMs, int windows) {
-        long size = Math.max(1L, endMs - startMs);
-        long floor = startMs - (long) Math.max(1, windows - 1) * size;
+        long floor = oldestStart(startMs, endMs, windows);
         List<String> out = new ArrayList<>();
         if (prior != null) {
             for (String s : prior) {
@@ -101,9 +110,14 @@ public final class PersistenceHistory {
                 out.add(s);
             }
         }
-        out.add(encode(family, startMs, endMs));
+        if (family != null) out.add(encode(family, startMs, endMs));
         while (out.size() > MAX_ENTRIES) out.remove(0);
         return out;
+    }
+
+    /** The oldest window start that may be a vote: 96 h before the current end, or all {@code windows} when they need more. */
+    private static long oldestStart(long startMs, long endMs, int windows) {
+        return endMs - Math.max(LOOK_BACK_MS, Math.max(1, windows) * Math.max(1L, endMs - startMs));
     }
 
     private static List<Entry> sortedNewestEndFirst(List<String> prior) {

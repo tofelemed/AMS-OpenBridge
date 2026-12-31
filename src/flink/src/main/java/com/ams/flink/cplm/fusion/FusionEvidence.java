@@ -62,7 +62,7 @@ public final class FusionEvidence {
 
         e.oscillationScore = clamp01(result.acfRegularity);
         e.fftScore = clamp01(result.fftPeakRatio);
-        e.effortScore = clamp01(result.effortRatio / 8.0);
+        e.effortScore = FindingLimits.effortScore(result);                     // CHG-457: on the PV range
         e.stictionScore = clamp01(result.triangularity);
         e.horchScore = clamp01(result.horchOddness);
         e.geometryScore = clamp01(result.cornerScoreQualified > 0 || "VALID".equals(result.periodStatus)
@@ -147,6 +147,7 @@ public final class FusionEvidence {
         e.familyEffort = e.effortQualified
                 ? e.effortScore * profile.priorEffort
                 : e.effortScore;
+        FindingLimits.apply(e, result, profile);                              // CHG-457: periods, valve movement, range, limit
 
         e.weightedRaw =
                 0.15 * e.oscillationScore

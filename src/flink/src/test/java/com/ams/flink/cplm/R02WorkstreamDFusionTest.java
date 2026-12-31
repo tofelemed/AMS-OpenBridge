@@ -58,6 +58,42 @@ public class R02WorkstreamDFusionTest {
         assertEquals(2, disjoint.result().persistenceAgreeCount);
     }
 
+    /** CHG-457: windows with missing data or with the loop in manual are neither a yes nor a no (Marun, 31 Dec: 27 findings held). */
+    @Test
+    public void windowsThatCouldNotBeJudgedAreSkipped_notCountedAgainst() {
+        long end = 1_000 * H;
+        List<String> h = step(window(end), null).nextFamilies();
+        for (int k = 1; k <= 4; k++) {                                       // two days of windows without enough data / in manual
+            CplmLongDiagnosticsResult l = window(end + k * 12 * H);
+            if (k % 2 == 0) l.alignedShort.gate0Status = "FAIL"; else l.alignedShort.gate1Status = "EXCLUDED";
+            h = step(l, h).nextFamilies();
+        }
+        CplmLongDiagnosticsResult noShort = window(end + 54 * H);
+        noShort.alignedShort = null;                                          // INSUFFICIENT_DATA
+        h = step(noShort, h).nextFamilies();
+        FusionStep.Outcome again = step(window(end + 66 * H), h);
+        assertEquals(2, again.result().persistenceAgreeCount);
+        assertTrue(again.result().persistenceSatisfied);
+
+        // a complete window that found nothing is still a "no"
+        h = step(window(end), null).nextFamilies();
+        for (int k = 1; k <= 2; k++) {
+            CplmLongDiagnosticsResult l = window(end + k * 12 * H);
+            quiet(l);
+            FusionStep.Outcome o = step(l, h);
+            assertEquals("NONE", o.result().selectedFamily);
+            h = o.nextFamilies();
+        }
+        assertFalse(step(window(end + 36 * H), h).result().persistenceSatisfied);
+    }
+
+    private static void quiet(CplmLongDiagnosticsResult l) {
+        l.acfRegularity = 0; l.fftPeakRatio = 0; l.triangularity = 0; l.horchOddness = 0; l.cornerScoreQualified = 0;
+        l.effortRatio = 0; l.alignedShort.effortRatio = 0; l.alignedShort.activityRatioNorm = null; l.alignedShort.gate4Status = "PASS";
+        l.gate5Status = "PASS"; l.gate6Status = "PASS"; l.gate7Status = "PASS"; l.gate8Status = "PASS"; l.gate9Status = "PASS";
+        l.gate10Status = "PASS";
+    }
+
     @Test
     public void l6_aDuplicateDeliveryOrRefireIsNotASecondVote() {
         long end = 1_000 * H;

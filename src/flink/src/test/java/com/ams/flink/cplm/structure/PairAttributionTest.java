@@ -107,6 +107,11 @@ public class PairAttributionTest {
         assertEquals(0.35, m.confidence, 1e-12);
         assertEquals("NO_CALL", p.ownDiagnosis);
 
+        CplmGateResult atLimit = verdict(S, "INSUFFICIENT_EVIDENCE", pair(Cause.SLAVE_CYCLES));
+        atLimit.observabilityFlags.add("AT_LIMIT");
+        assertEquals("CHG-457: at its limit an oscillation is not judged, also not from the pair",
+                "INSUFFICIENT_EVIDENCE", PairAttribution.apply(atLimit).diagnosis);
+
         CplmGateResult kept = PairAttribution.apply(verdict(M, "CONFIRMED_STICTION", pair(Cause.TOO_CLOSE_IN_SPEED)));
         assertEquals("its own banded finding stays", "CONFIRMED_STICTION", kept.diagnosis);
         assertNull(kept.cascade.ownDiagnosis);

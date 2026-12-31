@@ -222,7 +222,7 @@ public final class CplmGateFusionEngine implements Serializable {
         if (!anyQualified) {
             FamilyOutcome.noFamily(result, v2, conf, vpGap);
             result.recommendation = result.insufficientEvidenceReason
-                    + (vpGap ? " Bind VP or obtain a valid oscillation period before diagnosing."
+                    + (result.observabilityFlags.contains("AT_LIMIT") ? " Find out why the valve stays at its limit." : vpGap ? " Bind VP or obtain a valid oscillation period before diagnosing."
                              : " Obtain a valid oscillation period before diagnosing.");
             result.statusReason = String.format(
                     "selected_family=NONE, family_score=0.000, weighted=%.3f, confidence=0.000, G14_cap=%.2f, reasons=%s",
