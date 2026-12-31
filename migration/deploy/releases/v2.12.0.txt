@@ -1,6 +1,7 @@
 # Release v2.12.0 - CHG-454 to CHG-458 on top of plant v2.11.0 (c1a3deb6, Flink jar 3aa88553910d5e07).
 # It contains v2.11.1 (ingestion, CHG-454), which was built on 31 Dec 2026 and never deployed: deploy this one instead.
 # Branch feat/last-calculated (worktree AMS-open-ingestion). Bundle approved by the owner, 31 Dec 2026.
+# BUILT 31 Dec 2026: release-out/v2.12.0-20261231, source 339d5e17, jar acca3997335a5252. Not deployed.
 # Consumed by: python migration/deploy/build-release.py --release v2.12.0        (the jar IS rebuilt: no --skip-jar)
 # Build box migration/.env keeps LOOP_ROOT_PREFIX=root.hdpe.cpm (the frontend bakes it). The tree must be clean.
 #

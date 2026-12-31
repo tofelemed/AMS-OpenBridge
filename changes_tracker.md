@@ -7694,8 +7694,20 @@ of CHG-456 on the lab database and fixed in the statement.
 
 ## Release v2.12.0 (CHG-454 to CHG-458; contains v2.11.1)
 
-**Status:** bundle approved by the owner on 31 Dec 2026 ("build a single release bundle for all, also the ingestion service"). Not deployed. v2.11.1 was
-never deployed; this release replaces it.
+**Status: BUILT 31 Dec 2026, NOT DEPLOYED.** Approved by the owner the same day ("build a single release bundle for all, also the ingestion service").
+v2.11.1 was never deployed; this release replaces it.
+
+**Bundle:** `release-out/v2.12.0-20261231`, 930 MB, 68 of 68 checksums good, source `339d5e17`, jar sha256 `acca3997335a5252...` (the same jar is in the
+Flink image). Image IDs on the build box: `ams-flink` 0abc59276419, `cplm-api` c0ac827b3ae6, `traverse-ingestion-service` b282e17e200d, `ams-frontend`
+5eb2bd3067cb.
+
+**Tested (only what changed):** Flink 11 classes with the finding rules, live results equal to recalculated ones, and the frozen Fusion result; `cplm-api`
+117 tests, 16 of them again after the last change; frontend 53 tests, type check and lint; the replay under CHG-457; the changed pages in the browser (Day and Night, 1440 to 390 px).
+
+**Not tested:** `LoopTypesPhase4RecalcParityTest` was stopped before its end, and the other backfill classes did not run. The start from a v2.11.0
+savepoint was not rehearsed, because the lab Flink had no working leader. The three
+`FleetPrioritySqlTests` named under CHG-455 do not pass on the lab. Instead of the rehearsal both jars were compared class by class: only the Fusion rule classes differ, no
+job, operator or state type. Runbook steps B6 and B7 show at the plant whether all four jobs were restored.
 
 **Services updated:** `flink-jobmanager` (jar; the TaskManager uses the same image), `cplm-api`, `traverse-ingestion-service`, `ams-frontend`.
 
