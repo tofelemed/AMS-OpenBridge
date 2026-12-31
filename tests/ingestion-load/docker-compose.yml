@@ -1,0 +1,59 @@
+# CHG-454 load rig: the real ingestion image between its own MQTT broker, Kafka and Postgres, and a stub loop registry.
+# Nothing here is shared with the lab stack. Driven by run.py; see README.md.
+name: ingload
+x-first: &first { cpu_shares: 20000 }   # goes before other containers when the PC is busy; stops none of them
+services:
+  mosquitto:
+    <<: *first
+    image: eclipse-mosquitto:2
+    volumes: ["./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro"]
+  kafka:
+    <<: *first
+    image: confluentinc/cp-kafka:7.5.3
+    environment:
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: -Xmx400m -Xms400m
+  postgres:
+    <<: *first
+    image: postgres:16-alpine
+    environment: { POSTGRES_PASSWORD: ingload }
+  registry:
+    <<: *first
+    image: python:3.11-alpine
+    environment: { LOOPS: "${LOOPS:-77}" }
+    command:
+      - python
+      - -c
+      - |
+        import http.server, json, os
+        loops = [{"loopId": f"FIC{10000+i}", "site": "hdpe", "loopType": "FIC", "isActive": True} for i in range(int(os.environ["LOOPS"]))]
+        body = json.dumps({"loops": loops, "count": len(loops)}).encode()
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
+            def log_message(self, *a): pass
+        http.server.ThreadingHTTPServer(("", 5000), H).serve_forever()
+  ingestion:
+    <<: *first
+    image: "${IMAGE:-ingload-ingestion:local}"
+    environment:
+      ConnectionStrings__TraverseIngestion: Host=postgres;Database=traverse_ingestion;Username=postgres;Password=ingload
+      ENCRYPTION_KEY: ingload-only-0123456789abcdef0123456789
+      Kafka__BootstrapServers: kafka:9092
+      Services__CplmApi: http://registry:5000
+      Auth__ServiceKey: ingload
+      Auth__ServicePermissions: ""
+      Gaps__AutoEnabled: "false"
+      Logging__LogLevel__Default: Error        # as at the plant
+      Ingestion__UnregisteredPolicy: "${POLICY:-}"
+      Ingestion__OutboxCapacity: "${OUTBOX:-50000}"
+    ports: ["127.0.0.1:15000:5000"]

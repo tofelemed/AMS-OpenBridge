@@ -320,9 +320,9 @@ Step 'VP is NOT parked as UNKNOWN_PARAMETER' {
 }
 
 # ── 6. Unknown loop parks (FIC99999 + not-yet-registered TIC10101) ───────────
-Step 'FIC99999 parked in unknown-sources + on the DLQ' {
+Step 'FIC99999 is counted in unknown-sources and gets no dead letter' {
     $rows = $null
-    $deadline = (Get-Date).AddSeconds(60)
+    $deadline = (Get-Date).AddSeconds(100)   # CHG-454: the counts are written once a minute
     while ((Get-Date) -lt $deadline) {
         $all = Invoke-RestMethod -Method Get -Uri "$ing/unknown-sources?configId=$($script:configId)" -Headers $H
         $rows = @($all | Where-Object { $_.reason -eq 'LOOP_NOT_REGISTERED' -and $_.sourceKey -match 'FIC99999' })
@@ -331,30 +331,12 @@ Step 'FIC99999 parked in unknown-sources + on the DLQ' {
     }
     Assert ($rows.Count -ge 1) 'no LOOP_NOT_REGISTERED row for FIC99999'
     Assert ($rows[0].messageCount -ge 4) "parking count not growing: $($rows[0].messageCount)"
-    # The DLQ topic is long-lived (lab: >150k records, 7-day retention), so "first five from the
-    # beginning" never reaches this run. Read the TAIL of every partition (end offset - 400) and
-    # require a LOOP_NOT_REGISTERED record for THIS loop stamped today.
-    $today = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
-    $ends = @(cmd /c "docker exec ams-kafka kafka-run-class kafka.tools.GetOffsetShell --broker-list localhost:9092 --topic traverse.ingestion.ot-dlq 2>nul")
-    # the earliest offset per partition: after retention deleted old segments a partition may hold fewer than 400
-    # records, and an --offset before the log start makes the console consumer reset to LATEST and read nothing
-    $starts = @{}
-    foreach ($line in @(cmd /c "docker exec ams-kafka kafka-run-class kafka.tools.GetOffsetShell --broker-list localhost:9092 --topic traverse.ingestion.ot-dlq --time -2 2>nul")) {
-        $s = "$line".Trim() -split ':'
-        if ($s.Count -ge 3) { $starts[$s[1]] = [long]$s[2] }
-    }
-    $dlq = @()
-    foreach ($line in $ends) {
-        $parts = "$line".Trim() -split ':'
-        if ($parts.Count -lt 3) { continue }
-        $partition = $parts[1]; $end = [long]$parts[2]
-        $start = if ($starts.ContainsKey($partition)) { $starts[$partition] } else { 0 }
-        $from = [Math]::Max($start, $end - 400)
-        if ($end -le $start) { continue }
-        $dlq += @(cmd /c "docker exec ams-kafka kafka-console-consumer --bootstrap-server localhost:9092 --topic traverse.ingestion.ot-dlq --partition $partition --offset $from --timeout-ms 30000 --max-messages 400 2>nul")
-    }
-    $hits = @($dlq | Where-Object { $_ -match 'LOOP_NOT_REGISTERED' -and $_ -match 'FIC99999' -and $_ -match $today })
-    Assert ($hits.Count -ge 1) "no LOOP_NOT_REGISTERED record for FIC99999 dated $today in the DLQ tail ($(@($dlq).Count) records read from $(@($ends).Count) partitions)"
+    # Every dead letter raises the counter; the reasons of this subscriber are in its metric.
+    # (No double quotes in the probe: Windows PowerShell 5.1 drops them on the way to docker.)
+    $probe = 'exec 3<>/dev/tcp/localhost/5000; printf GET\ /metrics\ HTTP/1.0\\r\\n\\r\\n >&3; cat <&3'
+    $metrics = (docker exec traverse-ingestion-service bash -c $probe) -join "`n"
+    Assert ($metrics -match 'ingestion_ot_parked_total') 'the metrics of ingestion-service cannot be read'
+    Assert ($metrics -notmatch 'ingestion_ot_deadletter_total\{[^}]*LOOP_NOT_REGISTERED') 'an unregistered loop was dead-lettered (INGESTION_UNREGISTERED_POLICY=deadletter?)'
 }
 
 # ── 7. Ops surfaces ──────────────────────────────────────────────────────────

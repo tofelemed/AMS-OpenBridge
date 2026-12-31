@@ -7542,3 +7542,53 @@ switches a unit to ENFORCE after 14 days of watching.
 - Plant VM: `docs/next-release/loop-types-plant-commands.md` in order; `deploy.sh --prod --skip-migration` (R-21 rule); SQL by hand.
 - Rollback: run sheet section R (images re-tagged, previous jar, Long / Fusion from the pre-swap savepoints within 240 min, else
   fresh; SQL rollbacks optional, reverse order).
+
+## Release v2.11.1 (proposed, NOT BUILT) — CHG-454: ingestion keeps up with the full plant feed (CPA-DEV-ING-001)
+
+**Status: built and tested on the development PC, not bundled, not deployed.** Branch `fix/ingestion-throughput` (worktree
+`AMS-open-ingestion`) from `feat/loop-types` (`34f830b5`, plant v2.11.0 = `c1a3deb6` plus documents), committed locally, not pushed.
+Owner approval of the Phase 1 design: 30 Dec 2026. The version number is a proposal.
+
+**Services updated:** `traverse-ingestion-service` only (image and seven optional compose settings with defaults). **No SQL, topic,
+historian, Flink or frontend change; no `.env` change needed.** Host tooling: `migration/daily-check.sh`.
+
+**Why:** 30 Dec, live values at Marun up to 16 minutes old. Each message of an unregistered loop cost one awaited Kafka write
+(about 7 ms), one after the other, while such messages had grown to 83 % of the feed.
+
+**What changed:**
+- **Message path:** topic → registry → payload → consistency → parameter. A message of an unregistered loop is counted and ends at the
+  registry, before its payload is read. No dead letter of any kind is waited for (`DeadLetterWriter`, own producer).
+- **Samples:** `SampleOutbox` sends one batch per 5 s tick, in order per loop, and keeps samples during a Kafka stall. Overflow drops
+  the oldest, counts them, logs an error and records one closed data gap of the whole source.
+- **MQTT window:** the service asks the broker for 1,000 messages on their way (MQTT 5 `Receive Maximum`; Mosquitto's own value is 20).
+  With 1,171 loops the values are 1 to 2 s fresher. Nothing changes on the broker.
+- **Timers:** grid, loop state, unknown sources and gap register have one each; a slow database no longer stops the grid.
+- **Loop state:** the stored "last emitted" time stops at what Kafka confirmed, so the start-up gap check notices unsent samples.
+- **Alarm:** `FeedHealth`; `/health` `checks.feed`, `/api/ingestion/loop-health` (`lagMs`, `secondsWithoutMessage`), new metrics,
+  one error line at the start and at the end of a degraded phase, a daily-check line. A degraded feed answers HTTP 200.
+- **Unknown sources:** flushed every 60 s (was 10 s); a payload that is not JSON is stored wrapped instead of failing the write.
+
+**Behaviour changes to know:**
+- `traverse.ingestion.ot-dlq` no longer receives `LOOP_NOT_REGISTERED`. Replaying them after registering a loop is replaced by a
+  backfill. `INGESTION_UNREGISTERED_POLICY=deadletter` brings the records back.
+- `/health` of ingestion says `Degraded` with HTTP 200 (was 503) when only the feed is late or stopped.
+
+**Settings** (`infra/docker/.env.example`; meaning in `docs/ot-data-integration/10`, section 10): `INGESTION_UNREGISTERED_POLICY` count,
+`INGESTION_UNKNOWN_FLUSH_SECONDS` 60, `INGESTION_QUEUE_CAPACITY` 2000, `INGESTION_OUTBOX_CAPACITY` 50000,
+`INGESTION_DEAD_LETTER_CAPACITY` 10000, `INGESTION_LAG_WARN_SECONDS` 60, `INGESTION_STALL_SECONDS` 120.
+
+**Tests:** ingestion project 934 of 934 without the 26 database tests (they cover two stores this change does not touch and are run by
+hand); after the last change (MQTT window) its new test and the 56 tests around it again. Load rig `tests/ingestion-load` with the real
+image: 30 minutes at the plant's 600 messages/s, all 1,080,895 processed, no empty slot, values at most 2.8 s old; bursts, broker
+restart, Kafka stop and process kill as designed. 1,171 loops: 3 of 3 runs without an empty slot when the rig has CPU priority; without
+it, on the overloaded development PC, one of two runs left 784 of 67,918 slots empty. Full table: `docs/next-release/CPA-DEV-ING-001-revB.md` section 6.
+
+**Not in this release:** subscription built from the loop registry (Change 4 of the document); the alarm on the Pipeline Health page;
+the backfill defects DEF-1 / DEF-2; CHG-226.
+
+**Scripts to run (version):**
+- Build box, only after the owner's yes: manifest `migration/deploy/releases/v2.11.1.txt` (one line: `traverse-ingestion-service`), then
+  `python migration/deploy/build-release.py --release v2.11.1 --skip-jar`.
+- Plant VM: `docs/next-release/v2.11.1-PROD-RUNBOOK.md`: one image, `deploy.sh --prod --skip-migration`, Flink untouched; then the
+  subscription back to the 11 wildcard filters as a separate step with its own rollback.
+- Rollback: image tag `ams-cpa-traverse-ingestion-service:pre-v2.11.1` (runbook F).

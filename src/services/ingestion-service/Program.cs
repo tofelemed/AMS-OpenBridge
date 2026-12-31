@@ -50,6 +50,8 @@ builder.Services.AddSingleton<LoopStateRepository>();
 builder.Services.AddSingleton<UnknownSourceInventory>();
 builder.Services.AddSingleton<SubscriberStatusRegistry>();
 builder.Services.AddSingleton<ILoopSampleSink, LoopSamplePipelineProducer>();
+builder.Services.AddSingleton(sp => IngestionOptions.From(sp.GetRequiredService<IConfiguration>(),
+    sp.GetRequiredService<ILogger<IngestionOptions>>())); // CHG-454: queue, outbox, unregistered policy, feed alarm
 builder.Services.AddBackfillPublisher(); // CHG-228
 builder.Services.AddBackfillRuns(); // CHG-228 Task 1.5: preview, run register, runner
 builder.Services.AddBackfillRollupAndRunEvents(); // CHG-228 Task 1.5b: real 1m rollup rebuild + cplm-api run events
@@ -137,13 +139,15 @@ app.MapGet("/health", async (NpgsqlDataSource dataSource, SubscriberStatusRegist
         };
     }
 
-    var overall = healthy ? "Healthy" : "Degraded";
+    // CHG-454: is the live feed late or stopped? Changes the word, never the HTTP code.
+    var (feedDegraded, feed) = FeedHealthReport.Build(subscribers);
+    if (feed is not null) checks["feed"] = feed;
+
+    var (overall, code) = FeedHealthReport.Overall(healthy, feedDegraded);
     // CHG-228 / CHG-236 Task 6.1e: informational parts; they never change the status code. Never throws.
     var parts = await report.BuildAsync(ct);
     var body = new { status = overall, checks, backfill = parts.Backfill, lateRouting = parts.LateRouting, gaps = parts.Gaps };
-    return healthy
-        ? Results.Json(body)
-        : Results.Json(body, statusCode: StatusCodes.Status503ServiceUnavailable);
+    return Results.Json(body, statusCode: code);
 });
 
 app.UseHttpMetrics();

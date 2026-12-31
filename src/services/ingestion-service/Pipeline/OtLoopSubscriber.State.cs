@@ -58,13 +58,19 @@ public sealed partial class OtLoopSubscriber
         if (_stateRepo is null) return;
         try
         {
-            var snapshot = _joiner.StateSnapshot();
+            IReadOnlyList<LoopStateSnapshot> snapshot;
+            IReadOnlyDictionary<string, long> unsent;
+            lock (_emitGate) { snapshot = _joiner.StateSnapshot(); unsent = _outbox.FirstUnsentEventTs(); }
             if (snapshot.Count == 0) return;
+            // CHG-454: "last emitted" is stored only up to what Kafka confirmed. After a crash the gap check compares with
+            // it, so samples that were still waiting here are noticed as missing and backfilled.
+            long Confirmed(LoopStateSnapshot x) =>
+                unsent.TryGetValue(x.LoopId, out var first) ? Math.Min(x.LastEmittedTsMs, first - 1) : x.LastEmittedTsMs;
             await _stateRepo.SaveAsync(_row.ConfigId, snapshot.Select(x => new LoopStateRow(
                 x.LoopId,
                 x.Members.ToDictionary(kv => kv.Key, kv => new StoredMember(kv.Value.Value, kv.Value.TsMs, kv.Value.Good)),
                 x.Extras.ToDictionary(kv => kv.Key, kv => new StoredMember(kv.Value.Value, kv.Value.TsMs, kv.Value.Good)),
-                x.ModeToken, x.ModeTsMs == 0 ? null : x.ModeTsMs, x.LastEmittedTsMs, x.SourceFcs)), ct);
+                x.ModeToken, x.ModeTsMs == 0 ? null : x.ModeTsMs, Confirmed(x), x.SourceFcs)), ct);
         }
         catch (Exception ex)
         {

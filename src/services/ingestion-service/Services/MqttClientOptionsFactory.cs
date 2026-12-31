@@ -13,9 +13,11 @@ namespace Traverse.IngestionService.Services;
 /// </summary>
 public static class MqttClientOptionsFactory
 {
+    /// <param name="receiveMaximum">How many QoS 1 messages the broker may send before it waits for an acknowledgement;
+    /// 0 leaves it to the broker (Mosquitto: 20).</param>
     public static bool TryBuild(DataSourceRow row, string password, string clientId,
         bool cleanSession, uint sessionExpirySeconds, TimeSpan timeout,
-        out MqttClientOptions? options, out string? error)
+        out MqttClientOptions? options, out string? error, ushort receiveMaximum = 0)
     {
         options = null; error = null;
         var mqtt = ProfileConfig.FromJson(row.ProfileConfig).Mqtt;
@@ -42,6 +44,8 @@ public static class MqttClientOptionsFactory
             .WithTimeout(timeout);
         if (!cleanSession && sessionExpirySeconds > 0)
             builder = builder.WithSessionExpiryInterval(sessionExpirySeconds);
+        if (receiveMaximum > 0)
+            builder = builder.WithReceiveMaximum(receiveMaximum);
         if (!string.IsNullOrEmpty(row.Username))
             builder = builder.WithCredentials(row.Username, password);
 

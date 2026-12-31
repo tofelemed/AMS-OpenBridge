@@ -51,6 +51,12 @@ public sealed record LoopHealthRow(
     /// is answerable without reading code.</summary>
     bool Restored = false)
 {
+    /// <summary>CHG-454: how late the loop's newest changed value was when it arrived (our time minus source time).
+    /// Negative when the source's clock runs ahead of ours; null until a value changed since the start.</summary>
+    public long? LagMs { get; init; }
+    /// <summary>CHG-454: since the loop's last message of any kind, or since the start when it has sent none.</summary>
+    public long SecondsWithoutMessage { get; init; }
+
     /// <summary>The three the joiner gates on. MODE is tracked but never gates:
     /// a loop with no MODE still emits, carrying "UNKNOWN" (and is then excluded at
     /// G1 downstream, which is a different and visible failure).</summary>

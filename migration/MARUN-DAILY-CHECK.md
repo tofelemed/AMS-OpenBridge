@@ -71,6 +71,22 @@ A broker line prints a topic: the gateway publishes, so ingestion is the problem
 13: the user lives in Instrumental's `.env` `MQTT_EXTRA_USERS`; recreate their container, never
 restart it). Nothing within 10 s: the gateway is silent; that is the OT side.
 
+`feed ...: data N s late` (CHG-454) is how old a changed value is when it reaches the service, for 95 % of the loops.
+A few seconds is normal. Negative means the gateway's clock runs ahead. `DEGRADED` names the reason:
+
+| Reason | Meaning | Action |
+|---|---|---|
+| `data arrives N s late` | messages come faster than they are handled, or the gateway delivers late | check the CPU of `traverse-ingestion-service` (`docker stats`) and the clock of the gateway; if the queue is near its limit, the delay is in our service: report it |
+| `message queue nearly full` | our service does not keep up | as above |
+| `samples have waited N s for Kafka` | Kafka does not confirm | check `instrumental-kafka-1` and `-2`; up to 50,000 samples are kept and sent afterwards |
+| `no message for N s (connected)` | the gateway or the broker sends nothing | the commands above |
+| `no message for N s (not connected: ...)` | the broker refuses us or is down | the text after the colon is the broker's answer |
+
+`samples dropped` above 0: Kafka was away longer than the outbox lasts (about 54 minutes at 77 loops). When Kafka is back the
+hole appears on the Data Gaps screen as one gap of all loops, and the automatic backfill takes it; confirm that it did. A hole
+shorter than 10 minutes is not recorded. `registered loops without data` is information, not a fault: a loop that is
+not connected yet or a stopped unit is listed there.
+
 ## 4. Flink jobs
 
 Eight jobs `RUNNING` and five slots free (the Short job uses four; CHG-102 added the one-slot

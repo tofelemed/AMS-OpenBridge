@@ -33,6 +33,24 @@ public class GapDetectorTests
     }
 
     [Fact]
+    public async Task Samples_lost_before_Kafka_are_one_closed_gap_of_the_whole_source()
+    {
+        var rig = new GapRig("FIC101", "FIC102");
+        rig.Live("FIC101", "FIC102");
+        var from = rig.Now - 25 * Minute;
+
+        rig.Detector.RecordLost(from, from + 10 * Minute - 1);   // shorter than a gap
+        rig.Detector.RecordLost(from, from + 20 * Minute);
+        await rig.RunUntil(rig.Now + Minute, "FIC101", "FIC102");
+
+        rig.Single().Should().BeEquivalentTo(new
+        {
+            DataSourceId = Source, LoopId = (string?)null, StartMs = from, EndMs = (long?)(from + 20 * Minute),
+            State = GapStates.Closed, Origin = GapOrigins.Live,
+        });
+    }
+
+    [Fact]
     public async Task First_sample_after_silence_closes_gap()
     {
         var rig = new GapRig("FIC101", "FIC102");

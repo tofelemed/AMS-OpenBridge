@@ -19,6 +19,19 @@ public static class IngestionMetrics
         "ingestion_loop_tuples_emitted_total", "Merged loop tuples published", "source");
     private static readonly Counter KafkaFailures = Metrics.CreateCounter(
         "ingestion_kafka_publish_failures_total", "Kafka publish failures (retried)", "source");
+    private static readonly Counter SamplesDropped_ = Metrics.CreateCounter(
+        "ingestion_samples_dropped_total", "Samples dropped because the outbox was full (Kafka stalled too long)", "source");
+    private static readonly Counter DeadLettersDropped_ = Metrics.CreateCounter(
+        "ingestion_ot_deadletter_dropped_total", "Dead letters not written: Kafka refused them or too many were waiting", "source");
+    private static readonly Gauge FeedLagSeconds = Metrics.CreateGauge(
+        "ingestion_feed_lag_seconds",
+        "How late the data is when it arrives, over the loops heard in the last minute (stat: p95, max)", "source", "stat");
+    private static readonly Gauge FeedDegraded = Metrics.CreateGauge(
+        "ingestion_feed_degraded", "1 while the live feed is late or stopped (the reasons are on /health)", "source");
+    private static readonly Gauge QueueDepth = Metrics.CreateGauge(
+        "ingestion_message_queue_depth", "MQTT messages accepted and not processed yet", "source");
+    private static readonly Gauge UnsentSamples = Metrics.CreateGauge(
+        "ingestion_unsent_samples", "Samples not confirmed by Kafka yet", "source");
     private static readonly Counter Reconnects = Metrics.CreateCounter(
         "ingestion_mqtt_reconnects_total", "MQTT reconnect events", "source");
     private static readonly Counter ClassMismatch = Metrics.CreateCounter(
@@ -55,7 +68,7 @@ public static class IngestionMetrics
         "ingestion_source_latency_ms", "Source timestamp → ingestion latency (ms)",
         new HistogramConfiguration
         {
-            Buckets = Histogram.ExponentialBuckets(50, 2, 12), // 50 ms … ~102 s
+            Buckets = Histogram.ExponentialBuckets(50, 2, 17), // 50 ms … ~55 min (CHG-454: a backlog is minutes)
         });
 
     public static void MessagesReceived(string source) => Received.WithLabels(source).Inc();
@@ -63,6 +76,17 @@ public static class IngestionMetrics
     public static void MessagesParked(string source, string reason) => Parked.WithLabels(source, reason).Inc();
     public static void TuplesEmitted(string source, double count = 1) => Tuples.WithLabels(source).Inc(count);
     public static void KafkaPublishFailure(string source) => KafkaFailures.WithLabels(source).Inc();
+    public static void SamplesDropped(string source, int count) => SamplesDropped_.WithLabels(source).Inc(count);
+    public static void DeadLettersDropped(string source, int count) => DeadLettersDropped_.WithLabels(source).Inc(count);
+    /// <summary>CHG-454: the feed state, once a second.</summary>
+    public static void Feed(string source, FeedState state, int unsentSamples)
+    {
+        FeedLagSeconds.WithLabels(source, "p95").Set((state.LagP95Ms ?? 0) / 1000.0);
+        FeedLagSeconds.WithLabels(source, "max").Set((state.LagMaxMs ?? 0) / 1000.0);
+        FeedDegraded.WithLabels(source).Set(state.Degraded ? 1 : 0);
+        QueueDepth.WithLabels(source).Set(state.QueueDepth);
+        UnsentSamples.WithLabels(source).Set(unsentSamples);
+    }
     public static void MqttReconnect(string source) => Reconnects.WithLabels(source).Inc();
     public static void ClassMismatchWarning(string source) => ClassMismatch.WithLabels(source).Inc();
     public static void UnitMismatchWarning(string source) => UnitMismatch.WithLabels(source).Inc();

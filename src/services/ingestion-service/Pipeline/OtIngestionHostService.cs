@@ -32,6 +32,7 @@ public sealed class OtIngestionHostService : BackgroundService
     private readonly Traverse.IngestionService.Health.IInstrumentalHealthSink _healthSink;
     private readonly ILateSampleRouter? _lateRouter;   // CHG-228 Task 1.7
     private readonly Backfill.Gaps.GapDetectorFactory? _gapFactory;   // CHG-236 Task 5.1
+    private readonly IngestionOptions? _options;   // CHG-454
 
     /// <summary>Subscriber is null when pre-start failed (decrypt/topics) — the entry
     /// still holds the fingerprint slot so we don't retry every 30 s; a config edit
@@ -50,8 +51,10 @@ public sealed class OtIngestionHostService : BackgroundService
         LoopStateRepository stateRepo,
         Traverse.IngestionService.Health.IInstrumentalHealthSink healthSink,
         ILateSampleRouter? lateRouter = null,
-        Backfill.Gaps.GapDetectorFactory? gapFactory = null)
+        Backfill.Gaps.GapDetectorFactory? gapFactory = null,
+        IngestionOptions? options = null)
     {
+        _options = options;
         _lateRouter = lateRouter;
         _gapFactory = gapFactory;
         _stateRepo = stateRepo;
@@ -213,7 +216,8 @@ public sealed class OtIngestionHostService : BackgroundService
         var subscriber = new OtLoopSubscriber(row, password, settings, topics,
             profile.Mqtt?.Qos ?? 1, _registryClient, _sink, _inventory, _unknownRepo, _repo,
             status, _loggerFactory.CreateLogger($"OtLoopSubscriber.{row.Name}"),
-            registry: null, stateRepo: _stateRepo, lateRouter: _lateRouter, gaps: _gapFactory);
+            registry: null, stateRepo: _stateRepo, lateRouter: _lateRouter, gaps: _gapFactory,
+            options: _options);
         _running[row.ConfigId] = new Running(subscriber, fingerprint, status);
         await subscriber.StartAsync(ct);
     }

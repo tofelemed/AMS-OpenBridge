@@ -1080,6 +1080,14 @@ services:
       # CHG-236: automatic gap backfill - owner decision A14, signed 29 Nov 2026 (ON at the plant). GAPS_AUTO_ENABLED=false
       # in .env turns it off again: gaps are then only recorded (prod_decision.md, "Automatic gaps").
       Gaps__AutoEnabled:     ${GAPS_AUTO_ENABLED:-true}
+      # CHG-454: message path and feed alarm. An unregistered loop is counted (count) or also dead-lettered (deadletter).
+      Ingestion__UnregisteredPolicy:  ${INGESTION_UNREGISTERED_POLICY:-count}
+      Ingestion__UnknownFlushSeconds: ${INGESTION_UNKNOWN_FLUSH_SECONDS:-60}
+      Ingestion__QueueCapacity:       ${INGESTION_QUEUE_CAPACITY:-2000}
+      Ingestion__OutboxCapacity:      ${INGESTION_OUTBOX_CAPACITY:-50000}
+      Ingestion__DeadLetterCapacity:  ${INGESTION_DEAD_LETTER_CAPACITY:-10000}
+      Ingestion__LagWarnSeconds:      ${INGESTION_LAG_WARN_SECONDS:-60}
+      Ingestion__StallSeconds:        ${INGESTION_STALL_SECONDS:-120}
     # No published port - reachable only through the gateway (8081) / compose network.
     networks:
       ams-backend:

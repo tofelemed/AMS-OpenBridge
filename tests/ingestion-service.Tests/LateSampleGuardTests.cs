@@ -112,6 +112,7 @@ public class LateSampleGuardTests
         offer.Source.DataSourceId.Should().Be(door.SourceId);
         offer.Source.Settings.PastSkewMaxSeconds.Should().Be(300);
         Pv(door.Subscriber).Should().Be((40, newest), "the live joiner keeps its newer value");
+        await door.Subscriber.DisposeAsync();   // CHG-454: dead letters are written behind the message path
         door.Sink.DeadLetters.Should().BeEmpty();
     }
 
@@ -165,6 +166,7 @@ public class LateSampleGuardTests
 
         await Send(door.Subscriber, "PV", 12.5, newest - 91 * Day);
 
+        await door.Subscriber.DisposeAsync();   // CHG-454: dead letters are written behind the message path
         var dlq = door.Sink.DeadLetters.Should().ContainSingle().Subject;
         dlq.Record.Reason.Should().Be(DlqReasons.TooOld).And.Be("TOO_OLD");
         dlq.Key.Should().Be("FIC10302");

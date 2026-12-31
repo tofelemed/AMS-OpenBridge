@@ -101,11 +101,12 @@ public class OtSubscriberIntegrationTests
         });
         var sink = new RecordingSink();
         var status = new SubscriberStatus { ConfigId = row.ConfigId, Name = row.Name };
+        var inventory = new UnknownSourceInventory();
 
         await using var subscriber = new OtLoopSubscriber(row, BrokerPass, settings,
             new[] { "OT/+/+/+/+/PIDParams/+" }, qos: 1,
             new CplmRegistryClient(new HttpClient(), config), sink,
-            new UnknownSourceInventory(), new UnknownSourceRepository(deadDb),
+            inventory, new UnknownSourceRepository(deadDb),
             new DataSourceRepository(deadDb), status, NullLogger.Instance, registry);
         await subscriber.StartAsync(CancellationToken.None);
 
@@ -128,11 +129,11 @@ public class OtSubscriberIntegrationTests
             await Task.Delay(1000);
         }
 
-        // Wait for at least one tuple + one parked dead letter (≤ 15 s).
+        // Wait for at least one tuple + one parked message (≤ 15 s).
         var deadline = DateTime.UtcNow.AddSeconds(15);
         while (DateTime.UtcNow < deadline &&
                (!sink.Tuples.Any(t => t.LoopId == "FIC10302") ||
-                !sink.DeadLetters.Any(d => d.Record.Reason == DlqReasons.LoopNotRegistered)))
+                Interlocked.Read(ref status.Parked) == 0))
             await Task.Delay(250);
 
         await publisher.DisconnectAsync();
@@ -147,8 +148,11 @@ public class OtSubscriberIntegrationTests
         Assert.Equal("hdpe", tuple.Site);
         Assert.Equal("FCS0101", tuple.SourceFcs);
 
-        var parked = sink.DeadLetters.First(d => d.Record.Reason == DlqReasons.LoopNotRegistered);
-        Assert.Contains("FIC99999", parked.Key);
+        // CHG-454: an unregistered loop is counted in the unknown-source list and gets no dead letter.
+        var parked = Assert.Single(inventory.DrainPending());
+        Assert.Equal(DlqReasons.LoopNotRegistered, parked.Reason);
+        Assert.Contains("FIC99999", parked.SourceKey);
+        Assert.Empty(sink.DeadLetters);
         Assert.True(status.MessagesReceived >= 5);
     }
 

@@ -11,11 +11,15 @@ namespace Traverse.IngestionService.Pipeline;
 
 /// <summary>
 /// One MQTT_LOOP_SAMPLES pipeline: managed MQTT client (stable client id, QoS 1,
-/// persistent session, auto-reconnect) → bounded channel → parse/validate/resolve/map
-/// → per-loop joiner → Kafka tuples keyed by loop_id. Invalid/unknown messages go to
-/// the OT DLQ and the parking inventory — never silently dropped. Backpressure: a full
-/// channel (and a stalled Kafka publish) slows MQTT consumption; QoS-1 messages queue
-/// at the broker under the persistent session.
+/// auto-reconnect) → bounded channel → one consumer: resolve/parse/validate/map
+/// → per-loop joiner → 5 s grid → <see cref="SampleOutbox"/> → Kafka tuples keyed by loop_id.
+/// Nothing is silently dropped: a message of an unregistered loop is counted in the
+/// parking inventory, a bad message of a registered loop goes to the OT DLQ.
+///
+/// CHG-454: the consumer never waits for Kafka or the database, and neither does the
+/// grid. One consumer is enough then: the load rig measured more than 6,000 messages/s
+/// over one MQTT connection. A full channel still slows MQTT consumption, so messages
+/// queue at the broker while the session lasts.
 /// </summary>
 public sealed partial class OtLoopSubscriber : IAsyncDisposable
 {
@@ -25,7 +29,6 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
     private readonly IReadOnlyList<string> _topics;
     private readonly MqttQualityOfServiceLevel _qos;
     private readonly CplmRegistryClient _registryClient;
-    private readonly ILoopSampleSink _sink;
     private readonly UnknownSourceInventory _inventory;
     private readonly UnknownSourceRepository _unknownRepo;
     private readonly DataSourceRepository _configRepo;
@@ -39,43 +42,48 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
     private readonly LateSource _lateSource;
     private readonly Backfill.Gaps.GapDetector? _gaps;   // CHG-236 Task 5.1: null when Gaps:Enabled is false
     internal Backfill.Gaps.GapDetector? Gaps => _gaps;   // tests
-    private readonly Channel<(string Topic, byte[] Payload, bool Retained)> _channel =
-        Channel.CreateBounded<(string, byte[], bool)>(new BoundedChannelOptions(10_000)
-        { FullMode = BoundedChannelFullMode.Wait });
-    private readonly Dictionary<string, long> _lastLogTicks = new();
+    private readonly IngestionOptions _options;
+    private readonly Channel<(string Topic, byte[] Payload, bool Retained)> _channel;
+    private readonly DeadLetterWriter _deadLetters;
+    private readonly SampleOutbox _outbox;
+    internal SampleOutbox Outbox => _outbox;   // tests
+    private readonly FeedHealth _feed;
+    internal FeedHealth Feed => _feed;   // tests
+    private readonly RateLimitedLogger _log;
     private readonly CancellationTokenSource _cts = new();
+    private readonly CancellationTokenSource _sendCts = new();   // outlives _cts: made samples are still sent at a stop
     private readonly List<Task> _workers = new();
     private IManagedMqttClient? _client;
-    private long _lastTouchMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); // first stamp ≥30 s after start
-    private long _lastSkipped;
-    private long _lastHealthMs;
     private readonly ILoopStateStore? _stateRepo;
-    private long _lastStateSaveMs;
-    /// <summary>Persist cadence. Slow on purpose: the value of the store is surviving a
-    /// restart, not being current to the second, and a write storm would cost more than
-    /// the few minutes of re-learning it saves.</summary>
-    private const int StateSaveIntervalMs = 60_000;
-    /// <summary>A loop emitting nothing for this long is reported `idle`. Six grid
-    /// ticks at the 5 s default: long enough that a steady loop with slow-moving
-    /// signals is not flagged, short enough to notice a source going quiet.</summary>
-    private int IdleAfterSeconds => Math.Max(30, _settings.GridSeconds * 6);
     private long _receivedSinceTouch;
 
     private string Name => _status.Name;
+
+    /// <summary>CHG-454: messages the broker may have on their way to us. With Mosquitto's own 20 the feed is limited to 20
+    /// per acknowledgement round trip; with 1,171 loops the values were 1 to 2 s older then.</summary>
+    private const ushort ReceiveWindow = 1000;
 
     public OtLoopSubscriber(DataSourceRow row, string password, LoopIngestSettings settings,
         IReadOnlyList<string> topics, int qos, CplmRegistryClient registryClient,
         ILoopSampleSink sink, UnknownSourceInventory inventory, UnknownSourceRepository unknownRepo,
         DataSourceRepository configRepo, SubscriberStatus status, ILogger logger,
         LoopRegistryCache? registry = null, ILoopStateStore? stateRepo = null, ILateSampleRouter? lateRouter = null,
-        Backfill.Gaps.GapDetectorFactory? gaps = null)
+        Backfill.Gaps.GapDetectorFactory? gaps = null, IngestionOptions? options = null)
     {
+        _options = options ?? new IngestionOptions();
+        _channel = Channel.CreateBounded<(string, byte[], bool)>(
+            new BoundedChannelOptions(_options.QueueCapacity) { FullMode = BoundedChannelFullMode.Wait });
+        _deadLetters = new DeadLetterWriter(sink, status, _options.DeadLetterCapacity, logger);
+        _outbox = new SampleOutbox(sink, status, _options.OutboxCapacity, logger,
+            onHole: (from, to) => _gaps?.RecordLost(from, to));
+        _feed = new FeedHealth(_options, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        _log = new RateLimitedLogger(logger);
         _stateRepo = stateRepo;
         _late = lateRouter;
         _lateSource = new LateSource(row.ConfigId, status.Name, settings);
         _row = row; _password = password; _settings = settings; _topics = topics;
         _qos = (MqttQualityOfServiceLevel)Math.Clamp(qos, 0, 2);
-        _registryClient = registryClient; _sink = sink; _inventory = inventory;
+        _registryClient = registryClient; _inventory = inventory;
         _unknownRepo = unknownRepo; _configRepo = configRepo; _status = status; _logger = logger;
         _registry = registry ?? new LoopRegistryCache(); // tests pre-seed; a failed refresh keeps the seed
         _gaps = gaps?.Create(row.ConfigId, status.Name, _registry);
@@ -95,7 +103,7 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
         if (!MqttClientOptionsFactory.TryBuild(_row, _password, clientId,
                 cleanSession: mqtt?.CleanSession ?? false,
                 sessionExpirySeconds: (uint)Math.Max(0, mqtt?.SessionExpirySeconds ?? 86400),
-                timeout, out var options, out var error))
+                timeout, out var options, out var error, ReceiveWindow))
         {
             _status.ConnectionError = error;
             _logger.LogError("[{Name}] cannot build MQTT options: {Error}", Name, error);
@@ -115,7 +123,7 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
             if (_status.Connected) IngestionMetrics.MqttReconnect(Name);
             _status.Connected = false;
             _status.ConnectionError = e.Exception?.Message ?? e.ReasonString ?? e.Reason.ToString();
-            RateLimitedLog("mqtt-disconnect", LogLevel.Warning,
+            _log.Log("mqtt-disconnect", LogLevel.Warning,
                 "[{Name}] MQTT disconnected: {Reason} — managed client will reconnect", Name, _status.ConnectionError);
             return Task.CompletedTask;
         };
@@ -123,7 +131,7 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
         {
             _status.Connected = false;
             _status.ConnectionError = e.Exception?.Message ?? "connect failed";
-            RateLimitedLog("mqtt-connect-fail", LogLevel.Warning,
+            _log.Log("mqtt-connect-fail", LogLevel.Warning,
                 "[{Name}] MQTT connect failed: {Reason} — retrying", Name, _status.ConnectionError);
             return Task.CompletedTask;
         };
@@ -148,9 +156,8 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
         await RunStartupAsync(ct);   // registry loaded: take over the open rows after the seed; otherwise the first load does it
 
         _workers.Add(Task.Run(() => ConsumeLoopAsync(ct), ct));
-        _workers.Add(Task.Run(() => GridLoopAsync(ct), ct));
         _workers.Add(Task.Run(() => RegistryLoopAsync(ct), ct));
-        _workers.Add(Task.Run(() => FlushLoopAsync(ct), ct));
+        StartTimers(ct);
     }
 
     // ── per-message pipeline ────────────────────────────────────────────────
@@ -162,7 +169,7 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
-                RateLimitedLog("pipeline-error", LogLevel.Error,
+                _log.Log("pipeline-error", LogLevel.Error,
                     "[{Name}] pipeline error on {Topic}: {Message}", Name, topic, ex.Message);
             }
         }
@@ -176,50 +183,53 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
         Interlocked.Increment(ref _receivedSinceTouch);
         _status.LastMessageAt = DateTimeOffset.UtcNow;
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (!retained) _feed.OnMessage(nowMs);   // a broker replay says nothing about the plant
 
         if (!OtTopicParser.TryParse(_settings.TopicTemplate, topic, out var id, out var terr))
         {
-            await DeadLetterAsync(DlqReasons.TopicShapeMismatch, topic, body, terr, key: null, ct);
+            DeadLetter(DlqReasons.TopicShapeMismatch, topic, body, terr, key: null);
             return;
         }
+
+        // CHG-454: the registry first. Most of a plant's messages can belong to loops that are not registered; they are
+        // counted and end here, before their payload is read.
+        if (!_registry.TryResolve(id!.LoopTag, out var loop))
+        {
+            var sourceKey = $"{id.Site}|{id.Fcs}|{id.LoopTag}";
+            Park(DlqReasons.LoopNotRegistered, sourceKey, topic, body);
+            if (_options.Unregistered == UnregisteredPolicy.DeadLetter)
+                DeadLetter(DlqReasons.LoopNotRegistered, topic, body, null, key: sourceKey);
+            return;
+        }
+
+        if (!retained) _feed.OnLoopMessage(loop.LoopId, nowMs);
 
         var payload = OtPayloadParser.Parse(body, nowMs, _settings.FutureSkewMaxSeconds, out var reason, out var detail);
         if (payload is null)
         {
-            await DeadLetterAsync(reason!, topic, body, detail, key: id!.LoopTag, ct);
+            DeadLetter(reason!, topic, body, detail, key: id.LoopTag);
             return;
         }
 
-        if (!OtConsistencyValidator.Validate(id!, payload, out reason, out detail))
+        if (!OtConsistencyValidator.Validate(id, payload, out reason, out detail))
         {
-            await DeadLetterAsync(reason!, topic, body, detail, key: id!.LoopTag, ct);
+            DeadLetter(reason!, topic, body, detail, key: id.LoopTag);
             return;
         }
 
         // Warn-only checks: class naming and source units are advisory (assessment §5).
-        if (!string.IsNullOrEmpty(id!.ProcessClass) &&
+        if (!string.IsNullOrEmpty(id.ProcessClass) &&
             (Contradicts(id.ProcessClass, payload.Line) || Contradicts(id.ProcessClass, payload.ProcessUnit)))
             IngestionMetrics.ClassMismatchWarning(Name);
 
-        if (!_registry.TryResolve(id.LoopTag, out var loop))
-        {
-            var sourceKey = $"{id.Site}|{id.Fcs}|{id.LoopTag}";
-            _inventory.Record(_row.ConfigId, DlqReasons.LoopNotRegistered, sourceKey, topic, RawJson(body));
-            IngestionMetrics.MessagesParked(Name, DlqReasons.LoopNotRegistered);
-            Interlocked.Increment(ref _status.Parked);
-            await DeadLetterAsync(DlqReasons.LoopNotRegistered, topic, body, null, key: sourceKey, ct);
-            return;
-        }
         // CHG-236 fix: the startup step (seed, take-over, source-wide check) has run before anything of this sample is accepted.
         if (!_startupDone) await RunStartupAsync(ct);
 
         if (!LoopParameterMapper.TryMap(id.Parameter, payload, _settings, out var mapped, out reason))
         {
             var sourceKey = $"{loop.LoopId}|{id.Parameter}";
-            _inventory.Record(_row.ConfigId, reason!, sourceKey, topic, RawJson(body));
-            IngestionMetrics.MessagesParked(Name, reason!);
-            Interlocked.Increment(ref _status.Parked);
-            await DeadLetterAsync(reason!, topic, body, $"parameter '{id.Parameter}'", key: sourceKey, ct);
+            Park(reason!, sourceKey, topic, body);
+            DeadLetter(reason!, topic, body, $"parameter '{id.Parameter}'", key: sourceKey);
             return;
         }
 
@@ -229,7 +239,7 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
         if (mapped!.Role == "mode" && !ModeVocabulary.IsRecognised(mapped.ModeString))
         {
             IngestionMetrics.ModeUnrecognised(Name);
-            RateLimitedLog($"mode-unrecognised-{mapped.ModeString}", LogLevel.Warning,
+            _log.Log($"mode-unrecognised-{mapped.ModeString}", LogLevel.Warning,
                 "[{Name}] MODE '{Mode}' (loop {Loop}) is not in the engine's vocabulary — " +
                 "it will count as NOT auto and G1 will exclude this loop. Add it to " +
                 "profile_config.loop_ingest.mode_value_map (e.g. 1=AUT, 2=MAN, 3=CAS, 4=IMAN).",
@@ -238,148 +248,35 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
 
         IngestionMetrics.SourceLatency(nowMs - payload.TsMs);
         // CHG-228 Task 1.7 (owner decision 11): a late message never reaches the live joiner.
+        var heldTs = _joiner.NewestMemberTsMs(loop.LoopId, mapped.Role);
         var door = LateSampleGuard.Admit(_joiner, _late, loop, id.Fcs, id.Parameter, mapped!, payload, retained, _lateSource, nowMs);
         if (door == LateVerdict.TooOld)
-            await DeadLetterAsync(DlqReasons.TooOld, topic, body, $"older than {_late!.MaxAgeDays} days", key: loop.LoopId, ct);
+            DeadLetter(DlqReasons.TooOld, topic, body, $"older than {_late!.MaxAgeDays} days", key: loop.LoopId);
         if (door != LateVerdict.Live) return;
+        // CHG-454: lag is measured on values that really changed. A retained replay or a repeat of an unchanged value
+        // carries an old source time without being late.
+        if (!retained && payload.TsMs > heldTs) _feed.OnAdvance(loop.LoopId, nowMs - payload.TsMs, nowMs);
         _joiner.Accept(loop, id.Fcs, mapped!, payload, _settings, nowMs);
         _gaps?.OnSample(loop.LoopId, payload.TsMs);   // CHG-236: accepted live samples only; memory only
     }
 
-    private async Task DeadLetterAsync(string reason, string topic, byte[] body, string? detail,
-        string? key, CancellationToken ct)
+    /// <summary>Counts the message in the unknown-source list, which keeps the newest payload of each source.</summary>
+    private void Park(string reason, string sourceKey, string topic, byte[] body)
+    {
+        _inventory.Record(_row.ConfigId, reason, sourceKey, topic, body);
+        IngestionMetrics.MessagesParked(Name, reason);
+        Interlocked.Increment(ref _status.Parked);
+    }
+
+    /// <summary>Hands the message to the dead-letter writer; never waits for Kafka (CHG-454).</summary>
+    private void DeadLetter(string reason, string topic, byte[] body, string? detail, string? key)
     {
         IngestionMetrics.MessagesDeadLettered(Name, reason);
         Interlocked.Increment(ref _status.DeadLettered);
-        RateLimitedLog($"dlq-{reason}", LogLevel.Warning,
+        _log.Log($"dlq-{reason}", LogLevel.Warning,
             "[{Name}] {Reason} on {Topic}: {Detail}", Name, reason, topic, detail ?? "-");
-        if (!_sink.Enabled) return;
-        try
-        {
-            var record = new DeadLetterRecord(reason, _row.ConfigId, topic, RawJson(body),
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), detail);
-            await _sink.PublishDeadLetterAsync(key ?? topic, record, ct);
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            // A DLQ outage must not halt the pipeline — the counter carries the truth.
-            IngestionMetrics.KafkaPublishFailure(Name);
-            RateLimitedLog("dlq-publish-fail", LogLevel.Error,
-                "[{Name}] DLQ publish failed: {Message}", Name, ex.Message);
-        }
-    }
-
-    /// <summary>Merge what the joiner has heard with what the registry expects, so a
-    /// loop that has never published anything appears as `silent` rather than simply
-    /// being absent from the audit. Refreshed at most every 10 s -- the answer only
-    /// changes on the grid cadence and this walks the whole fleet.</summary>
-    private void PublishLoopHealth(long nowMs)
-    {
-        if (nowMs - _lastHealthMs < 10_000) return;
-        _lastHealthMs = nowMs;
-
-        var rows = _joiner.HealthSnapshot(nowMs, IdleAfterSeconds).ToList();
-        var known = new HashSet<string>(rows.Select(r => r.LoopId), StringComparer.OrdinalIgnoreCase);
-        foreach (var loop in _registry.ActiveLoops())
-        {
-            if (known.Contains(loop.LoopId)) continue;
-            rows.Add(new LoopHealthRow(
-                LoopId: loop.LoopId,
-                State: LoopHealthState.Silent,
-                Missing: LoopHealthRow.RequiredRoles,   // nothing has ever arrived
-                Seen: Array.Empty<string>(),
-                ModeSeen: false,
-                LastSourceTsMs: null,
-                LastEmittedTsMs: null,
-                SecondsSinceEmit: null,
-                SkippedTicks: 0,
-                SourceFcs: null,
-                MemberTsMs: null));   // nothing has ever arrived, so there is nothing to date
-        }
-
-        _status.LoopHealth = rows;
-        IngestionMetrics.LoopHealth(Name, LoopHealthSummary.From(rows));
-    }
-
-    // ── grid ticker: emit merged tuples ─────────────────────────────────────
-    private async Task GridLoopAsync(CancellationToken ct)
-    {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-        while (await timer.WaitForNextTickAsync(ct))
-        {
-            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var tuples = _joiner.Tick(nowMs, _settings);
-            var skipped = _joiner.SkippedNoAdvance;
-            IngestionMetrics.TicksSkipped(Name, skipped - _lastSkipped);
-            _lastSkipped = skipped;
-            _status.ActiveLoops = _joiner.ActiveLoops;
-            IngestionMetrics.JoinerActiveLoops(Name, _joiner.ActiveLoops);
-            PublishLoopHealth(nowMs);
-            _gaps?.Sweep(nowMs);   // CHG-236: decides in memory; FlushLoopAsync writes
-            // A loop gaining a role it never had is exactly what the store exists to
-            // keep: on a source that publishes a setpoint twice a week, that value is
-            // the hardest to re-acquire. Save it now rather than risk the 60 s window.
-            var gainedMember = _joiner.ConsumeNewMemberFlag();
-            if (gainedMember || nowMs - _lastStateSaveMs >= StateSaveIntervalMs)
-            {
-                _lastStateSaveMs = nowMs;
-                await SaveStateAsync(ct);
-            }
-
-            foreach (var tuple in tuples)
-            {
-                if (!_sink.Enabled) break;
-                while (!ct.IsCancellationRequested)
-                {
-                    try
-                    {
-                        await _sink.PublishTupleAsync(tuple, ct);
-                        Interlocked.Increment(ref _status.TuplesEmitted);
-                        IngestionMetrics.TuplesEmitted(Name);
-                        break;
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch (Exception ex)
-                    {
-                        // Designed backpressure: stall here; the channel fills; the broker queues.
-                        Interlocked.Increment(ref _status.KafkaFailures);
-                        IngestionMetrics.KafkaPublishFailure(Name);
-                        RateLimitedLog("kafka-publish-fail", LogLevel.Error,
-                            "[{Name}] Kafka publish failed (retrying): {Message}", Name, ex.Message);
-                        await Task.Delay(2000, ct);
-                    }
-                }
-            }
-
-            await TouchLastDataReceivedThrottledAsync(nowMs, ct);
-        }
-    }
-
-    private async Task TouchLastDataReceivedThrottledAsync(long nowMs, CancellationToken ct)
-    {
-        if (Interlocked.Read(ref _receivedSinceTouch) == 0 || nowMs - _lastTouchMs < 30_000) return;
-        _lastTouchMs = nowMs;
-        Interlocked.Exchange(ref _receivedSinceTouch, 0);
-        try { await _configRepo.TouchLastDataReceivedAsync(_row.ConfigId, ct); }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            RateLimitedLog("touch-fail", LogLevel.Warning,
-                "[{Name}] last_data_received update failed: {Message}", Name, ex.Message);
-        }
-    }
-
-    // ── registry refresh: new loops flow without redeploy ───────────────────
-    // ── parking inventory flush ─────────────────────────────────────────────
-    private async Task FlushLoopAsync(CancellationToken ct)
-    {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
-        while (await timer.WaitForNextTickAsync(ct))
-        {
-            await _inventory.FlushAsync(_unknownRepo, _logger, ct);
-            if (_gaps is not null) await _gaps.FlushAsync(ct);   // CHG-236: the data-gap register (keeps changes on failure)
-        }
+        _deadLetters.Write(key ?? topic, new DeadLetterRecord(reason, _row.ConfigId, topic, RawJson(body),
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), detail));
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────
@@ -390,22 +287,10 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
     private static string RawJson(byte[] body)
     {
         var text = Encoding.UTF8.GetString(body);
-        // The parking column is JSONB — wrap non-JSON payloads so the upsert cannot fail.
+        // Readers of the dead-letter topic get JSON in the payload field, whatever arrived.
         return text.Length > 0 && (text[0] == '{' || text[0] == '[')
             ? text
             : System.Text.Json.JsonSerializer.Serialize(new { raw = text });
-    }
-
-    /// <summary>At most one log line per key per 30 s — the metrics carry exact counts.</summary>
-    private void RateLimitedLog(string logKey, LogLevel level, string template, params object?[] args)
-    {
-        var now = Environment.TickCount64;
-        lock (_lastLogTicks)
-        {
-            if (_lastLogTicks.TryGetValue(logKey, out var last) && now - last < 30_000) return;
-            _lastLogTicks[logKey] = now;
-        }
-        _logger.Log(level, template, args);
     }
 
     public async ValueTask DisposeAsync()
@@ -419,6 +304,9 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
         }
         try { await Task.WhenAll(_workers).WaitAsync(TimeSpan.FromSeconds(5)); }
         catch { /* workers observed cancellation */ }
+        // CHG-454: what is already made still goes to Kafka, for at most two seconds.
+        await Task.WhenAll(_outbox.DrainAsync(TimeSpan.FromSeconds(2)), _deadLetters.DisposeAsync().AsTask());
+        _sendCts.Cancel();
         try { await _inventory.FlushAsync(_unknownRepo, _logger, CancellationToken.None); }
         catch { /* final flush is best-effort */ }
         // Save last-known values on the way out: a planned restart should lose nothing,
@@ -427,5 +315,6 @@ public sealed partial class OtLoopSubscriber : IAsyncDisposable
         catch { /* final save is best-effort */ }
         if (_gaps is not null) await _gaps.DisposeAsync();   // CHG-236: writes what is queued (never throws)
         _cts.Dispose();
+        _sendCts.Dispose();
     }
 }

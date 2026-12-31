@@ -148,10 +148,19 @@ will show as a gap (not steady data) in CPM.
 
 ## 5. Kafka outage
 
-The pipeline **stalls by design**: tuple publishing retries every 2 s, the channel
-fills, MQTT consumption pauses, the broker queues. Nothing is dropped; nothing is
-reordered. Watch `ingestion_kafka_publish_failures_total` and the
-`DlqReceivingMessages` alert. Recovery is automatic when Kafka returns.
+The 5 s grid goes on and its samples wait in the service's outbox (CHG-454). When Kafka returns they are sent in
+order, one batch per grid tick; an hour of outage takes seconds to catch up. Nothing is lost while the outbox has room:
+`Ingestion__OutboxCapacity`, 50,000 samples = about 54 minutes at 77 loops, 3.5 minutes at 1,171. Beyond that the oldest
+are dropped, counted (`samplesDropped` in `/stats`, `ingestion_samples_dropped_total`) and logged as an error; when Kafka
+is back, the hole is recorded as one data gap of all loops for the backfill. After 60 s `/health` says `Degraded` with
+"samples have waited N s for Kafka".
+
+A restart during the outage loses the waiting samples. The stored state knows which ones Kafka never confirmed, so the gap
+check at the start finds the hole. In both cases a hole shorter than `Gaps:OpenAfterMinutes` (10) is not recorded, like any
+other gap: after a restart in a shorter outage, start a backfill for those minutes by hand if they matter.
+
+(Before CHG-454 the grid waited for Kafka and every value that arrived meanwhile was overwritten: one minute of
+outage lost one minute of samples without an error.)
 
 ## 6. Replaying the DLQ
 
@@ -159,9 +168,10 @@ reordered. Watch `ingestion_kafka_publish_failures_total` and the
 .\scripts\replay-kafka-dlq.ps1   # point it at traverse.ingestion.ot-dlq
 ```
 Replay only after fixing the cause. The envelope carries `reason`, `mqtt_topic`, the
-raw `payload`, and `received_at_ms`. A `LOOP_NOT_REGISTERED` message whose loop is now
-registered will resolve if re-published to the broker path; identity-mismatch and
-malformed records are evidence for the OT team, not replayable data.
+raw `payload`, and `received_at_ms`. Identity-mismatch and
+malformed records are evidence for the OT team, not replayable data. Messages of loops that
+were not registered are no longer in this topic (CHG-454): register the loop, then load its
+history from the OT historian with a backfill.
 
 ## 7. Forcing a subscriber restart / registry refresh
 
@@ -198,3 +208,34 @@ root.site1.cpm.<LOOP>`; CPM pages populate after ≥12 h of continuous samples.
    opaque `gw` extension field.
 3. Broker QoS/retained flags + our subscriber credentials on the production broker
    (`mqtts://…:8883` — set the CA in the data source's TLS block).
+
+## 10. How late is the data? (CHG-454)
+
+One consumer handles every message of a source and never waits for Kafka or the database. The load rig measured more than 6,000
+messages a second over one MQTT connection (31 Dec 2026). The plant sends about 600 with the 11 wildcard filters. What it needs is CPU
+time: on an overloaded host with 1,171 loops, values were up to 43 s old and 5-second slots stayed empty.
+
+| Where | What it tells |
+|---|---|
+| `/gw/upstreams/ingestion-service/health`, `checks.feed` | per source: `status`, `reasons`, `lagP95Seconds`, `lagMaxSeconds`, `queueDepth`, `oldestUnsentSeconds`, `loopsWithoutData` (count and the first ten names) |
+| `/api/ingestion/loop-health` | per loop: `lagMs`, `secondsWithoutMessage` |
+| service log, level Error | one line `FEED DEGRADED: <reasons>` when it starts and one `FEED RECOVERED` a clear minute after it ends |
+| `/metrics` | `ingestion_feed_lag_seconds{stat}`, `ingestion_feed_degraded`, `ingestion_message_queue_depth`, `ingestion_unsent_samples` |
+
+- **Lag** is our time minus the source time of a changed value when it arrives. It is negative when the gateway's clock is
+  ahead. A loop whose values do not change has no lag. The feed is degraded when more than 5 % of the loops heard in the last
+  minute are later than `LagWarnSeconds`, for 10 seconds; one late loop alone never does it (unless it is the only one).
+- A degraded feed answers `/health` with HTTP 200 and `"status": "Degraded"`. HTTP 503 with `"Unhealthy"` means the database
+  is lost.
+
+| Setting (`Ingestion__...`, `.env` name `INGESTION_...`) | Default | Meaning |
+|---|---|---|
+| `UnregisteredPolicy` / `UNREGISTERED_POLICY` | `count` | `deadletter` also writes a dead letter for each message of an unregistered loop |
+| `UnknownFlushSeconds` / `UNKNOWN_FLUSH_SECONDS` | 60 | how often the unknown-source counts are written to the database |
+| `QueueCapacity` / `QUEUE_CAPACITY` | 2,000 | messages taken from the broker and not processed yet; also the most a killed process loses |
+| `OutboxCapacity` / `OUTBOX_CAPACITY` | 50,000 | samples kept while Kafka does not confirm |
+| `DeadLetterCapacity` / `DEAD_LETTER_CAPACITY` | 10,000 | dead letters waiting for Kafka; beyond it new ones are dropped and counted |
+| `LagWarnSeconds` / `LAG_WARN_SECONDS` | 60 | limit for the lag and for the wait for Kafka |
+| `StallSeconds` / `STALL_SECONDS` | 120 | no message at all for this long is a stopped feed |
+
+The load rig that proves these limits: `tests/ingestion-load/README.md`.

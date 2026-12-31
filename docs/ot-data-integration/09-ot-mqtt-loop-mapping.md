@@ -18,7 +18,7 @@ Observed: `OT/HDPE/FCS0101/Flow/FIC10302/PIDParams/PV`
 | 6 `PIDParams` | `group` | — | — | literal; must match template |
 | 7 `PV` | `param` | `payload.item` (=) | via `param_roles` config → canonical role | selects the tuple field |
 
-Identity mismatch (`=` rows) ⇒ DLQ, reasons `LOOP_IDENTITY_MISMATCH` / `PARAMETER_MISMATCH`. No registry match ⇒ DLQ + `ingestion.unknown_sources`, reason `LOOP_NOT_REGISTERED`.
+Identity mismatch (`=` rows) ⇒ DLQ, reasons `LOOP_IDENTITY_MISMATCH` / `PARAMETER_MISMATCH`. No registry match ⇒ `ingestion.unknown_sources` only (CHG-454), reason `LOOP_NOT_REGISTERED`.
 
 ## 2. Parameter → canonical role (default `param_roles` config)
 
@@ -82,16 +82,21 @@ device+timestamp). The grid therefore sets the emission cadence, not the clock.
 ## 5. DLQ envelope (topic `traverse.ingestion.ot-dlq`, key = loop tag or topic)
 
 ```json
-{ "reason": "LOOP_NOT_REGISTERED", "config_id": "…", "mqtt_topic": "OT/HDPE/…/PV",
+{ "reason": "LOOP_IDENTITY_MISMATCH", "config_id": "…", "mqtt_topic": "OT/HDPE/…/PV",
   "payload": "<raw message json>", "received_at_ms": 1756600000000, "detail": "…" }
 ```
 
 Reasons: `MALFORMED_JSON`, `MISSING_FIELD`, `BAD_TIMESTAMP`, `FUTURE_TIMESTAMP`, `TOPIC_SHAPE_MISMATCH`, `LOOP_IDENTITY_MISMATCH`, `PARAMETER_MISMATCH`, `LOOP_NOT_REGISTERED`, `UNKNOWN_PARAMETER`. The `-dlq` suffix keys the existing Prometheus alert and `scripts/replay-kafka-dlq.ps1`.
 
+Since CHG-454 a message of a loop that is **not registered** gets no dead letter: it is counted in `ingestion.unknown_sources`
+(one row per source, with its newest payload) and dropped before the payload is read. `Ingestion__UnregisteredPolicy=deadletter`
+brings the `LOOP_NOT_REGISTERED` records back for a diagnosis.
+
 ## 6. Delivery settings
 
 | Hop | Setting |
 |---|---|
-| MQTT subscribe | QoS 1 (config), persistent session (`clean_session=false`, `session_expiry_seconds=86400`), stable client id `ingestion-<config_id>` |
-| Kafka produce | `acks=all`, idempotent producer, lz4, linger 5 ms — pre-created topics only (broker auto-create is off) |
+| MQTT subscribe | QoS 1 (config), stable client id `ingestion-<config_id>`. Session: `clean_session=false` with `session_expiry_seconds=86400` by default; Marun runs `clean_session=true` (the expiry then has no effect) |
+| In our service | a message is acknowledged when it enters the queue (2,000 messages), before it is processed. A killed process loses at most that queue and the samples Kafka had not confirmed (CHG-454) |
+| Kafka produce | `acks=all`, idempotent producer, lz4, linger 5 ms, one batch per grid tick, order per loop kept (CHG-454) — pre-created topics only (broker auto-create is off) |
 | End-to-end | at-least-once; downstream tolerates duplicates (IoTDB ts-upsert, window dupes benign) |

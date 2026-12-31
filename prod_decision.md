@@ -189,6 +189,7 @@ about 25 GB free after the 26 September cleanup. The 24 h measurement in the v2.
 | 2026-12-01 (plant checks after v2.10.1, CHG-250) | ams-api logs one EF Core error a minute (at :49): its shelve-expiry worker calls `alarms.expire_shelved_alarms()`, which the plant database lacks (the alarm module is unused at Marun; first noted 2026-10-10 against `instrumental-postgres`) | **CHG-250 (v2.10.2, not built):** the worker runs only when `Alarms:ShelveExpiry:Enabled` (default `AlarmIngestion:Enabled`, false at Marun: no `.env` change); a missing function, schema or right waits an hour and is logged once | `changes_tracker.md` "Release v2.10.2"; runbook v2.10.2 D3 |
 | 2026-12-01 (plant test, DEF-4) | the CPA page stopped responding during a backfill Check. Not the app (two code analyses and plant checks): the Check answered in 71 ms and the page sat idle; the operator PC has 32 GB and no Event 2004. Instrumental (:80) and kafka-ui (:8085) were open on the same IP: Chromium groups same-IP tabs into one renderer, so they share CPA's process | **Operator advice:** open CPA in its own Edge window / profile, or by a host name different from the Instrumental (:80) and kafka-ui (:8085) tabs. CHG-247 adds guards only (Start off when nothing can be loaded; a late Check answer is dropped) | `docs/next-release/v2.10.2-fix-plan.md` section 1; runbook v2.10.2 section 2 |
 | 2026-12-02 (automatic backfill on, v2.10.2) | a whole-source data gap expanded to every loop the live source ever delivered: 19 loops silent since 18 Nov (one with an owner-dismissed gap) got a 26 h island of OT data (331,591 samples, 16,050 results) | **Rule (CHG-253, v2.10.3, deployed 2 Dec 2026 09:08:41Z):** a whole-source gap covers only loops that were delivering at its start (last data within 1 h) and never a loop with its own open or dismissed gap; manual "All loops" unchanged. Owner: the 19 silent loops stay as they are (2 Dec) | `changes_tracker.md` Release v2.10.3 |
+| 2026-12-30 (plant; CPA-DEV-ING-001) | live values, trends and the Loop Explorer showed values up to 16 minutes old, growing about 19 s per minute, with ingestion at 10 % CPU and `Healthy`. The gateway had started to publish about 1,078 more points under `OT/HDPE/U000_...` to `U800_...`; for each message of a loop that is not registered ingestion wrote a dead letter and waited about 7 ms for Kafka, one message after the other: at most about 137 a second, while 248 messages arrived. 8,249 dead letters a minute, no alarm | **Workaround the same day (15:21:27Z):** 847 filters, one per registered loop and parameter; every loop registered later needs its own. **CHG-454 (proposed v2.11.1, not deployed):** nothing on the message path waits for Kafka or the database, samples leave in one batch per grid tick, a late or stopped feed is `Degraded` (section "Live feed" below). Then back to the 11 wildcard filters | `docs/next-release/CPA-DEV-ING-001-revB.md` |
 
 ## 7. Deploying to another server: what to decide again
 
@@ -822,3 +823,32 @@ DCS inputs and what the app does until they arrive: `docs/next-release/loop-type
 | "?" help marks | only next to critical formulas (structure KPIs keep theirs); everywhere else removed. A disabled control's reason is hover text, kept for screen readers |
 | Where things are changed | loop: Edit loop from the loop page; instrument link: the loop page's signal rows only (not in Edit loop); structure Change / End / Confirm: the structure page only (Edit loop links to it) |
 | Lists | Loop Registry: Loop, Type, Structure, Ready; Structures: Name, Type, Status, From; Instruments: Device, Type, State, Linked loop, Last report. Detail stays on the sub pages |
+
+## Live feed: speed, dead letters, late-feed alarm (CHG-454, proposed v2.11.1, not deployed)
+
+Service: `traverse-ingestion-service` only. No SQL, topic or Flink change. Why: the incident of 30 Dec 2026 (section 6). Design and
+test results: `docs/next-release/CPA-DEV-ING-001-revB.md`. Operation: `docs/ot-data-integration/10-ot-loop-ingestion-runbook.md`
+sections 5 and 10.
+
+| Decision | Value | Why |
+|---|---|---|
+| Message path | one consumer per data source; it never waits for Kafka or the database | the wait, not the CPU, was the limit. Several workers were considered and left out: they would only wait for the same locks |
+| Unregistered loops | counted in `ingestion.unknown_sources` with their newest payload, no dead letter (`INGESTION_UNREGISTERED_POLICY=count`) | 83 % of the plant's messages belong to them. `deadletter` brings the old records back for a diagnosis; it no longer slows the feed |
+| Dead letters | only for messages of registered loops that cannot be used, and for topics that do not fit the template. Up to 10,000 wait for Kafka; more are dropped and counted | a dead letter is evidence, never worth delaying live data |
+| Samples | one batch per 5 s tick; the next tick only after Kafka confirmed this one | keeps the order per loop. One by one, about 700 loops was the limit |
+| Kafka away | samples wait in memory: 50,000 = about 54 min at 77 loops, 3.5 min at 1,171. Then the oldest are dropped, and the hole becomes a data gap for the backfill | before, every value of such a stall was lost without a sign. **With many more loops raise `INGESTION_OUTBOX_CAPACITY`** (loops x 12 x minutes; roughly 1 to 2 KB each, estimated: 50,000 is up to 100 MB; the container has no memory limit) |
+| Waiting messages | 2,000 (was 10,000) | this is also the most a killed process loses; the rest waits at the broker |
+| MQTT window | the service asks the broker for 1,000 messages on their way (MQTT 5 `Receive Maximum`, fixed in the code) | Mosquitto's own value is 20 per client. With 1,171 loops the larger window makes the values 1 to 2 s fresher (p95 1.8 s instead of 2.6 to 3.8 s). No change on the plant's broker is needed |
+| Late feed | `Degraded` when more than 5 % of the loops are over 60 s late, samples wait over 60 s for Kafka, the queue stays over 80 % full, or no message arrives for 120 s | lag is measured on changed values only; a quiet loop is not a late loop |
+| `/health` of a degraded feed | HTTP 200 with `"status": "Degraded"`; 503 only for a lost database | the service still works; a 503 would make the gateway and Docker treat it as down |
+| Where the alarm shows at Marun | log level Error (`FEED DEGRADED` / `FEED RECOVERED`) and `migration/daily-check.sh` section 3 | no Prometheus or Grafana at the plant. **Nobody is told within minutes** until the Pipeline Health page shows it (next frontend release) |
+| MQTT session | stays `clean_session true` | with a kept session the broker would replay an outage in seconds; the grid would keep a few values of it and no gap would be recorded. A gap over 10 minutes is backfilled instead |
+
+Delivery: a message counts as delivered to us when it enters the queue (unchanged). A killed process loses at most 2,000 waiting
+messages and the samples Kafka had not confirmed; the start-up check finds a hole of 10 minutes or more. A planned stop sends what is
+made (up to 2 s).
+
+At another server: size `INGESTION_OUTBOX_CAPACITY` for its number of loops, and give the service its CPU time. Measured with the load rig:
+77 loops at 600 messages/s need about half a core, 1,171 loops at 1,400 messages/s about 0.7 core (peaks up to 1.7), 210 to 240 MiB of memory. On a host
+whose programs wait for a CPU 40 to 50 % of the time, 1,171 loops left 5-second slots empty in one of two runs; 77 loops never did.
+Check it with `docker exec traverse-ingestion-service cat /sys/fs/cgroup/cpu.pressure`: the `full` total should hardly grow (needs cgroup v2).

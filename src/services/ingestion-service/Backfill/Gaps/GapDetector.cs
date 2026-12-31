@@ -181,6 +181,13 @@ public sealed class GapDetector : IAsyncDisposable
         }
     }
 
+    /// <summary>CHG-454: samples made here that Kafka never got (away for longer than the sample outbox lasts). The feed
+    /// itself was not silent, so nothing else notices this hole at once. It is always the whole source's.</summary>
+    public void RecordLost(long startMs, long endMs)
+    {
+        lock (_gate) End(new Gap(Guid.NewGuid(), startMs, GapOrigins.Live, _clock()), null, endMs);
+    }
+
     /// <summary>Opens, closes, merges and splits gaps in memory and queues their writes. Never throws.</summary>
     public void Sweep(long nowMs)
     {

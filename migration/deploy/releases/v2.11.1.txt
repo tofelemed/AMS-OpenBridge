@@ -1,0 +1,12 @@
+# Release v2.11.1 - CHG-454 (CPA-DEV-ING-001) on top of plant v2.11.0 (c1a3deb6, Flink jar 3aa88553910d5e07).
+# Branch fix/ingestion-throughput (worktree AMS-open-ingestion). Bundle approved by the owner, 31 Dec 2026.
+# Consumed by: python migration/deploy/build-release.py --release v2.11.1 --skip-jar   (no Flink change)
+# The tree must be clean (untracked files count).
+#
+#   traverse-ingestion-service  live data stays current with the full plant feed: unregistered loops are counted, nothing on the
+#                      message path waits for Kafka or the database, samples leave in one batch per tick and wait out a Kafka
+#                      stall, a late or stopped feed is Degraded. Plant 30 Dec: values up to 16 minutes old.
+#
+# Compose: seven optional INGESTION_* settings with defaults. No SQL, topic, historian or .env change. Flink untouched.
+# Plant runbook: docs/next-release/v2.11.1-PROD-RUNBOOK.md (it supersedes the generic VM-STEPS.md); deploy.sh always --skip-migration.
+traverse-ingestion-service

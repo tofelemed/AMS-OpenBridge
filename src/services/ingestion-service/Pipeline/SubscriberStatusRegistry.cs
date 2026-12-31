@@ -18,6 +18,13 @@ public sealed class SubscriberStatus
     public long DeadLettered;
     public long Parked;
     public long KafkaFailures;
+    /// <summary>CHG-454: samples lost to a full outbox, and dead letters that could not be written.</summary>
+    public long SamplesDropped;
+    public long DeadLettersDropped;
+    /// <summary>CHG-454: samples not confirmed by Kafka yet.</summary>
+    public volatile int UnsentSamples;
+    /// <summary>CHG-454: is the live feed late or stopped? Null until the first evaluation, and for the health feeds.</summary>
+    public volatile FeedState? Feed;
     /// <summary>v2.5 (1H.2) INSTRUMENTAL_HEALTH only: idempotent re-deliveries and integrity conflicts.</summary>
     public long HealthDuplicates;
     public long HealthConflicts;
@@ -48,6 +55,10 @@ public sealed class SubscriberStatus
         deadLettered = Interlocked.Read(ref DeadLettered),
         parked = Interlocked.Read(ref Parked),
         kafkaFailures = Interlocked.Read(ref KafkaFailures),
+        samplesDropped = Interlocked.Read(ref SamplesDropped),
+        deadLettersDropped = Interlocked.Read(ref DeadLettersDropped),
+        unsentSamples = UnsentSamples,
+        feed = Feed?.ToPayload(),
         activeLoops = ActiveLoops,
         registryLoops = RegistryLoops,
         pendingSeedLoops = PendingSeedLoops,

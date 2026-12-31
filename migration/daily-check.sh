@@ -43,6 +43,24 @@ fi
 echo "== 3. OT feed -> samples (60 s)"
 s1=$(off traverse.cpa.loop.samples.v1); sleep 60; s2=$(off traverse.cpa.loop.samples.v1); d=$((s2-s1))
 if [ "$d" -ge 500 ]; then ok "samples +$d/min"; elif [ "$d" -gt 0 ]; then warn "samples +$d/min (a live plant sends ~1,700)"; else act "no samples in 60 s - OT feed or ingestion (MARUN-DAILY-CHECK.md 3)"; fi
+# CHG-454: how late the live data is, from the service itself (the image has no curl). WARN from 15 s, ACT when the service calls the feed degraded
+timeout 20 docker exec traverse-ingestion-service bash -c 'exec 3<>/dev/tcp/localhost/5000; printf "GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3; cat <&3' 2>/dev/null | python3 -c '
+import sys, json
+raw = sys.stdin.read()
+try: h = json.loads(raw[raw.index("{"):raw.rindex("}") + 1])
+except ValueError: print("ACT   ingestion /health does not answer - MARUN-DAILY-CHECK.md 3"); sys.exit()
+feed = (h.get("checks") or {}).get("feed")
+if not feed: print("WARN  ingestion: no feed state (older image, or no live source running)"); sys.exit()
+for s in feed["sources"]:
+    f = s["feed"]; p95 = f["lagP95Seconds"]; dropped = s["samplesDropped"]
+    text = "feed " + s["name"] + ": data " + ("-" if p95 is None else "%.0f s" % p95) + " late (95 % of loops), queue " + str(f["queueDepth"]) + "/" + str(f["queueCapacity"]) + ", waiting for Kafka " + str(f["oldestUnsentSeconds"]) + " s"
+    if f["status"] == "Degraded": print("ACT   " + text + " - DEGRADED since " + str(f["degradedSince"])[:16] + ": " + "; ".join(f["reasons"]) + " - MARUN-DAILY-CHECK.md 3")
+    elif p95 is not None and p95 >= 15: print("WARN  " + text)
+    else: print("OK    " + text)
+    if dropped: print("ACT   feed " + s["name"] + ": " + str(dropped) + " samples dropped since the service started (Kafka stalled) - MARUN-DAILY-CHECK.md 3")
+    if s["loopsWithoutData"]: print("      registered loops without data: " + str(s["loopsWithoutData"]) + " (" + ", ".join(s["loopsWithoutDataNames"]) + ")")
+'
+fd=$(docker logs --since 24h traverse-ingestion-service 2>&1 | grep -c 'FEED DEGRADED'); [ "$fd" -eq 0 ] && ok "ingestion: feed never degraded (24 h)" || warn "ingestion: feed degraded $fd time(s) in 24 h - docker logs --since 24h traverse-ingestion-service 2>&1 | grep 'FEED '"
 auth=$(docker logs --since 24h traverse-ingestion-service 2>&1 | grep -ci 'not authori'); [ "$auth" -eq 0 ] && ok "ingestion: no authorisation errors (24 h)" || act "ingestion: $auth 'not authorised' lines - the broker user vanished (MARUN-CONTEXT 13)"
 
 echo "== 4. Flink jobs"

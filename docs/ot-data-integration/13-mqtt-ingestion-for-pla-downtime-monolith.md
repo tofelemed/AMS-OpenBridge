@@ -322,6 +322,7 @@ The first failing rule wins and is returned as `{error, field}` with status 400.
 ## 6. Message path inside a subscriber (`Pipeline/OtLoopSubscriber.cs`)
 
 ```
+(as it was until v2.11; changed by CHG-454, see the note below)
 MQTTnet receive handler ──copy payload──► Channel.CreateBounded(10_000, FullMode=Wait)
                                                      │  exactly ONE consumer task (keeps broker order)
                                                      ▼
@@ -340,6 +341,11 @@ Side workers: grid ticker (1 s) · registry refresh (60 s) · unknown-source flu
 - **What actually stalls:**
   - A DLQ produce is awaited inside the consume loop. With Kafka down, each one can block for up to librdkafka's 300 s default, which stalls MQTT intake.
   - Tuple publishing runs on the grid ticker with infinite 2 s retries, so it freezes only that ticker.
+
+**Changed by CHG-454 (30 Dec 2026), because the awaited DLQ produce failed at the plant even with a healthy Kafka:** each wait
+costs about 7 ms, so 137 rejected messages a second were enough to make every loop's data minutes late. Since then nothing on the
+message path or on the grid waits for Kafka or a database: dead letters and samples go through bounded in-memory outboxes with
+their own senders, unregistered loops are only counted, and the lag is measured and alarmed. **Do not copy the awaited produce.**
 
 **Monolith fix:** persist first, then acknowledge (§15.3).
 
@@ -490,7 +496,7 @@ The subscription filters are **derived from this config** at QoS 1, and `mqtt.to
 
 ## 11. Unknown and unregistered sources ("park, never auto-create")
 
-- **What gets parked:** messages for things that are not configured (an unregistered loop, an unmapped parameter). They go to the DLQ **and** are counted in `ingestion.unknown_sources`.
+- **What gets parked:** messages for things that are not configured (an unregistered loop, an unmapped parameter). They are counted in `ingestion.unknown_sources`; an unmapped parameter also goes to the DLQ (an unregistered loop only until v2.11, CHG-454).
   - The table's primary key is (config_id, reason, source_key), and it holds `message_count`, first/last seen, and the last topic and payload.
   - Counts are aggregated in memory and upserted every 10 s.
   - Non-JSON payloads are wrapped as `{"raw": …}` so the JSONB insert never fails.
