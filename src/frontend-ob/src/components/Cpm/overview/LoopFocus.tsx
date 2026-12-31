@@ -10,6 +10,8 @@
  * Zoom area / Undo / Reset and its ? (How to read holds the band note); an empty read says one line.
  * Owner, 12 Nov (after the build): the PV / SP / OP / MODE pills always show (— until a value arrives) and the Signal
  * quality pill leaves the Overview (Loop Explorer keeps it).
+ * CHG-455: once the loop's newest value is older than 10 min all four read "—" (Loop Explorer's rule): an old value must not
+ * look live. The newest of the loop decides, so a signal that simply does not change keeps its value.
  */
 import { pipelineHref, registryHref, investigationHref } from '../cpaHref';
 import React, { useMemo } from 'react';
@@ -21,6 +23,8 @@ import { useCpmTrend } from '../../../hooks/useCpm';
 import { useLoopLive } from '../../../hooks/useLoopLive';
 import { loopSeries } from '../../../utils/loopSeries';
 import SignalTrend from '../trend/SignalTrend';
+import { STALE_LIVE_MS } from '../FacetPill';
+import { useDeadline } from '../evidence/useRunClock';
 
 const RANGE = 'in the last 8 h';
 
@@ -41,8 +45,9 @@ export const LoopFocus: React.FC<{
   const points = useMemo(() => trend.data?.points ?? [], [trend.data]);
   // F0.5 — live plane: RBE deltas + snapshot-on-open for this loop's device.
   const live = useLoopLive(loopId);
+  const stopped = useDeadline(live.lastTs, STALE_LIVE_MS);
   const fmtLive = (m: { value: number | string | boolean } | undefined, digits = 1) =>
-    m == null ? '—' : typeof m.value === 'number' ? m.value.toFixed(digits) : String(m.value);
+    m == null || stopped ? '—' : typeof m.value === 'number' ? m.value.toFixed(digits) : String(m.value);
 
   return (
     <section className="cpm-surface cpm-ov-focus" aria-label={`Chosen loop ${loopId}`}>

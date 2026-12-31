@@ -18,13 +18,13 @@ public static class FleetKpiClassifier
     //      KPI (mode, manual, saturated, cascade open); CHG-415: EXCLUDED_NOT_SUPPORTED gets its own reason NOT_SUPPORTED
 
     /// <summary>Drill-down keys, in tile order. "all" lists every monitored loop.</summary>
-    public static readonly string[] Keys =
+    public static readonly string[] Keys = new[]
     {
         "all", "acceptable", "finding", "symptom", "no-fault-limited", "oscillating", "valve", "effort",
         "normal-mode", "out-of-mode", "manual-mode", "saturated", "not-assessable", "stale", "never-evaluated", "assessed",
         "periodic", "capability",   // Task 7: the Performance tiles
         FleetKpiCascade.CountedKey, FleetKpiCascade.OpenKey,   // CHG-342 / CHG-341 (loop types Phase 4)
-    };
+    }.Concat(FleetKpiDetected.Keys).ToArray();                 // CHG-456: the "+N detected" lists
 
     private static readonly Dictionary<string, string> ExcludedReason = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -166,13 +166,22 @@ public static class FleetKpiClassifier
         FleetKpiCascade.CountedKey => l.Outcome == KpiOutcome.CountedOnPartner,         // CHG-342
         FleetKpiCascade.OpenKey => l.CascadeCounted && l.CascadeOpen,                    // CHG-341: once per cascade
         _ when key.StartsWith("bar-", StringComparison.Ordinal) => FleetKpiBar.StateOf(l) == key,   // CHG-127
-        _ => false,
+        _ => FleetKpiDetected.Matches(l, key),                                                     // CHG-456; false for any other key
     };
 
     /// <summary>CHG-170: the newest result of the window kind across the loops (each loop's newest LIVE row of any diagnosis,
     /// the row the Stale KPI judges); null when no loop has one. GET fleet/kpis returns it as `newestResultAt`, so Overview,
     /// Performance and Pipeline Health state one age with one rule (Stale once older than FreshSeconds).</summary>
     public static DateTimeOffset? NewestResultAt(IEnumerable<KpiLoop> loops) => loops.Max(l => l.Row.WindowEnd);
+
+    /// <summary>The figure of one list (GET loops): a card's, a bar state's or a detected list's; null for a key without one.</summary>
+    public static KpiFigure? ListFigure(IReadOnlyList<KpiLoop> loops, KpiThresholds t, string key) =>
+        TrendFigures(loops, t).Concat(FleetKpiBar.Figures(loops, t)).FirstOrDefault(f => f.Key == key);
+
+    /// <summary>What a trend point counts: the cards, then the detected lists (CHG-456). The cards themselves (GET fleet/kpis) carry
+    /// only the detected count, so a screen that draws every figure draws no new card.</summary>
+    public static IEnumerable<KpiFigure> TrendFigures(IReadOnlyList<KpiLoop> loops, KpiThresholds t) =>
+        Figures(loops, t).Concat(FleetKpiDetected.Figures(loops, t));
 
     /// <summary>The Overview figures, each counted with Matches() over the same classified loops.</summary>
     public static IReadOnlyList<KpiFigure> Figures(IReadOnlyList<KpiLoop> loops, KpiThresholds t)
@@ -215,11 +224,11 @@ public static class FleetKpiClassifier
             new KpiFigure("manual-mode", "In manual mode", Count("manual-mode"), manualMeasured, "loops with a measured manual share",
                 $"MANUAL ≥ {t.ManualModeMin:P0} of the {t.WindowKind} window (operated by hand most of the time), {fresh}"),
             new KpiFigure("oscillating", "Oscillating", Count("oscillating"), assessed, "assessed loops",
-                $"Suspected or confirmed oscillation (evidence ≥ 75), {fresh}"),
+                $"Suspected or confirmed oscillation (evidence ≥ 75), {fresh}", FleetKpiDetected.CountFor(loops, "oscillating")),
             new KpiFigure("valve", "Suspected valve problem", Count("valve"), assessed, "assessed loops",
-                $"Suspected or confirmed final-element nonlinearity (stiction / backlash), {fresh}"),
+                $"Suspected or confirmed final-element nonlinearity (stiction / backlash), {fresh}", FleetKpiDetected.CountFor(loops, "valve")),
             new KpiFigure("effort", "Excessive actuator effort", Count("effort"), assessed, "assessed loops",
-                $"Suspected or confirmed excessive effort (OP travel / reversals), {fresh}"),
+                $"Suspected or confirmed excessive effort (OP travel / reversals), {fresh}", FleetKpiDetected.CountFor(loops, "effort")),
             new KpiFigure("saturated", "Saturated / at limit", Count("saturated"), satMeasured, "loops with a measured OP",
                 $"OP fully open or closed > {t.SaturationMax:P0} of the window, {fresh}"),
             new KpiFigure("not-assessable", "Not assessable", Count("not-assessable"), monitored, "monitored loops",

@@ -8,24 +8,19 @@
  * failed, which is the thing this product must never hide — a global "something
  * went wrong" page would throw away the panels that did load and tell an
  * engineer nothing about what to go and fix.
+ *
+ * CHG-455 (owner: plain words): two short lines without technical terms; the raw error is the strip's hover title.
  */
 import React from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { getApiHealth, subscribeApiHealth, type ApiHealthKind } from '../../api/apiHealth';
 
+const KEPT = 'The values shown are the last ones received.';
+
 const COPY: Record<Exclude<ApiHealthKind, 'ok'>, { title: string; body: string }> = {
-  offline: {
-    title: 'No network connection',
-    body: 'This device is offline. Values on screen are the last ones received, not current.',
-  },
-  unreachable: {
-    title: 'Cannot reach the API',
-    body: 'Requests are not getting a response from the gateway. Values on screen are the last ones received, not current.',
-  },
-  degraded: {
-    title: 'The API is returning errors',
-    body: 'The gateway answered, but a service behind it failed. Some panels below will be empty for that reason, not because there is no data.',
-  },
+  offline: { title: 'No connection', body: KEPT },
+  unreachable: { title: 'No connection', body: KEPT },
+  degraded: { title: 'Some values could not be loaded', body: KEPT },
 };
 
 export const ConnectivityBanner: React.FC = () => {
@@ -36,11 +31,11 @@ export const ConnectivityBanner: React.FC = () => {
   const copy = COPY[health.kind];
 
   return (
-    <div className={`ams-conn ams-conn--${health.kind}`} role="status" aria-live="polite">
+    <div className={`ams-conn ams-conn--${health.kind}`} role="status" aria-live="polite"
+      title={health.lastError ?? undefined}>
       <div className="ams-conn__text">
         <strong>{copy.title}</strong>
         <span>{copy.body}</span>
-        {health.lastError && <code className="ams-conn__detail">{health.lastError}</code>}
       </div>
       {/* Retries every ACTIVE query at once — the point of a single strip is a
           single recovery action, rather than hunting eight Retry buttons. */}

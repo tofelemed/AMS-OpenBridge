@@ -18,6 +18,9 @@
  * line. The head's "n shelved ↗" went (owner: "remove shelve link"); View all → is a flat link; the order rule moved from
  * the title's ? into How to read.
  * CHG-226: a loop kept at its last stored result says so after its diagnosis ("Last stored result · 23 Nov · 10:15"), once per row.
+ * CHG-455: a failed refresh keeps the rows (the error card only when there is nothing to show); an empty queue says whether
+ * there is no result, the last picture had no finding, or there is none now. A row names its stored time only when it is not the
+ * page's own ("Last calculated …").
  */
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -31,7 +34,7 @@ import FacetPill from '../FacetPill';
 import { priorityBadge, priorityReasons } from './priorityReason';
 import { reviewView, reviewWord } from '../events/shelfState';
 import { investigationHref } from '../cpaHref';
-import { lastStoredText } from '../storedResult';
+import { storedUnlessShown } from '../storedResult';
 
 const QUEUE_SIZE = 6;
 
@@ -55,12 +58,18 @@ export const PriorityQueue: React.FC<{
   onPreview: (loopId: string) => void;
   windowKind?: string;
   onViewAll: () => void;
-}> = ({ loops, loading, error, retry, shelvedCount, selectedId, onPreview, windowKind, onViewAll }) => {
+  /** CHG-455: the picture the rows come from (GET fleet/rankings); null = no result, absent on an older cplm-api. */
+  pictureAt?: string | null;
+  lastPicture?: boolean;
+}> = ({ loops, loading, error, retry, shelvedCount, selectedId, onPreview, windowKind, onViewAll, pictureAt, lastPicture = false }) => {
   const navigate = useNavigate();
-  const rows = loading || error != null ? [] : loops.slice(0, QUEUE_SIZE);
+  const rows = loading ? [] : loops.slice(0, QUEUE_SIZE);
+  const failed = error != null && rows.length === 0;
   const state = loading ? 'Loading…'
-    : error != null || rows.length > 0 ? null
-      : shelvedCount > 0 ? 'Every current finding is shelved' : 'No current findings';
+    : failed || rows.length > 0 ? null
+      : pictureAt === null ? 'No result available'
+        : shelvedCount > 0 ? (lastPicture ? 'Every finding is shelved' : 'Every current finding is shelved')
+          : lastPicture ? 'No findings' : 'No current findings';
   return (
     <section className={`cpm-surface cpm-ov-queue${rows.length === 0 ? ' cpm-ov-queue--line' : ''}`} aria-label="Loops requiring review">
       <div className="cpm-panel-head cpm-ov-head">
@@ -72,7 +81,7 @@ export const PriorityQueue: React.FC<{
           <ObcButton variant="flat" onClick={onViewAll}>View all →</ObcButton>
         </div>
       </div>
-      {error != null && <QueryError title="Priority queue unavailable" error={error} retry={retry} />}
+      {failed && <QueryError title="Priority queue unavailable" error={error} retry={retry} />}
       {rows.length > 0 && (
         // One grid for the heading line and the rows (each a subgrid), so every column fits its widest entry and lines up.
         <div className="cpm-ov-queue__list">
@@ -83,7 +92,7 @@ export const PriorityQueue: React.FC<{
             const isSelected = selectedId === l.loopId;
             const badge = priorityBadge(l.priority);
             const done = rowState(l.ackState);
-            const stored = lastStoredText(l);
+            const stored = storedUnlessShown(l, pictureAt);
             return (
               // CHG-100: the whole row previews the loop (pointer); the preview button stays the keyboard control
               <div key={l.loopId} onClick={() => onPreview(l.loopId)}

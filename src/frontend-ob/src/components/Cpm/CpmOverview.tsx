@@ -20,6 +20,9 @@
  * loop chosen in the address takes the full width under it; the empty "Select a loop" panel went, a loop that does not exist
  * is one line. Recent events last, full width. Gone: Top-priority finding (the queue's first row), the page foot (Calculation
  * basis → How to read; Configuration & coverage →, the Loop Registry is in the sidebar).
+ *
+ * CHG-455 (owner, 31 Dec 2026): "Last calculated 31 Dec · 14:15" left of How to read, only once the figures are old; the page keeps the
+ * last complete picture instead of 0s, and a failed refresh keeps the review list.
  */
 import React, { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -36,6 +39,8 @@ import { useFleetKpis } from './kpi/useFleetKpis';
 import { performanceHref } from './cpaHref';
 import WindowKindToggle from './explorer/summary/WindowKindToggle';
 import { WINDOW_KINDS, useWindowKind } from './useWindowKind';
+import { LastCalculated } from './LastCalculated';
+import { useResultTime } from './useResultTime';
 
 export const CpmOverview: React.FC = () => {
   const navigate = useNavigate();
@@ -51,6 +56,7 @@ export const CpmOverview: React.FC = () => {
   const [windowKind, setWindowKind] = useWindowKind('window');
   // The same read the cards make (one cached query): How to read states its basis.
   const kpis = useFleetKpis({ ...scope.params, windowKind });
+  const result = useResultTime(kpis.data, windowKind);
   // CHG-045 (SME #7): the queue is the priority order — current findings, criticality × severity.
   const rankings = useFleetRankings(scope.params, windowKind, 'priority');
 
@@ -74,7 +80,7 @@ export const CpmOverview: React.FC = () => {
   // fleet to a loop nobody picked would read as a filter they never set.
   const explicitLoop = requestedId && selected ? selected : undefined;
   // With rows the chosen loop sits beside them; with none the queue is one line and the loop (from ?loop=) goes under it.
-  const hasRows = !rankings.isLoading && !rankings.isError && loops.length > 0;
+  const hasRows = !rankings.isLoading && loops.length > 0;
 
   // replace: previewing a row in the focus panel is in-page selection, not a
   // page visit. Opening a loop IS a visit (push), so Back returns here with
@@ -90,6 +96,7 @@ export const CpmOverview: React.FC = () => {
         // CHG-157 (owner review): no ? on the title
         copy=""
         actions={<>
+          <LastCalculated at={result.at} late={result.late} />
           <ObcButton variant="flat" onClick={() => setGuide(true)}>How to read</ObcButton>
           <WindowKindToggle value={windowKind} kinds={WINDOW_KINDS} onChange={setWindowKind} />
         </>}
@@ -99,8 +106,9 @@ export const CpmOverview: React.FC = () => {
       <OperatingPicture scope={scope.params} windowKind={windowKind} />
 
       <div className={`cpm-ov-work${hasRows ? '' : ' cpm-ov-work--solo'}`}>
-        <PriorityQueue loops={loops} loading={rankings.isLoading} error={rankings.isError ? rankings.error : null}
+        <PriorityQueue loops={loops} loading={rankings.isLoading} error={rankings.isError && !rankings.data ? rankings.error : null}
           retry={() => void rankings.refetch()} shelvedCount={rankings.data?.shelvedCount ?? 0}
+          pictureAt={rankings.data?.pictureAt} lastPicture={rankings.data?.lastPicture}
           selectedId={selected} onPreview={preview} windowKind={windowKind}
           onViewAll={() => navigate(performanceHref({ rows: 'attention', loop: explicitLoop, kind: windowKind }))} />
         {selected ? <LoopFocus loopId={selected} windowKind={windowKind} />

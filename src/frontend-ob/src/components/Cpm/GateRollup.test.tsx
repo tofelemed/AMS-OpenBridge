@@ -47,4 +47,12 @@ describe('GateRollup', () => {
     render(<GateRollup loops={[loop('E', {})]} gateKeys={ALL} activeGate={null} onSelectGate={() => {}} />);
     expect(screen.getByText(/No gate is holding back any loop/)).toBeTruthy();
   });
+
+  // CHG-455: nothing evaluated is not an all clear
+  it('says that no loop was evaluated instead of an all clear', () => {
+    const blank = (id: string, diagnosis: string) => ({ ...loop(id, {}), diagnosis });
+    render(<GateRollup loops={[blank('A', 'NOT_EVALUATED'), blank('B', 'INSUFFICIENT_DATA')]} gateKeys={ALL} activeGate={null} onSelectGate={() => {}} />);
+    expect(screen.getByText('No loop was evaluated in this window.')).toBeTruthy();
+    expect(screen.queryByText(/No gate is holding back/)).toBeNull();
+  });
 });

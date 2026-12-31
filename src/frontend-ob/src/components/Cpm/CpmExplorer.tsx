@@ -12,6 +12,10 @@
  * One way to pick a loop: the loop band's control at the top, with or without a loop in the URL (CHG-158, owner
  * review: no left list before a loop is chosen, so the control never moves). With no loop the page under it says to
  * choose one; once the URL names a loop — a pick, a deep link, Back/Forward — the workspace fills the width.
+ *
+ * CHG-455 (owner, 31 Dec 2026): the chosen loop's own window end left of the 12h / 24h switch, "Last calculated 31 Dec · 14:15";
+ * nothing without a loop. It is read again every 5 min, like the loop's KPI cards, so amber means the results stopped, not that
+ * the page was left open.
  */
 import React, { useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -19,12 +23,17 @@ import { EmptyState, QueryError, WorkspaceHeader } from './shared';
 import { LoopBand } from './context/LoopBand';
 import { useCpmScope } from './plantScope';
 import LoopSummaryRow from './explorer/summary/LoopSummaryRow';
-import LoopWorkspace, { TABS } from './explorer/LoopWorkspace';
+import LoopWorkspace, { TABS, isNoVerdictYet } from './explorer/LoopWorkspace';
 import type { ExplorerTab } from './explorer/readinessCauses';
-import { useCpmLoops } from '../../hooks/useCpm';
+import { useCpmLoops, useLatestGates } from '../../hooks/useCpm';
 import WindowKindToggle from './explorer/summary/WindowKindToggle';
 import { WINDOW_KINDS, windowKindOf } from './useWindowKind';
 import { registryHref } from './cpaHref';
+import { LastCalculated } from './LastCalculated';
+import { LATE_AFTER_MS, timeMs } from './useResultTime';
+import { useDeadline } from './evidence/useRunClock';
+
+const RESULT_POLL_MS = 5 * 60_000;
 
 export const CpmExplorer: React.FC = () => {
   const [params, setParams] = useSearchParams();
@@ -64,6 +73,11 @@ export const CpmExplorer: React.FC = () => {
   // showed a different loop's data under a URL naming the missing one.
   const missingLoop = !!requestedId && !loop && !isLoading && !isError && loops.length > 0;
 
+  // The same read as the Summary row and the tabs. A loop without a result answers 404: that is "none", not a failure.
+  const latest = useLatestGates(loop?.loopId, windowKind, true, RESULT_POLL_MS);
+  const calculatedAt = latest.data ? timeMs(latest.data.windowEnd) : isNoVerdictYet(latest.error) ? null : undefined;
+  const old = useDeadline(calculatedAt ?? null, LATE_AFTER_MS);
+
   const selectLoop = (loopId: string) =>
     // replace: selecting a loop is in-page selection in a master-detail view,
     // not a page visit — browsing eight loops left eight history entries
@@ -80,7 +94,10 @@ export const CpmExplorer: React.FC = () => {
         title="Loop Explorer"
         // CHG-158 (owner review): no ? on the title
         copy=""
-        actions={<WindowKindToggle value={windowKind} kinds={WINDOW_KINDS} onChange={setWindowKind} />}
+        actions={<>
+          {loop && <LastCalculated at={calculatedAt} late={old} />}
+          <WindowKindToggle value={windowKind} kinds={WINDOW_KINDS} onChange={setWindowKind} />
+        </>}
       />
       {/* CHG-128 / CHG-158: the one loop control, in the same place whether a loop is chosen or not. */}
       <LoopBand card loopId={requestedId ? (loop?.loopId ?? requestedId) : null} onLoop={selectLoop}>

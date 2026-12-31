@@ -92,6 +92,17 @@ describe('KpiRowsTable', () => {
 describe('KpiRowsTable, a last stored result (CHG-226)', () => {
   const windowCell = (i: number) => within(screen.getAllByRole('row')[i + 1]).getAllByRole('cell').find(c => c.dataset.label === 'Window')!;
 
+  // CHG-456: the lists behind "+N detected" read like their card's list
+  it('shows the verdict and the score of a detected loop', () => {
+    const detected = (loopId: string, score: number): FleetKpiRow => ({ ...assessed(loopId, 'DETECTED_OSCILLATION'), outcome: 'SymptomOnly', evidenceScore: score,
+      deciding: { label: 'Evidence score', value: score, threshold: 75, unit: 'score', comparator: '>=', measured: true }, inputs: { periodS: 420 } });
+    show([detected('A', 54), detected('B', 40)], 'oscillating-detected');
+    expect(heads()).toEqual(['Loop', 'Evidence score · below 75', 'Verdict', 'Window', 'Also check', 'Proof']);
+    const row = within(screen.getAllByRole('row')[1]);
+    expect(row.getByText('Oscillation detected · evidence 54')).toBeTruthy();
+    expect(row.getByText('period 420 s')).toBeTruthy();
+  });
+
   it('says "Last stored result" with the time of the result, once in the row, in place of the same window time', () => {
     show([{ ...assessed('A', 'NO_CALL'), lastStored: true, resultAt: '2026-10-10T12:00:00Z', updatingSince: '2026-10-10T13:00:00Z' }], 'assessed');
     const row = screen.getAllByRole('row')[1];
@@ -103,6 +114,12 @@ describe('KpiRowsTable, a last stored result (CHG-226)', () => {
   it('keeps a different window time with its age, and adds the label under them', () => {
     show([{ ...assessed('A', 'NO_CALL'), lastStored: true, resultAt: '2026-10-10T09:15:00Z' }], 'assessed');
     expect(windowCell(0).textContent).toBe('10 Oct · 12:001 min agoLast stored result · 10 Oct · 09:15');
+  });
+
+  it('shows a plain time for a result of the page time, which the page names beside its switch (CHG-455)', () => {
+    render(<MemoryRouter><KpiRowsTable kpi="assessed" pageTime="2026-10-10T12:00:20Z"
+      rows={[{ ...assessed('A', 'NO_CALL'), lastStored: true, resultAt: '2026-10-10T12:00:00Z' }]} /></MemoryRouter>);
+    expect(windowCell(0).textContent).toBe('10 Oct · 12:001 min ago');
   });
 
   it('says nothing when the row is a new result or the fields are absent', () => {

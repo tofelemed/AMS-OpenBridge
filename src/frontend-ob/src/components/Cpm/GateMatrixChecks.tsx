@@ -22,13 +22,13 @@ import { diagnosisLabel } from './vocabulary';
 import { evidenceScore } from './evidenceScore';
 import { hasVerdict } from './metricAvailability';
 import { investigationHref } from './cpaHref';
-import { lastStoredText } from './storedResult';
+import { storedUnlessShown, type ShownTime } from './storedResult';
 import type { PerfLoopType } from './performance/perfLoopTypes';
 import { CountedResult, LoopTypeSub } from './performance/PerfLoopTypeParts';
 
 /** The verdict: the diagnosis pill. An older verdict is named in the band and the dialog, not per row; a stored result is named here. */
-export const ResultCell: React.FC<{ row: CpmHeatmapLoop }> = ({ row }) => {
-  const stored = lastStoredText(row);
+export const ResultCell: React.FC<{ row: CpmHeatmapLoop; pageTime?: ShownTime }> = ({ row, pageTime }) => {
+  const stored = storedUnlessShown(row, pageTime);
   return (
     <>
       <TonePill tone={toneFor(row.diagnosis)}>{diagnosisLabel(row.diagnosis)}</TonePill>
@@ -48,10 +48,12 @@ export interface GateMatrixChecksProps {
   inputFlagsOf?: (loopId: string) => string[];
   /** CHG-377: role / normal-mode line and "Counted on <partner>" (absent: a single loop). */
   loopTypeOf?: (loopId: string) => PerfLoopType | undefined;
+  /** CHG-455: the time the page shows beside its switch. */
+  pageTime?: ShownTime;
 }
 
 export const GateMatrixChecks: React.FC<GateMatrixChecksProps> = ({
-  rows, orderedGateKeys, selectedLoopId, windowKind, onSelectLoop, onOpenLoop, onOpenGate, inputFlagsOf, loopTypeOf,
+  rows, orderedGateKeys, selectedLoopId, windowKind, onSelectLoop, onOpenLoop, onOpenGate, inputFlagsOf, loopTypeOf, pageTime,
 }) => {
   const navigate = useNavigate();
   return (
@@ -85,7 +87,7 @@ export const GateMatrixChecks: React.FC<GateMatrixChecksProps> = ({
                   </button>
                 </th>
                 <td className="cpm-matrix__result" data-label="Result">
-                  {lt?.countedOn ? <CountedResult t={lt} windowKind={windowKind} /> : <ResultCell row={row} />}
+                  {lt?.countedOn ? <CountedResult t={lt} windowKind={windowKind} /> : <ResultCell row={row} pageTime={pageTime} />}
                 </td>
                 <td className="cpm-checks__cell" data-label="Checks behind the result">
                   <div className="cpm-checks__list">

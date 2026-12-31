@@ -7,7 +7,7 @@ import type { FleetKpiKey, FleetKpiRow } from '../../../api/cpm/fleetKpis';
 import { ageText } from '../verdictAge';
 import { diagnosisLabel } from '../vocabulary';
 import { calculationsHref, explorerHref, historicalHref, windowsHref } from '../cpaHref';
-import { reasonLabel } from './fleetKpiView';
+import { cardOf, reasonLabel } from './fleetKpiView';
 
 const NO_FAULT = new Set(['NO_CALL', 'INSUFFICIENT_EVIDENCE']);
 const percent = (v: number) => `${Math.round(v * 1000) / 10} %`;
@@ -93,7 +93,8 @@ export const LIMIT_WORD: Record<string, string> = {
 };
 
 /** The inputs a reviewer checks next for this KPI (never a 0 for a value that was not measured). */
-export function contextText(row: FleetKpiRow, kpi: FleetKpiKey): string {
+export function contextText(row: FleetKpiRow, key: FleetKpiKey): string {
+  const kpi = cardOf(key);   // CHG-456: a detected list is checked on the same inputs as its card
   const i = row.inputs;
   const parts: string[] = [];
   const p = (label: string, v?: number | null) => { if (v != null) parts.push(`${label} ${percent(v)}`); };
@@ -157,12 +158,14 @@ export function proofLinks(row: FleetKpiRow, kpi?: FleetKpiKey): ProofLink[] {
   if (end) links.push({ label: 'Window', href: windowsHref(row.loopId, { profile: row.windowKind, window: end }),
     title: 'The evaluated window in the Window Inspector: data qualification and every gate' });
   if (row.state === 'Assessed' || row.state === 'NotAssessable')
-    links.push({ label: 'Calculations', href: calculationsHref(row.loopId, { kind: row.windowKind, metric: kpi ? KPI_METRIC[kpi] : null }),
+    links.push({ label: 'Calculations', href: calculationsHref(row.loopId, { kind: row.windowKind, metric: kpi ? KPI_METRIC[cardOf(kpi)] : null }),
       title: 'The metric behind this KPI, on the same window, with its formula and history' });
   if (end) links.push({ label: 'Trend', href: historicalHref(row.loopId, { from, to: end }),
     title: 'PV, SP, OP and mode over the evaluated window (Historical)' });
   return links;
 }
+
+const DETECTED_WHY = 'An early sign: not counted on the card until it becomes a finding.';   // CHG-456
 
 /** Why this KPI exists and where its rule comes from (KPI-LOGIC.md section 3.2 / 6). */
 export const KPI_WHY: Partial<Record<FleetKpiKey, string>> = {
@@ -187,4 +190,5 @@ export const KPI_WHY: Partial<Record<FleetKpiKey, string>> = {
   periodic: 'Assessed loops whose current diagnosis is an oscillation or a valve (final-element) family, at detected or any stronger band.',
   capability: 'Valve loops where the valve position is expected but its tag is not mapped: a valve fault there needs an approved test record to be confirmed. A registry fact, so stale loops count too.',
   all: 'Every monitored loop in scope.',
+  'oscillating-detected': DETECTED_WHY, 'valve-detected': DETECTED_WHY, 'effort-detected': DETECTED_WHY,
 };

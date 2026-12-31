@@ -8,7 +8,8 @@
  * CHG-155 (owner review): the loop column holds the tag only; a limit every row shares joins the heading; the verdict column
  * goes for a KPI whose rule fixes it (Stale, Never evaluated); "Also check" goes when no row has anything; times are short.
  * CHG-226: a loop kept at its last stored result says so in its Window cell, "Last stored result · 23 Nov · 10:15"; when the
- * window time is the same minute, the label takes its place, so the time is said once.
+ * window time is the same minute, the label takes its place, so the time is said once. CHG-455: no label on a row of the page's own
+ * time (`pageTime`, "Last calculated …" beside the 12h / 24h switch).
  * CHG-379 (loop types Phase 6B round 2a): a "Cascade" column after Loop, only when a row is a cascade member (KpiPairCell).
  * CHG-387 (round 2b): a "Structure" column after it, only when a row is a ratio / split range / override / feedforward member
  * (KpiStructureCell; the membership from the page's shared structure list).
@@ -22,7 +23,7 @@ import { TonePill, type CpmTone } from '../shared';
 import { fmtWhen } from '../blocks/whenText';
 import { normalModeDetailTip } from '../looptypes/r02Words';
 import { ageText } from '../verdictAge';
-import { lastStoredText, storedAtShownTime } from '../storedResult';
+import { storedAtShownTime, storedUnlessShown, type ShownTime } from '../storedResult';
 import { KpiPairCell, hasPairRows } from './KpiPairCell';
 import { KpiStructureCell, hasTypedRows, type TypedOf } from './KpiStructureCell';
 import { commonLimit, commonMeasure, contextText, decidingNumber, decidingText, decidingValue, proofLinks, verdictText } from './kpiProof';
@@ -56,17 +57,17 @@ const Meter: React.FC<{ d: FleetKpiDeciding }> = ({ d }) => {
  * The window the row was judged on: its time short with its age under it, then the stored-result label when the row is one.
  * The age stays with the time it is the age of; when the label names that same minute it takes the time's place.
  */
-const WindowCell: React.FC<{ r: FleetKpiRow }> = ({ r }) => {
-  const stored = lastStoredText(r);
+const WindowCell: React.FC<{ r: FleetKpiRow; pageTime?: ShownTime }> = ({ r, pageTime }) => {
+  const stored = storedUnlessShown(r, pageTime);
   if (!r.windowEnd && !stored) return <>none yet</>;
-  const time = r.windowEnd && !storedAtShownTime(r, r.windowEnd) ? fmtWhen(r.windowEnd) : null;
+  const time = r.windowEnd && !(stored && storedAtShownTime(r, r.windowEnd)) ? fmtWhen(r.windowEnd) : null;
   const age = r.windowEnd && r.ageSeconds != null && r.deciding.unit !== 'seconds'
     ? <span className="cpm-kpi-table__sub">{ageText(r.ageSeconds * 1000)}</span> : null;
   const label = stored && <span className="cpm-kpi-table__sub">{stored}</span>;
   return time ? <><span className="cpm-kpi-table__when">{time}</span>{age}{label}</> : <>{label}{age}</>;
 };
 
-export const KpiRowsTable: React.FC<{ rows: FleetKpiRow[]; kpi: FleetKpiKey; typedOf?: TypedOf }> = ({ rows, kpi, typedOf }) => {
+export const KpiRowsTable: React.FC<{ rows: FleetKpiRow[]; kpi: FleetKpiKey; typedOf?: TypedOf; pageTime?: ShownTime }> = ({ rows, kpi, typedOf, pageTime }) => {
   const measure = commonMeasure(rows);
   const limit = measure ? commonLimit(rows) : null;
   const measuredHead = measure ? (limit ? `${measure} · ${limit}` : measure) : 'Measured';
@@ -105,7 +106,7 @@ export const KpiRowsTable: React.FC<{ rows: FleetKpiRow[]; kpi: FleetKpiKey; typ
               </td>
             )}
             {showVerdict && <td data-label="Verdict"><TonePill tone={verdictTone(r)}>{verdictText(r)}</TonePill></td>}
-            <td data-label="Window"><WindowCell r={r} /></td>
+            <td data-label="Window"><WindowCell r={r} pageTime={pageTime} /></td>
             {showContext && <td data-label="Also check" className="cpm-kpi-table__context">{context[i] || '—'}</td>}
             <td data-label="Proof">
               <span className="cpm-kpi-table__links">

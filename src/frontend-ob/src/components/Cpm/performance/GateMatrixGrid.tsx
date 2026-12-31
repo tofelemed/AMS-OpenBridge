@@ -18,7 +18,7 @@ import type { CpmHeatmapLoop } from '../../../api/cpmApi';
 import { gateMark, gateName } from '../gateStatus';
 import { diagnosisLabel } from '../vocabulary';
 import { investigationHref } from '../cpaHref';
-import { lastStoredText } from '../storedResult';
+import { storedUnlessShown, type ShownTime } from '../storedResult';
 import type { PerfLoopType } from './perfLoopTypes';
 import { CountedResult, LoopTypeSub } from './PerfLoopTypeParts';
 
@@ -41,9 +41,11 @@ export const GateMatrixGrid: React.FC<{
   inputFlagsOf?: (loopId: string) => string[];
   /** CHG-377: role / normal-mode line and "Counted on <partner>" (absent: a single loop). */
   loopTypeOf?: (loopId: string) => PerfLoopType | undefined;
+  /** CHG-455: the time the page shows beside its switch. */
+  pageTime?: ShownTime;
 }> = ({
   rows, start, total, orderedGateKeys, tierGroups, selectedLoopId, windowKind, resetKey,
-  onSelectLoop, onOpenLoop, onOpenGate, inputFlagsOf, loopTypeOf,
+  onSelectLoop, onOpenLoop, onOpenGate, inputFlagsOf, loopTypeOf, pageTime,
 }) => {
   const navigate = useNavigate();
   const gridRef = React.useRef<HTMLTableElement>(null);
@@ -97,7 +99,7 @@ export const GateMatrixGrid: React.FC<{
         <tbody onKeyDown={onKeyDown}>
           {rows.map((row, r) => {
             const selected = selectedLoopId?.toLowerCase() === row.loopId.toLowerCase();
-            const stored = lastStoredText(row);
+            const stored = storedUnlessShown(row, pageTime);
             const lt = loopTypeOf?.(row.loopId);
             return (
               <tr key={row.loopId} aria-rowindex={start + r + 3} aria-selected={selected}

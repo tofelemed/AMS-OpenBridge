@@ -88,6 +88,62 @@ public sealed class EventFrameLifecycleTests
         t.Frame.QualifiedSupportMs.Should().Be(2 * Day);
     }
 
+    // ── CHG-456: the window count of the review list ("12 windows"), on 12 h windows reported every 15 minutes ──
+    private static GateVerdict Sliding(string diagnosis, DateTime end) => Verdict(diagnosis, 0.8, end.AddHours(-12), end);
+
+    /// <summary>One result every 15 minutes for the hours (from, to] after T0, through the lifecycle.</summary>
+    private static FrameState Run(FrameState frame, string diagnosis, double from, double to)
+    {
+        for (var h = from + 0.25; h <= to; h += 0.25) frame = EventFrameLifecycle.Apply(frame, Sliding(diagnosis, T0.AddHours(h))).Frame!;
+        return frame;
+    }
+
+    private static FrameState Opened() => EventFrameLifecycle.Apply(null, Sliding("SUSPECTED_OSCILLATION", T0)).Frame!;
+
+    [Fact]
+    public void Sliding_windows_raise_the_count_once_per_disjoint_window()
+    {
+        var frame = Run(Opened(), "SUSPECTED_OSCILLATION", 0, 11.75);
+        frame.WindowCount.Should().Be(1, "every window so far overlaps the first one");
+        frame = Run(frame, "SUSPECTED_OSCILLATION", 11.75, 12);
+        frame.WindowCount.Should().Be(2, "the window that starts where the first one ended is a second one");
+        frame = Run(frame, "SUSPECTED_OSCILLATION", 12, 36);
+        frame.WindowCount.Should().Be(4, "one more every 12 h");
+        frame.QualifiedSupportMs.Should().Be(48L * 3600 * 1000, "the support union is counted as before");
+    }
+
+    [Fact]
+    public void Windows_that_could_not_be_judged_never_count_and_the_next_finding_counts_from_the_last_counted_window()
+    {
+        var frame = Run(Opened(), "SUSPECTED_OSCILLATION", 0, 2);
+        frame = Run(frame, "INSUFFICIENT_DATA", 2, 20);
+        frame.WindowCount.Should().Be(1);
+        frame = Run(frame, "SUSPECTED_OSCILLATION", 20, 20.25);
+        frame.WindowCount.Should().Be(2, "it starts 8.25 h after the first window ended");
+        Run(frame, "SUSPECTED_OSCILLATION", 20.25, 32).WindowCount.Should().Be(2);
+        Run(frame, "SUSPECTED_OSCILLATION", 20.25, 32.25).WindowCount.Should().Be(3, "12 h after the window counted last");
+    }
+
+    [Fact]
+    public void An_episode_stored_without_the_last_counted_window_counts_on_from_now_without_a_jump()
+    {
+        var old = OpenFrame(windowCount: 1);                                   // support until T0 + 24 h, no counted window known
+        old.CountedUntil.Should().BeNull();
+        var frame = EventFrameLifecycle.Apply(old, Sliding("SUSPECTED_OSCILLATION", T0.AddHours(24.25))).Frame!;
+        (frame.WindowCount, frame.CountedUntil).Should().Be((1, (DateTime?)T0.AddHours(24)));
+        Run(frame, "SUSPECTED_OSCILLATION", 24.25, 36).WindowCount.Should().Be(2);
+    }
+
+    [Fact]
+    public void A_window_delivered_again_or_late_counts_nothing()
+    {
+        var frame = Run(Opened(), "SUSPECTED_OSCILLATION", 0, 12);
+        var again = EventFrameLifecycle.Apply(frame, Sliding("SUSPECTED_OSCILLATION", T0.AddHours(12))).Frame!;
+        (again.WindowCount, again.CountedUntil).Should().Be((2, (DateTime?)T0.AddHours(12)));
+        var late = EventFrameLifecycle.Apply(frame, Sliding("SUSPECTED_OSCILLATION", T0.AddHours(3))).Frame!;
+        (late.WindowCount, late.CountedUntil).Should().Be((2, (DateTime?)T0.AddHours(12)));
+    }
+
     [Fact]
     public void Peak_only_ratchets_upward_while_last_tracks_the_newest_result()
     {

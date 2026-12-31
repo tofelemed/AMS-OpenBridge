@@ -62,7 +62,7 @@ public static class BackfillEpisodeSql
                f.severity, f.window_count, f.availability_state, f.condition_state, f.qualified_support_ms, f.support_until,
                f.result_revision, f.close_reason, f.candidate_family, f.candidate_windows,
                f.calculation_version, f.dynamics_profile_version,
-               f.structure_id, f.pair_cause, f.cause_loop_id, f.affected_loop_ids, f.partner_loop_id, f.linked_loop_id,
+               f.structure_id, f.pair_cause, f.cause_loop_id, f.affected_loop_ids, f.partner_loop_id, f.linked_loop_id, f.counted_until,
                {HasUserActions} AS has_actions,
                GREATEST(f.acked_at, f.shelved_at,
                         (SELECT max(a.at) FROM analytics.cplm_event_actions a WHERE a.event_id = f.id),
@@ -97,7 +97,8 @@ public static class BackfillEpisodeSql
             calculation_version = COALESCE(@calcVersion, calculation_version),
             dynamics_profile_version = COALESCE(@profileVersion, dynamics_profile_version), updated_at = NOW(),
             structure_id = @structureId, pair_cause = @pairCause, cause_loop_id = @causeLoopId,
-            affected_loop_ids = @affectedLoopIds, partner_loop_id = @partnerLoopId, linked_loop_id = @linkedLoopId
+            affected_loop_ids = @affectedLoopIds, partner_loop_id = @partnerLoopId, linked_loop_id = @linkedLoopId,
+            counted_until = @countedUntil
         WHERE id = @id AND loop_id = @loopId AND window_kind = @windowKind AND family = @family
         """;
 
@@ -144,17 +145,19 @@ public static class BackfillEpisodeSql
             (loop_id, window_kind, family, opened_at, closed_at, peak_diagnosis, peak_confidence, last_diagnosis, last_confidence,
              severity, window_count, availability_state, condition_state, qualified_support_ms, support_until, result_revision,
              close_reason, candidate_family, candidate_windows, calculation_version, dynamics_profile_version,
-             structure_id, pair_cause, cause_loop_id, affected_loop_ids, partner_loop_id, linked_loop_id)
+             structure_id, pair_cause, cause_loop_id, affected_loop_ids, partner_loop_id, linked_loop_id, counted_until)
         VALUES
             (@loopId, @windowKind, @family, @openedAt, @closedAt, @peak, @peakConfidence, @last, @lastConfidence,
              @severity, @windowCount, @availability, @condition, @supportMs, @supportUntil, @revision,
              @closeReason, @candidateFamily, @candidateWindows, @calcVersion, @profileVersion,
-             @structureId, @pairCause, @causeLoopId, @affectedLoopIds, @partnerLoopId, @linkedLoopId)
+             @structureId, @pairCause, @causeLoopId, @affectedLoopIds, @partnerLoopId, @linkedLoopId, @countedUntil)
         RETURNING id
         """;
 
-    /// <summary>CHG-343: the cascade object travels without its state timeline (the pair stamp never reads it).</summary>
+    /// <summary>CHG-343: the cascade object travels without its state timeline (the pair stamp never reads it). CHG-458: "-" binds
+    /// before "->", so without the parentheses PostgreSQL refused the query (42725) and no episode was rebuilt after a backfill;
+    /// the CASE is for a cascade that is JSON null.</summary>
     private static string VerdictProjection() =>
         string.Join(", ", CplmEventFrameService.VerdictKeys.Select(k =>
-            k == "cascade" ? $"'{k}', payload->'{k}' - 'state_segments'" : $"'{k}', payload->'{k}'"));
+            k == "cascade" ? $"'{k}', CASE WHEN jsonb_typeof(payload->'{k}') = 'object' THEN (payload->'{k}') - 'state_segments' END" : $"'{k}', payload->'{k}'"));
 }

@@ -1,29 +1,31 @@
 // @vitest-environment jsdom
-// CHG-170 (owner answer 2): Performance's stale line ("Stale · Newest fused window emitted … ago · Pipeline Health ↗") reads the
-// same field as Pipeline Health's Last fused verdict tile - GET fleet/kpis newestResultAt, Stale once older than
-// basis.freshSeconds (the Overview's rule) - so the two pages agree. A cplm-api without the field keeps the heatmap's 3 h read.
+// CHG-455 (owner, 31 Dec 2026): Performance says when its figures were calculated once they are old, first in the header, like the Overview.
+// It replaces the line "Stale · Newest fused window emitted … ago" (CHG-170); the way to Pipeline Health stays while the result is old.
 import React from 'react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { setActiveZone } from '../../cpa/activeZone';
 
-const state = vi.hoisted(() => ({ kpis: undefined as unknown, heatmapEnd: null as string | null }));
+const state = vi.hoisted(() => ({ kpis: undefined as unknown, access: true, tiles: undefined as undefined | { past?: boolean }, heatmapFailed: false }));
+vi.mock('../../cpa/siteTime', async orig => ({ ...(await orig<typeof import('../../cpa/siteTime')>()), siteZone: () => 'UTC' }));
 vi.mock('@oicl/openbridge-webcomponents-react/components/button/button', () => ({
   ObcButton: ({ children, onClick }: { children?: React.ReactNode; onClick?: () => void }) => <button onClick={onClick}>{children}</button>,
 }));
-vi.mock('./performance/PerformanceKpis', () => ({ default: () => null, PerformanceKpis: () => null }));
+vi.mock('./performance/PerformanceKpis', () => {
+  const Tiles = (p: { past?: boolean }) => { state.tiles = p; return null; };
+  return { default: Tiles, PerformanceKpis: Tiles };
+});
 vi.mock('./performance/HowToReadDialog', () => ({ default: () => null }));
 vi.mock('./plantScope', () => ({ useCpmScope: () => ({ params: {} }) }));
-vi.mock('./access', () => ({ usePipelineAccess: () => true }));
+vi.mock('./access', () => ({ usePipelineAccess: () => state.access }));
 vi.mock('./kpi/useFleetKpis', () => ({ useFleetKpis: () => ({ data: state.kpis, isError: false }) }));
 vi.mock('../../hooks/useCpm', () => ({
   useCpmLoops: () => ({ data: { loops: [] } }),
   useCpmResolutions: () => ({ data: { fusion: { firesOn: ['12h', '24h'] }, windows: [] } }),
   useFleetSummary: () => ({ data: { loops: { total: 1, monitored: 1 } } }),
   useFleetHeatmap: () => ({
-    data: { loops: [{ loopId: 'FIC10301', displayName: 'Feed flow', loopType: 'flow', windowEnd: state.heatmapEnd, diagnosis: 'NO_CALL', confidence: 0.4, gates: { G0: 'PASS' } }], gateKeys: ['G0'], total: 1 },
-    isLoading: false, isError: false,
+    data: { loops: [{ loopId: 'FIC10301', displayName: 'Feed flow', loopType: 'flow', windowEnd: null, diagnosis: 'NO_CALL', confidence: 0.4, gates: { G0: 'PASS' } }], gateKeys: ['G0'], total: 1 },
+    isLoading: false, isError: state.heatmapFailed, error: state.heatmapFailed ? new Error('Failed to fetch') : null, refetch: vi.fn(),
   }),
   useFleetRankings: () => ({ data: undefined }),
   useCpmLoop: () => ({ data: undefined }),
@@ -31,48 +33,55 @@ vi.mock('../../hooks/useCpm', () => ({
 }));
 // CHG-377: the role filter reads the one shared structure list (none here: every loop is a single loop)
 vi.mock('../../hooks/useLoopTypes', () => ({ useStructures: () => ({ data: [] }) }));
-beforeAll(() => setActiveZone('UTC'));
-afterEach(cleanup);
 
 import CpmPerformance from './CpmPerformance';
 
-const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const H = 3_600_000;
-const kpis = (newestResultAt?: string | null) => ({ basis: { freshSeconds: 3600, windowKind: '12h' }, ...(newestResultAt !== undefined ? { newestResultAt } : {}) });
+const ago = (h: number) => new Date(Date.now() - h * H).toISOString();
 const page = () => render(<MemoryRouter initialEntries={['/cpm/performance']}><CpmPerformance /></MemoryRouter>);
-const line = () => screen.queryByRole('status');
+const text = () => document.querySelector('.cpm-lastcalc');
+const give = (over: object) => { state.kpis = { basis: { freshSeconds: 3600, windowKind: '12h' }, ...over }; };
+afterEach(() => { cleanup(); state.kpis = undefined; state.access = true; state.heatmapFailed = false; });
 
-describe('Performance stale line (CHG-170)', () => {
-  it('reads the fleet KPI newest result, whatever the heatmap shows', () => {
-    state.kpis = kpis(ago(96.3 * H));
-    state.heatmapEnd = ago(0.5 * H);
+describe('Performance, last calculated (CHG-455)', () => {
+  it('names the picture time first in the header once it is old, and no stale line', () => {
+    give({ pictureAt: '2026-12-30T14:15:00Z', lastPicture: true, newestResultAt: ago(0.1) });
     page();
-    expect(line()?.textContent).toMatch(/^Stale · Newest fused window emitted 96\.3 h ago \(/);
+    expect(text()!.textContent).toBe('Last calculated 30 Dec · 14:15');
+    expect(document.querySelector('.cpm-workspace-header__actions')!.firstElementChild).toBe(text());
+    expect(document.body.textContent).not.toMatch(/Stale ·|emitted|Newest fused/);
+  });
+
+  it('keeps the way to Pipeline Health while the result is old, for users who can open it', () => {
+    give({ pictureAt: ago(1.5), lastPicture: false });
+    page();
     expect(screen.getByRole('button', { name: 'Pipeline Health ↗' })).toBeTruthy();
-  });
-
-  it('calls a result older than 60 min stale (the Overview rule, no longer 3 h)', () => {
-    state.kpis = kpis(ago(1.5 * H));
-    state.heatmapEnd = ago(1.5 * H);
-    page();
-    expect(line()?.textContent).toMatch(/emitted 1\.5 h ago/);
-  });
-
-  it('shows no line while the newest result is fresh, even when the heatmap is old', () => {
-    state.kpis = kpis(ago(0.5 * H));
-    state.heatmapEnd = ago(5 * H);
-    page();
-    expect(line()).toBeNull();
-  });
-
-  it('keeps the heatmap 3 h read on a cplm-api without the field', () => {
-    state.kpis = kpis(undefined);
-    state.heatmapEnd = ago(2 * H);
-    page();
-    expect(line()).toBeNull();
     cleanup();
-    state.heatmapEnd = ago(5 * H);
+    state.access = false;
     page();
-    expect(line()?.textContent).toMatch(/emitted 5\.0 h ago/);
+    expect(screen.queryByRole('button', { name: 'Pipeline Health ↗' })).toBeNull();
+    cleanup();
+    state.access = true;
+    give({ pictureAt: ago(0.3), lastPicture: false });
+    page();
+    expect(screen.queryByRole('button', { name: 'Pipeline Health ↗' })).toBeNull();
+    expect(text()).toBeNull();
+  });
+
+  it('drops the tile colours once the result is older than its window', () => {
+    give({ pictureAt: ago(3), lastPicture: true });
+    page();
+    expect(state.tiles!.past).toBe(false);
+    cleanup();
+    give({ pictureAt: ago(13), lastPicture: true });
+    page();
+    expect(state.tiles!.past).toBe(true);
+  });
+
+  it('keeps the gate table when a refresh fails, with no error panel above it', () => {
+    state.heatmapFailed = true;
+    page();
+    expect(screen.queryByText('Gate matrix unavailable')).toBeNull();
+    expect(document.querySelector('.cpm-matrix-toolbar')).toBeTruthy();
   });
 });

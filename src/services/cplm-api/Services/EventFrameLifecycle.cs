@@ -35,7 +35,7 @@ public sealed record FrameState(
     string ConditionState,
     /// <summary>Union of the qualified support the episode rests on, in ms (overlaps counted once).</summary>
     long QualifiedSupportMs,
-    /// <summary>End of the support covered so far; a window starting at or after it is a new, disjoint window.</summary>
+    /// <summary>End of the support covered so far.</summary>
     DateTime? SupportUntil,
     int ResultRevision,
     string? CloseReason = null,
@@ -47,7 +47,10 @@ public sealed record FrameState(
     PairStamp? Pair = null,
     /// <summary>CHG-422 (R02 16): the loop the finding moved to (cascade.counted_on_loop_id) while this episode stays open;
     /// null when it did not move.</summary>
-    string? LinkedLoopId = null);
+    string? LinkedLoopId = null,
+    /// <summary>CHG-456: end of the window counted last in WindowCount; the next one counted starts at or after it. Null on an
+    /// episode stored before the column: it counts on from SupportUntil.</summary>
+    DateTime? CountedUntil = null);
 
 /// <summary>What the lifecycle needs from one fused verdict.</summary>
 public sealed record GateVerdict(
@@ -88,8 +91,10 @@ public sealed record Transition(TransitionKind Kind, FrameState? Frame, string R
 /// (EXCLUDED_*, INSUFFICIENT_DATA) marks the frame UNOBSERVABLE and leaves the condition OPEN —
 /// a loop whose data went bad has not recovered. Only an evaluable, fault-free result resting
 /// on at least <see cref="GateVerdict.RecoverySupportS"/> of qualified support closes it.
-/// Overlapping windows add only their non-overlapping support and do not bump the window
-/// count, so a sliding window reported every 15 minutes cannot inflate persistence.
+/// Overlapping windows add only their non-overlapping support, and the window count rises only with a
+/// window that starts at or after the end of the one counted last, so a sliding window reported every
+/// 15 minutes cannot inflate persistence (CHG-456: it was compared with the support covered so far, which
+/// moves with every result, so the count of a running episode stayed 1).
 /// </summary>
 public static class EventFrameLifecycle
 {
@@ -142,6 +147,12 @@ public static class EventFrameLifecycle
         }
         return null;
     }
+
+    /// <summary>CHG-457: the engine did not judge this family because the valve stood at its limit for most of the window
+    /// (family_disqualifiers "oscillation:AT_LIMIT") - no finding, but no proof of a recovery either.</summary>
+    private static bool AtLimit(string family, IReadOnlyList<string>? disqualifiers) =>
+        disqualifiers is not null && DisqualifierKeys.TryGetValue(family, out var keys)
+        && keys.Any(k => disqualifiers.Contains(k + ":AT_LIMIT"));
 
     /// <summary>CHG-422 (T44): whether the window moved the command enough to show a valve recovery (null travel = no).</summary>
     public static bool Excited(GateVerdict v) => v.OpTravel is { } t && t >= ValveRecoveryMinTravelPp;
@@ -233,15 +244,17 @@ public static class EventFrameLifecycle
                         ResultRevision = v.ResultRevision,
                     }, "CLEAR_INSUFFICIENT_SUPPORT");
                 }
-                // CHG-422 (R02 16, T44): a valve shows it recovered only while the command moves; no movement keeps it open
-                if (IsValve(open.Family) && !Excited(v))
+                // CHG-422 (R02 16, T44): a valve shows it recovered only while the command moves; no movement keeps it open.
+                // CHG-457: the same for an oscillation or effort episode while the valve stands at its limit
+                var atLimit = AtLimit(open.Family, v.Disqualifiers);
+                if (atLimit || (IsValve(open.Family) && !Excited(v)))
                     return new Transition(TransitionKind.Observe, open with
                     {
                         AvailabilityState = "OBSERVED",
                         LastDiagnosis = v.Diagnosis,
                         LastConfidence = v.Confidence,
                         ResultRevision = v.ResultRevision,
-                    }, "CLEAR_NO_EXCITATION");
+                    }, atLimit ? "CLEAR_AT_LIMIT" : "CLEAR_NO_EXCITATION");
                 return new Transition(TransitionKind.Close, Close(open, v, "RECOVERED"), "RECOVERED");
             }
 
@@ -277,7 +290,8 @@ public static class EventFrameLifecycle
 
     private static FrameState Open(string family, GateVerdict v) => new(
         family, v.WindowEnd, null, v.Diagnosis!, v.Confidence, v.Diagnosis, v.Confidence, v.Severity, 1,
-        "OBSERVED", "OPEN", Math.Max(0, v.QualifiedSupportMs), v.WindowEnd, v.ResultRevision, Pair: v.Pair);
+        "OBSERVED", "OPEN", Math.Max(0, v.QualifiedSupportMs), v.WindowEnd, v.ResultRevision, Pair: v.Pair,
+        CountedUntil: v.WindowEnd);
 
     private static FrameState Close(FrameState open, GateVerdict v, string reason) => open with
     {
@@ -302,7 +316,8 @@ public static class EventFrameLifecycle
         double spanMs = Math.Max(1, (v.WindowEnd - v.WindowStart).TotalMilliseconds);
         double fraction = Math.Min(1.0, Math.Max(0.0, v.QualifiedSupportMs / spanMs));
         added = (long)Math.Round(added * fraction);
-        bool disjoint = open.SupportUntil is null || v.WindowStart >= open.SupportUntil;
+        var counted = open.CountedUntil ?? open.SupportUntil;   // an episode stored before CHG-456 counts on from now
+        bool disjoint = counted is null || v.WindowStart >= counted;
         bool peakUp = peakEligible && v.Confidence > open.PeakConfidence;   // a candidate family's verdict never becomes this episode's peak
         return open with
         {
@@ -312,6 +327,7 @@ public static class EventFrameLifecycle
             LastConfidence = v.Confidence,
             Severity = v.Severity ?? open.Severity,
             WindowCount = open.WindowCount + (disjoint ? 1 : 0),
+            CountedUntil = disjoint ? v.WindowEnd : counted,
             AvailabilityState = "OBSERVED",
             ConditionState = "OPEN",
             QualifiedSupportMs = open.QualifiedSupportMs + added,

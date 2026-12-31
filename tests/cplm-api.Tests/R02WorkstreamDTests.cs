@@ -50,6 +50,22 @@ public sealed class R02WorkstreamDTests
             .Should().Be(TransitionKind.Close, "only a valve recovery needs movement");
     }
 
+    /// <summary>CHG-457: at its limit the engine does not judge oscillation or effort, so the window is no recovery either.</summary>
+    [Fact]
+    public void A_valve_at_its_limit_does_not_close_an_oscillation_or_effort_episode()
+    {
+        var atLimit = new[] { "oscillation:AT_LIMIT", "effort:AT_LIMIT", "oscillation:FAMILY_DISQUALIFIED" };
+        foreach (var family in new[] { "OSCILLATION", "EXCESSIVE_EFFORT" })
+        {
+            var t = EventFrameLifecycle.Apply(Open(family), V("INSUFFICIENT_EVIDENCE", 24, disq: atLimit));
+            (t.Kind, t.Reason, t.Frame!.ClosedAt).Should().Be((TransitionKind.Observe, "CLEAR_AT_LIMIT", (DateTime?)null), family);
+            EventFrameLifecycle.Apply(Open(family), V("INSUFFICIENT_EVIDENCE", 24, disq: new[] { "oscillation:FAMILY_DISQUALIFIED" })).Kind
+                .Should().Be(TransitionKind.Close, family);
+        }
+        EventFrameLifecycle.Apply(Open(), V("INSUFFICIENT_EVIDENCE", 24, disq: atLimit.Append("stiction:AT_LIMIT").ToArray())).Reason
+            .Should().Be("CLEAR_AT_LIMIT", "a sticking valve is read from its oscillation: not judged at the limit either");
+    }
+
     [Fact]
     public void T41_a_genuine_recovery_closes_once_and_a_repeated_clear_window_changes_nothing()
     {

@@ -16,6 +16,17 @@ describe('KPI trend series (Phase 5)', () => {
   it('a day with nothing to judge is no data, not 0 %', () => {
     expect(kpiSeries(T, 'oscillating').map(d => d.pct)).toEqual([null, 33.3, 16.7]);
   });
+  // CHG-455: "Performing acceptably" is a share of the monitored loops, so a day without results drew a false 0 % bar
+  it('a day when no loop was assessed is no data for every KPI judged on assessed loops, not for the coverage KPIs', () => {
+    const day = (assessed: number) => ({ asOf: '2026-12-30T12:00:00Z', monitored: 10, assessed, kpis: [
+      { key: 'acceptable', count: 0, denominator: 10 }, { key: 'stale', count: 10, denominator: 10 }, { key: 'not-assessable', count: 0, denominator: 10 },
+      { key: 'manual-mode', count: 4, denominator: 4 }] });
+    const trend = { ...T, points: [day(0), day(6)] } as FleetKpiTrend;
+    expect(kpiSeries(trend, 'acceptable').map(d => d.pct)).toEqual([null, 0]);
+    expect(kpiSeries(trend, 'stale').map(d => d.pct)).toEqual([100, 100]);
+    expect(kpiSeries(trend, 'not-assessable').map(d => d.pct)).toEqual([0, 0]);
+    expect(kpiSeries(trend, 'manual-mode').map(d => d.pct)).toEqual([100, 100]);
+  });
   it('keeps each day\'s count and denominator for the tooltip and the "matches that day" check', () => {
     expect(kpiSeries(T, 'oscillating')[1]).toMatchObject({ asOf: '2026-10-09T12:00:00Z', count: 2, denominator: 6 });
   });

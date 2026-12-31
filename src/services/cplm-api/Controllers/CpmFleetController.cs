@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 using Traverse.CplmApi.Data;
+using Traverse.CplmApi.Services.Kpi;
 
 namespace Traverse.CplmApi.Controllers;
 
@@ -33,6 +34,8 @@ public sealed class CpmFleetController : ControllerBase
     private readonly NpgsqlDataSource _dataSource;
     private readonly FleetReadCache _cache;
     private readonly TimeSpan _ttl;
+    private readonly KpiThresholds _t;
+    private readonly FleetKpiReader _kpis;
 
     public CpmFleetController(
         [FromKeyedServices("cplm")] NpgsqlDataSource dataSource, FleetReadCache cache, IConfiguration config)
@@ -40,6 +43,8 @@ public sealed class CpmFleetController : ControllerBase
         _dataSource = dataSource;
         _cache = cache;
         _ttl = TimeSpan.FromSeconds(config.GetValue("Cpm:FleetCacheSeconds", 15));
+        _t = FleetKpiSnapshot.Thresholds(config);
+        _kpis = new FleetKpiReader(dataSource, cache, _ttl);
     }
 
     /// <summary>
@@ -175,18 +180,23 @@ public sealed class CpmFleetController : ControllerBase
                 allowed = new[] { "confidence", "error", "mae", "effort", "priority" }
             });
 
-        return await CachedAsync($"rankings|{site}|{area}|{unit}|{windowKind}|{rankExpr}|{limit}|{health}", async token =>
+        var isPriority = rankExpr == PriorityOrder;
+        // CHG-455: the review list belongs to the picture the KPI cards show (the same rule, scope and cached read)
+        var picture = isPriority && KpiThresholds.Windows.Contains(windowKind)
+            ? (await _kpis.ViewAsync(_t with { WindowKind = windowKind }, site, area, unit, ct)).View.Picture : default;
+        var asOf = picture.LastPicture ? picture.PictureAt : null;
+
+        return await CachedAsync($"rankings|{site}|{area}|{unit}|{windowKind}|{rankExpr}|{limit}|{health}|{asOf:O}", async token =>
         {
             await using var conn = await _dataSource.OpenConnectionAsync(token);
 
-            var isPriority = rankExpr == PriorityOrder;
-            var staleSeconds = FleetLatestSql.StaleAfterSeconds(windowKind);
+            // CHG-456: a finding stays in the review list for as long as the KPI cards count it (one setting, 60 minutes)
+            var staleSeconds = isPriority ? _t.FreshSeconds : FleetLatestSql.StaleAfterSeconds(windowKind);
+            var args = new { site, area, unit, windowKind, limit, staleSeconds, asOf };
             var rows = await conn.QueryAsync(
-                isPriority ? FleetPrioritySql.Queue(healthWhere) : FleetLatestSql.Rankings(rankExpr, healthWhere),
-                new { site, area, unit, windowKind, limit, staleSeconds });
+                isPriority ? FleetPrioritySql.Queue(healthWhere, asOf is not null) : FleetLatestSql.Rankings(rankExpr, healthWhere), args);
             int? shelvedCount = isPriority
-                ? await conn.ExecuteScalarAsync<int>(FleetPrioritySql.ShelvedCount(healthWhere),
-                    new { site, area, unit, windowKind, staleSeconds })
+                ? await conn.ExecuteScalarAsync<int>(FleetPrioritySql.ShelvedCount(healthWhere, asOf is not null), args)
                 : null;
 
             var ranked = rows.Select((r, i) => new
@@ -233,7 +243,9 @@ public sealed class CpmFleetController : ControllerBase
 
             // orderBy echoes back: with a LIMIT, the ordering determines WHICH loops
             // are in the response, so a caller must be able to tell what it got.
-            return (object)new { site, area, unit, windowKind, orderBy, health, count = ranked.Count, shelvedCount, loops = ranked };
+            if (!isPriority) return (object)new { site, area, unit, windowKind, orderBy, health, count = ranked.Count, shelvedCount, loops = ranked };
+            return new { site, area, unit, windowKind, orderBy, health, count = ranked.Count, shelvedCount,
+                pictureAt = picture.PictureAt, lastPicture = picture.LastPicture, loops = ranked };
         }, ct);
     }
 

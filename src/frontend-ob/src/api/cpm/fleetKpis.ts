@@ -15,6 +15,8 @@ export type FleetKpiKey =
   // CHG-376 (loop types Phase 6B round 2a, cplm-api Phase 4 CHG-341 / CHG-342): present only when the scope has a measured
   // cascade / a loop counted on its partner
   | 'cascade-open' | 'counted-on-partner'
+  // CHG-456: the loops behind "+N detected" on three cards
+  | 'oscillating-detected' | 'valve-detected' | 'effort-detected'
   | FleetKpiBarKey;
 
 /** CHG-127: the Overview bar's states. Each loop is in exactly one, and each lists exactly its count. */
@@ -50,6 +52,9 @@ export interface FleetKpiFigure {
   denominator: number;
   denominatorLabel: string;
   rule: string;
+  /** CHG-456: loops with a weaker sign of the same problem, not in `count`; on oscillating, valve and effort only (absent on an
+   *  older cplm-api). Each lists as `<key>-detected`. */
+  detected?: number;
 }
 
 export interface FleetKpis {
@@ -59,6 +64,11 @@ export interface FleetKpis {
   /** CHG-170: the newest result of the window kind across the scope (null: none yet); Stale once older than basis.freshSeconds.
    *  Absent on a cplm-api before CHG-170. Read through verdictFreshness, the one rule of Overview, Performance and Pipeline Health. */
   newestResultAt?: string | null;
+  /** CHG-455: the window end the performance figures stand for: the newest complete result, or after a stop the last complete
+   *  picture (`lastPicture`). null = no result of this window kind; absent on a cplm-api before CHG-455. The figures
+   *  not-assessable / stale / never-evaluated, `states`, `notAssessableByReason` and `newestResultAt` are always as of now. */
+  pictureAt?: string | null;
+  lastPicture?: boolean;
   states: { assessed: number; notAssessable: number; stale: number; neverEvaluated: number };
   notAssessableByReason: Array<{ reason: string; count: number }>;
   assessed: {
@@ -71,8 +81,6 @@ export interface FleetKpis {
   segments?: FleetKpiFigure[];
   /** CHG-093 (SME review 2 #10/#11): the Performance headline over every assessed loop in scope; absent on an older cplm-api. */
   performance?: FleetPerformance;
-  /** The same classification as it stood 24 h earlier (the change shown on each card); absent on an older cplm-api. */
-  previous?: { asOf: string; monitored: number; kpis: Array<{ key: FleetKpiKey; count: number; denominator: number }> };
 }
 
 /** CHG-093: fleet performance figures with their basis — every assessed loop, the exclusions counted, error as % of PV span. */
@@ -165,6 +173,9 @@ export interface FleetKpiLoops {
   basis: FleetKpiBasis;
   computedAt: string;
   figure?: FleetKpiFigure | null;
+  /** CHG-455: the picture this list comes from, as in FleetKpis; absent on an older cplm-api. A row's `ageSeconds` is its true age. */
+  pictureAt?: string | null;
+  lastPicture?: boolean;
   /** Every loop behind the KPI in this scope (= the tile's count); `matched` after the search. */
   total: number;
   matched: number;

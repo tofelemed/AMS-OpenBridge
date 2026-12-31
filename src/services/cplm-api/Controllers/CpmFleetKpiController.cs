@@ -6,6 +6,9 @@
 // CHG-102 Phase 6: ended plant days (PlantClock: Cpm:PlantTimeZone, local | UTC | IR) are read from analytics.cplm_kpi_daily
 // (FleetKpiDaily, 3 years) - the trend's past points and loops?asOf=<day end> - so the history outlives the 14-day gate
 // results; today stays the live snapshot.
+// CHG-455: when data stops, the performance figures, their lists and today's trend point come from the last complete picture
+// (FleetKpiPicture; `lastPicture`, `pictureAt`); not-assessable / stale / never-evaluated and `states` stay as of now. The
+// classification of 24 h earlier (`previous`) went: no screen has shown it since CHG-155.
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Npgsql;
@@ -21,7 +24,7 @@ public sealed class CpmFleetKpiController : ControllerBase
 {
     private readonly NpgsqlDataSource _db;
     private readonly FleetReadCache _cache;
-    private readonly TimeSpan _ttl;
+    private readonly FleetKpiReader _reader;
     private readonly KpiThresholds _t;
     private readonly PlantClock _clock;
 
@@ -31,7 +34,7 @@ public sealed class CpmFleetKpiController : ControllerBase
         _db = db;
         _cache = cache;
         _clock = clock;
-        _ttl = TimeSpan.FromSeconds(config.GetValue("Cpm:FleetCacheSeconds", 15));
+        _reader = new FleetKpiReader(db, cache, TimeSpan.FromSeconds(config.GetValue("Cpm:FleetCacheSeconds", 15)));
         _t = FleetKpiSnapshot.Thresholds(config);   // the daily job reads the same Cpm:Kpi:* thresholds
     }
 
@@ -50,23 +53,26 @@ public sealed class CpmFleetKpiController : ControllerBase
         [FromQuery] string? unit = null, [FromQuery] string? windowKind = null, CancellationToken ct = default)
     {
         if (For(windowKind) is not { } t) return BadWindow(windowKind);
-        var (loops, computedAt, hit) = await ClassifiedAsync(t, site, area, unit, ct);
+        var (view, hit) = await _reader.ViewAsync(t, site, area, unit, ct);
         Response.Headers["X-Cpm-Cache"] = hit ? "HIT" : "MISS";
-        // the same classification as it stood 24 h earlier: the "change since yesterday" on each card
-        var (before, beforeAt, _) = await ClassifiedAsync(t, site, area, unit, ct, TimeSpan.FromHours(24));
-        int Count(string k, string? reason = null) => loops.Count(l => FleetKpiClassifier.Matches(l, k, reason));
+        var (loops, shown) = (view.Now, view.Shown);
+        int Count(string k) => shown.Count(l => FleetKpiClassifier.Matches(l, k));
+        int CountNow(string k) => loops.Count(l => FleetKpiClassifier.Matches(l, k));
         return Ok(new
         {
             basis = Basis(t),
-            computedAt,
+            computedAt = view.ComputedAt,
             monitored = loops.Count,
+            // CHG-455: the window end the performance figures stand for (null = no complete result), and whether that is a last picture
+            pictureAt = view.Picture.PictureAt,
+            lastPicture = view.Picture.LastPicture,
             // CHG-170 (additive): the newest result across the scope; with basis.freshSeconds it is the one stale rule of
             // Overview, Performance and Pipeline Health
             newestResultAt = FleetKpiClassifier.NewestResultAt(loops),
             states = new
             {
-                assessed = Count("assessed"), notAssessable = Count("not-assessable"),
-                stale = Count("stale"), neverEvaluated = Count("never-evaluated"),
+                assessed = CountNow("assessed"), notAssessable = CountNow("not-assessable"),
+                stale = CountNow("stale"), neverEvaluated = CountNow("never-evaluated"),
             },
             notAssessableByReason = loops.Where(l => l.State == KpiState.NotAssessable)
                 .GroupBy(l => l.Reason ?? "UNKNOWN").OrderByDescending(g => g.Count())
@@ -74,21 +80,15 @@ public sealed class CpmFleetKpiController : ControllerBase
             assessed = new
             {
                 acceptable = Count("acceptable"), noFaultLimited = Count("no-fault-limited"), finding = Count("finding"),
-                symptomOnly = Count("symptom"), unrecognised = loops.Count(l => l.Outcome == KpiOutcome.Unrecognised),
+                symptomOnly = Count("symptom"), unrecognised = shown.Count(l => l.Outcome == KpiOutcome.Unrecognised),
                 // CHG-342: only when a loop in scope is counted on its partner (null is left out of the JSON)
                 countedOnPartner = Count(FleetKpiCascade.CountedKey) is > 0 and var counted ? counted : (int?)null,
             },
-            kpis = FleetKpiClassifier.Figures(loops, t),
+            kpis = view.Figures(t),
             // CHG-127: every monitored loop in one state, for the Overview bar (they sum to monitored)
-            segments = FleetKpiBar.Figures(loops, t),
+            segments = FleetKpiBar.Figures(shown, t),
             // CHG-093 (SME review 2 #10/#11): the Performance headline over the whole scope, with its basis
-            performance = FleetKpiPerformance.Summarise(loops),
-            previous = new
-            {
-                asOf = beforeAt,
-                monitored = before.Count,
-                kpis = FleetKpiClassifier.Figures(before, t).Select(f => new { f.Key, f.Count, f.Denominator }),
-            },
+            performance = FleetKpiPerformance.Summarise(shown),
         });
     }
 
@@ -110,6 +110,7 @@ public sealed class CpmFleetKpiController : ControllerBase
         IReadOnlyList<KpiLoop> loops;
         DateTimeOffset computedAt;
         bool hit;
+        FleetKpiView? view = null;
         var source = "live";
         // CHG-102: a stored plant day (asOf = the day end it was stored with) is read from the daily table with the thresholds
         // it was classified with; inside the gate-result window any other instant is classified live, as before
@@ -121,9 +122,14 @@ public sealed class CpmFleetKpiController : ControllerBase
         {
             if (at < DateTimeOffset.UtcNow.AddDays(-LiveDays - 1))
                 return BadRequest(new { error = $"asOf older than {LiveDays} days must be the end of a stored plant day (the asOf of a GET trend point)" });
-            (loops, computedAt, hit) = await ClassifiedAtAsync(t, site, area, unit, at, ct);
+            var (then, thenHit) = await _reader.AtAsync(t, site, area, unit, at, ct);
+            (loops, computedAt, hit) = (then.Loops, then.ComputedAt, thenHit);
         }
-        else (loops, computedAt, hit) = await ClassifiedAsync(t, site, area, unit, ct);
+        else
+        {
+            (view, hit) = await _reader.ViewAsync(t, site, area, unit, ct);
+            (loops, computedAt) = (view.For(kpi), view.ComputedAt);
+        }
         Response.Headers["X-Cpm-Cache"] = hit ? "HIT" : "MISS";
 
         var matched = loops.Where(l => FleetKpiClassifier.Matches(l, kpi, reason)).ToList();
@@ -136,11 +142,13 @@ public sealed class CpmFleetKpiController : ControllerBase
         }
         var rowKey = FleetKpiBar.RowKey(kpi);
         var rows = FleetKpiRows.Order(matched, rowKey).Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(l => FleetKpiRows.Row(l, FleetKpiBar.RowKeyFor(kpi, l), t)).ToList();
+            .Select(l => FleetKpiRows.Row(view?.Aged(l) ?? l, FleetKpiBar.RowKeyFor(kpi, l), t)).ToList();
         return Ok(new
         {
             kpi, rowKey, reason, basis = Basis(t), computedAt, asOf, source, plantDay = _clock.Describe(DateTimeOffset.UtcNow),
-            figure = FleetKpiClassifier.Figures(loops, t).Concat(FleetKpiBar.Figures(loops, t)).FirstOrDefault(f => f.Key == kpi),
+            figure = FleetKpiClassifier.ListFigure(loops, t, kpi),
+            // CHG-455: this list's picture (a trend day: that day, never a last picture)
+            pictureAt = view is null ? asOf : view.Picture.PictureAt, lastPicture = view?.IsLast(kpi) ?? false,
             total, matched = matched.Count, page, pageSize, rows,
         });
     }
@@ -191,11 +199,15 @@ public sealed class CpmFleetKpiController : ControllerBase
             try
             {
                 // today = the live snapshot the cards use (so today's bar equals the card); a past day at its end
-                var (loops, at, _) = k == 0 ? await ClassifiedAsync(t, site, area, unit, ct) : await ClassifiedAtAsync(t, site, area, unit, asOf, ct);
-                var kpis = Figures(loops, t);
-                points[days - 1 - k] = k == 0
-                    ? new { asOf = at, day = (string?)day.ToString("yyyy-MM-dd"), isNow = true, source = "live", monitored = loops.Count, assessed = Assessed(loops), kpis }
-                    : Point(asOf, day, "live", loops.Count, Assessed(loops), kpis);
+                if (k == 0)
+                {
+                    var (view, _) = await _reader.ViewAsync(t, site, area, unit, ct);
+                    points[days - 1] = new { asOf = view.ComputedAt, day = (string?)day.ToString("yyyy-MM-dd"), isNow = true, source = "live",
+                        monitored = view.Now.Count, assessed = Assessed(view.Shown), kpis = Trend(view.TrendFigures(t)) };
+                    return;
+                }
+                var (then, _) = await _reader.AtAsync(t, site, area, unit, asOf, ct);
+                points[days - 1 - k] = Point(asOf, day, "live", then.Loops.Count, Assessed(then.Loops), Figures(then.Loops, t));
             }
             finally { gate.Release(); }
         }));
@@ -204,8 +216,10 @@ public sealed class CpmFleetKpiController : ControllerBase
 
     private static int Assessed(IEnumerable<KpiLoop> loops) => loops.Count(l => l.State == KpiState.Assessed);
 
-    private static IReadOnlyList<TrendFigure> Figures(IReadOnlyList<KpiLoop> loops, KpiThresholds t) =>
-        FleetKpiClassifier.Figures(loops, t).Select(f => new TrendFigure(f.Key, f.Count, f.Denominator)).ToList();
+    private static IReadOnlyList<TrendFigure> Figures(IReadOnlyList<KpiLoop> loops, KpiThresholds t) => Trend(FleetKpiClassifier.TrendFigures(loops, t));
+
+    private static IReadOnlyList<TrendFigure> Trend(IEnumerable<KpiFigure> figures) =>
+        figures.Select(f => new TrendFigure(f.Key, f.Count, f.Denominator)).ToList();
 
     private static object Point(DateTimeOffset asOf, DateOnly day, string source, int monitored, int assessed, IReadOnlyList<TrendFigure> kpis) =>
         new { asOf, day = day.ToString("yyyy-MM-dd"), isNow = false, source, monitored, assessed, kpis };
@@ -253,33 +267,4 @@ public sealed class CpmFleetKpiController : ControllerBase
         acceptableNeeds = new[] { "NORMAL_MODE", "NOT_SATURATED", "G3_PASS", "G4_NOT_STRONG" },   // CHG-093
         reference = "kpi_calculation_logic/KPI-LOGIC.md",
     };
-
-    /// <summary>One read + one classification per scope, cached like the other fleet reads.</summary>
-    private async Task<(IReadOnlyList<KpiLoop> Loops, DateTimeOffset ComputedAt, bool Hit)> ClassifiedAsync(
-        KpiThresholds t, string? site, string? area, string? unit, CancellationToken ct, TimeSpan? ago = null)
-    {
-        var back = ago ?? TimeSpan.Zero;
-        // the key carries t (its WindowKind included): the 12 h and 24 h pictures are cached apart
-        var (body, hit) = await _cache.GetOrCreateAsync<Snapshot>($"kpis|{site}|{area}|{unit}|{t}|{back.TotalHours}", _ttl, async token =>
-        {
-            var now = DateTimeOffset.UtcNow - back;   // classify "as of" that instant, from the rows that existed then
-            return new Snapshot(await FleetKpiSnapshot.ClassifyAsync(_db, t, site, area, unit, now, token), now);
-        }, ct);
-        return (body.Loops, body.ComputedAt, hit);
-    }
-
-    /// <summary>The classification as of an exact instant (a trend day). Past instants change little, so they are cached
-    /// for 10 min; the key is the instant itself, so the trend point and its drill-down share one snapshot.</summary>
-    private async Task<(IReadOnlyList<KpiLoop> Loops, DateTimeOffset ComputedAt, bool Hit)> ClassifiedAtAsync(
-        KpiThresholds t, string? site, string? area, string? unit, DateTimeOffset asOf, CancellationToken ct)
-    {
-        var at = asOf.ToUniversalTime();
-        var (body, hit) = await _cache.GetOrCreateAsync<Snapshot>($"kpis-at|{site}|{area}|{unit}|{t}|{at:O}", TimeSpan.FromMinutes(10), async token =>
-        {
-            return new Snapshot(await FleetKpiSnapshot.ClassifyAsync(_db, t, site, area, unit, at, token), at);
-        }, ct);
-        return (body.Loops, body.ComputedAt, hit);
-    }
-
-    private sealed record Snapshot(IReadOnlyList<KpiLoop> Loops, DateTimeOffset ComputedAt);
 }

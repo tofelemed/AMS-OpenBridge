@@ -37,6 +37,8 @@ const num = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 const f2 = (n: number) => (Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(2).replace(/\.?0+$/, '') || '0');
+/** SME R02 15.1: a finding counts once two complete windows that do not overlap agree. */
+const MIN_AGREE = 2;
 export const NO_THRESHOLD = 'no threshold configured for this profile';
 
 /** A value the row may hold as a placeholder: shown as its availability, never as a number (CHG-053). */
@@ -129,7 +131,8 @@ export function whyRows(gate: string, src: WhySources): WhyRow[] {
         rows.push({ label: 'Evidence score (selected family)', value: `${score} of 100`, against: evidenceScoreCap(src.row?.narrative?.statusReason, src.row?.confidence) ?? 'uncalibrated — it ranks evidence; it is not a probability', ok: null });
       const agree = m('persistence_agree_count'), need = m('persistence_windows_required');
       if (agree != null && need != null)
-        rows.push({ label: 'Agreeing windows (persistence)', value: agree.toFixed(0), against: `≥ ${need.toFixed(0)} required to persist`, ok: agree >= need });
+        // CHG-457: `need` is how many complete windows the engine looks at; the finding must be in two of them
+        rows.push({ label: 'Complete windows with this finding', value: agree.toFixed(0), against: `${MIN_AGREE} of the last ${need.toFixed(0)} required`, ok: agree >= MIN_AGREE });
       break;
     }
   }

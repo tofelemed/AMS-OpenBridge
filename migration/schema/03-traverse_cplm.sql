@@ -1568,3 +1568,8 @@ ALTER TABLE analytics.cplm_event_frames
 -- operation class (NULL = not declared: a direct PV on a continuous loop). Also cplm-api's start-up schema (ControlStructureSchema.cs).
 ALTER TABLE cpm.loop_registry
     ADD COLUMN IF NOT EXISTS loop_class  jsonb;              -- CHG-415: {"measurementKind":"VOTED_2OO3"} / {"operationClass":"BATCH_RECIPE"}
+
+-- The window count of an episode (82_cplm_event_window_count.sql, CHG-456): end of the window counted last in window_count (NULL =
+-- stored before the column: counted on from support_until). Also cplm-api's start-up schema (CplmEventFrameService.Schema.cs).
+ALTER TABLE analytics.cplm_event_frames
+    ADD COLUMN IF NOT EXISTS counted_until  timestamptz;     -- CHG-456: the next window counted starts at or after it

@@ -119,6 +119,28 @@ describe('GateMatrix', () => {
     expect(band.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  // CHG-455: "Every evaluated loop passed its gates" is an all clear only when a loop was evaluated
+  it('gives no all clear when no loop was evaluated', () => {
+    show({ loops: [row('FIC-1', 'NOT_EVALUATED', null, { G0: 'PASS' }), row('FIC-2', 'INSUFFICIENT_DATA', null, {})], filter: { mode: 'attention', gate: null } });
+    expect(screen.queryByText(/passed its gates|needs attention$/)).toBeNull();
+    expect(screen.getByText('No result to review')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Show all loops' })).toBeTruthy();
+    cleanup();
+    show({ loops: [row('FIC-1', 'NO_CALL', 0.2, { G0: 'PASS' })], filter: { mode: 'attention', gate: null } });
+    expect(screen.getByText('No loop needs attention')).toBeTruthy();
+    expect(screen.getByText('Every evaluated loop passed its gates in this window.')).toBeTruthy();
+  });
+
+  it('does not repeat on a row the time the page shows beside its switch (CHG-455)', () => {
+    const stored = (id: string, resultAt: string) => ({ ...row(id, 'SUSPECTED_STICTION', 0.5, { G15: 'SUSPECTED' }), lastStored: true, resultAt }) as CpmHeatmapLoop;
+    const loops = [stored('FIC-1', '2026-11-23T10:15:20Z'), stored('FIC-2', '2026-11-23T09:00:00Z')];
+    for (const view of ['checks', 'matrix'] as const) {
+      show({ loops, view, pageTime: '2026-11-23T10:15:00Z' });
+      expect(screen.getAllByText(/Last stored result/)).toHaveLength(1);
+      cleanup();
+    }
+  });
+
   it('pages 15 rows at a time', () => {
     const many = Array.from({ length: 31 }, (_, i) => row(`L-${String(i).padStart(2, '0')}`, 'DETECTED_BACKLASH', 0.5, { G15: 'DETECTED' }));
     show({ loops: many });

@@ -36,8 +36,10 @@ describe('whyRows', () => {
     expect(rows[1]).toMatchObject({ label: 'Triangular OP waveform (shape score)', value: 'Not calculated (G7 not evaluated)' });
   });
 
-  it('G15: persistence from the engine fields', () => {
-    const [r] = whyRows('G15', src({}, row({ persistence_agree_count: 3, persistence_windows_required: 3 })));
-    expect(r).toEqual({ label: 'Agreeing windows (persistence)', value: '3', against: '≥ 3 required to persist', ok: true });
+  // CHG-457: the field "windows required" is how many complete windows are looked at; two of them must agree
+  it('G15: the finding in 2 of the last 3 complete windows', () => {
+    const windows = (agree: number) => whyRows('G15', src({}, row({ persistence_agree_count: agree, persistence_windows_required: 3 })))[0];
+    expect(windows(2)).toEqual({ label: 'Complete windows with this finding', value: '2', against: '2 of the last 3 required', ok: true });
+    expect(windows(1)).toMatchObject({ value: '1', ok: false });
   });
 });

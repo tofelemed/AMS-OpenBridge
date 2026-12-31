@@ -211,5 +211,8 @@ public sealed record KpiLoop(
     bool CascadeOpen = false,
     bool CascadeCounted = false);
 
-/// <summary>A KPI as the Overview shows it: count over a stated denominator, with its rule.</summary>
-public sealed record KpiFigure(string Key, string Label, int Count, int Denominator, string DenominatorLabel, string Rule);
+/// <summary>A KPI as the Overview shows it: count over a stated denominator, with its rule. Detected (CHG-456): the loops of the
+/// card's fault family that are only detected so far, the card's "+N detected" - set on the three finding cards, left out of
+/// the JSON everywhere else.</summary>
+public sealed record KpiFigure(string Key, string Label, int Count, int Denominator, string DenominatorLabel, string Rule,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Detected = null);

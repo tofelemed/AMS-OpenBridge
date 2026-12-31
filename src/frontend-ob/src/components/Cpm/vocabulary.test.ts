@@ -25,6 +25,13 @@ describe('vocabulary', () => {
     }
   });
 
+  // CHG-457: why the engine kept a score down
+  it('names what limited a score in plain words', () => {
+    expect(['PERSISTENCE_CAP', 'FEW_PERIODS', 'VALVE_NOT_MOVING', 'EFFORT_NOT_SCALED', 'PV_RANGE_SUSPECT', 'AT_LIMIT'].map(codeLabel)).toEqual([
+      'Found in one window so far', 'Fewer than 3 periods checked', 'Valve hardly moved', 'No usable PV range', 'PV range looks wrong', 'Valve at a limit most of the window',
+    ]);
+  });
+
   it('humanises an unknown code in sentence case, keeping gate ids and acronyms', () => {
     expect(codeLabel('SOME_NEW_CODE')).toBe('Some new code');
     expect(humanise('G2R_OP_SPAN_V2')).toBe('G2r OP span v2');

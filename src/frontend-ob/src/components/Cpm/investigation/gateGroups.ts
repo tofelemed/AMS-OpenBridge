@@ -5,7 +5,7 @@
  */
 import type { CpmGateMatrix } from '../../../api/cpm/gates';
 import type { ConclusionBasis } from '../conclusionBasis';
-import { conditionOf, isJudged } from '../explorer/summary/summaryText';
+import { conditionOf, isJudged, limitationOf } from '../explorer/summary/summaryText';
 import { evidenceScoreCap } from '../evidenceScore';
 import { QUIET, TIER_GROUPS, gateMark, isNoResult, type GateMeaning } from '../gateStatus';
 import { codeLabel } from '../vocabulary';
@@ -82,7 +82,7 @@ export function reasonInLimits(diagnosis: string | null | undefined): boolean {
  * What the conclusion does not cover. A window with no finding keeps its reason here, in words, because that reason
  * explains the result; an engine trace string stays under Technical details. A capped score keeps its cap on screen: the
  * general meaning of the score is behind its ?, the cap is about this window. A no-fault window was judged, so what it
- * was judged without is still unconfirmed.
+ * was judged without is still unconfirmed. CHG-457: the cap line says how many windows found it, so the flag's own line is left out.
  */
 export function conclusionLimits(
   matrix: Pick<CpmGateMatrix, 'diagnosis' | 'confidence' | 'narrative'>,
@@ -90,7 +90,8 @@ export function conclusionLimits(
 ): ConclusionLimits {
   if (!reasonInLimits(matrix.diagnosis)) {
     const cap = evidenceScoreCap(matrix.narrative?.statusReason, matrix.confidence);
-    return { title: 'What is still unconfirmed', lines: [...(ctx.basis?.notChecked ?? []), ...ctx.limits, ...(cap ? [`Evidence score ${cap}`] : [])] };
+    const limits = cap ? ctx.limits.filter(l => l !== limitationOf('PERSISTENCE_CAP')) : ctx.limits;
+    return { title: 'What is still unconfirmed', lines: [...(ctx.basis?.notChecked ?? []), ...limits, ...(cap ? [`Evidence score ${cap}`] : [])] };
   }
   const reason = ctx.machineReason && !ctx.machineReason.includes('=') ? [codeLabel(ctx.machineReason)] : [];
   const title = isJudged(conditionOf(matrix.diagnosis).kind) ? 'What is still unconfirmed' : 'Limits on this conclusion';

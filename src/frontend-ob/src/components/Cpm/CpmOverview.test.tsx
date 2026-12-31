@@ -26,6 +26,8 @@ vi.mock('./overview/OperatingPicture', () => ({ default: () => <div data-testid=
 vi.mock('./overview/LoopFocus', () => ({ default: ({ loopId }: { loopId: string }) => <section data-testid="focus">{loopId}</section> }));
 vi.mock('./overview/RecentEvents', () => ({ default: () => <section data-testid="events" /> }));
 
+vi.mock('../../cpa/siteTime', async orig => ({ ...(await orig<typeof import('../../cpa/siteTime')>()), siteZone: () => 'UTC' }));
+
 import { CpmOverview } from './CpmOverview';
 
 const loop = (id: string): CpmRankedLoop => ({
@@ -75,16 +77,51 @@ describe('Overview v2 (CHG-177)', () => {
     expect(howTo.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('How to read holds the cards, the queue and the trend, in three titled parts', () => {
+  // CHG-455: only when the results stopped, left of How to read; a failed refresh keeps the review list
+  it('says when the figures were calculated once they are old, left of How to read', () => {
+    kpisHook.mockReturnValue({ data: { ...KPIS, pictureAt: '2026-12-30T14:15:00Z', lastPicture: true }, isError: false });
+    const { container } = show();
+    const text = container.querySelector('.cpm-lastcalc')!;
+    expect(text.textContent).toBe('Last calculated 30 Dec · 14:15');
+    expect(text.nextElementSibling).toBe(screen.getByRole('button', { name: 'How to read' }));
+  });
+
+  it('says nothing about the time while the results are current', () => {
+    kpisHook.mockReturnValue({ data: { ...KPIS, pictureAt: new Date(Date.now() - 20 * 60_000).toISOString(), lastPicture: false }, isError: false });
+    expect(show().container.querySelector('.cpm-lastcalc')).toBeNull();
+  });
+
+  it('keeps the review rows and the chosen loop when a refresh fails', () => {
+    rankingsHook.mockReturnValue({ data: { loops: [loop('FIC10301')], shelvedCount: 0 }, isLoading: false, isError: true, error: new Error('boom'), refetch: vi.fn() });
+    const { container } = show();
+    expect(container.querySelectorAll('.cpm-queue-row')).toHaveLength(1);
+    expect(screen.queryByText('Priority queue unavailable')).toBeNull();
+    expect(work(container).className).not.toContain('cpm-ov-work--solo');
+  });
+
+  it('hands the review list its own picture', () => {
+    rankingsHook.mockReturnValue({ data: { loops: [], shelvedCount: 0, pictureAt: '2026-12-30T14:15:00Z', lastPicture: true }, isLoading: false, isError: false, error: null, refetch: vi.fn() });
+    show();
+    expect(screen.getByText('No findings')).toBeTruthy();
+  });
+
+  it('How to read holds the cards, the findings, the queue and the trend, in four titled parts', () => {
     show();
     fireEvent.click(screen.getByRole('button', { name: 'How to read' }));
     const dialog = screen.getByRole('dialog', { name: 'How to read' });
-    expect(within(dialog).getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual(['The cards', 'Loops requiring review', 'The trend']);
+    expect(within(dialog).getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual(['The cards', 'Findings', 'Loops requiring review', 'The trend']);
     const text = dialog.textContent ?? '';
-    expect(text).toContain('Each monitored loopCounted once, from its newest 12h result, at most 60 min old.');
+    expect(text).toContain('Each monitored loopCounted once, from its newest 12h result, at most 60 min old. When data stops, the cards keep the last complete picture.');
     expect(text).toContain('In auto modeAUTO / CASCADE ≥ 95 % of the window.');
     expect(text).toContain('Saturated / at limitOP fully open or closed > 10 % of the window.');
-    expect(text).toContain('FindingsSuspected or confirmed.');
+    // CHG-456 / CHG-457: how a finding is counted
+    expect([...within(dialog).getByRole('region', { name: 'Findings' }).querySelectorAll('.cpm-howto__row')].map(r => [...r.children].map(c => c.textContent))).toEqual([
+      ['Finding', 'Suspected or confirmed: evidence score 75 or more, and seen in 2 of the last 3 complete windows within 4 days. Windows with missing data or in manual are skipped.'],
+      ['Detected', 'Weaker, or seen in one window so far. Shown as "+N detected".'],
+      ['Oscillating', 'At least 3 regular periods, and the valve moves. Slower than about 50 minutes: suspected at most; slower than about 75 minutes: detected at most.'],
+      ['Excessive actuator effort', 'The valve moves at least 6 times as much as the PV, both in % of their range.'],
+      ['Valve at its limit', 'For more than half of the window: no oscillation, sticking or effort finding. The loop is under Saturated / at limit.'],
+    ]);
     expect(text).toContain('OrderPriority (loop criticality × finding severity), then time outside the good-error band, then how long the condition has persisted, then evidence score.');
     expect(text).toContain('Shelved loopsLeft out; listed in Loop Events.');
     expect(text).toContain('Shaded bandThe lowest-to-highest PV inside each plotted point.');

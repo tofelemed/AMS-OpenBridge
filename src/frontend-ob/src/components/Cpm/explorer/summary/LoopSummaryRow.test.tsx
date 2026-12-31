@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * The assessment in the band, on Summary only: the result and its age, one fact line, Review evidence → and Open details.
- * A stale or blocked loop cannot look fine without a click (CHG-129); the window end is said once (CHG-158).
- * CHG-226: a result kept until a new one arrives says "Last stored result · <time>" on the fact line, once.
+ * A blocked loop cannot look fine without a click (CHG-129). CHG-455: the window end is said beside the page's 12h / 24h switch
+ * ("Last calculated …", CpmExplorer), so not here; "Last stored result · <time>" (CHG-226) only when its time is another one.
  */
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -68,21 +68,15 @@ describe('LoopSummaryRow', () => {
       expect(screen.getByRole('button', { name }).getAttribute('data-variant')).toBe('normal');
   });
 
-  it('says when a recent window ended once, without the window kind the page switch already shows', () => {
-    const { container } = row();
-    expect(facts(container)).toMatch(/^window ended [0-9]{1,2} [A-Z][a-z]{2} · [0-9]{2}:[0-9]{2} · 13 % in band/);
-    expect(band(container).match(/window ended/g)).toHaveLength(1);
-    expect(band(container)).not.toMatch(/12h|UTC/);
-    expect(container.querySelector('.cpm-band__tag')).toBeNull();
-  });
-
-  it('flags an old window by its age only, with the time on hover', () => {
+  it('does not say when the window ended, recent or old: the page says it beside its switch (CHG-455)', () => {
+    const recent = row().container;
+    expect(facts(recent)).toMatch(/^13 % in band/);
+    expect(band(recent)).not.toMatch(/window ended|12h|UTC/);
+    cleanup();
     hooks.gates.mockReturnValue({ data: { diagnosis: 'INSUFFICIENT_DATA', windowEnd: new Date(Date.now() - 26 * 86_400_000).toISOString(), gates: [] }, isLoading: false, isError: false });
-    const { container } = row();
-    const tag = container.querySelector('.cpm-band__headline .cpm-band__tag')!;
-    expect(tag.textContent).toBe('window ended 26 days ago');
-    expect(tag.getAttribute('title')).toMatch(/^The latest 12h window ended [0-9]{1,2} [A-Z][a-z]{2} · [0-9]{2}:[0-9]{2}$/);
-    expect(band(container).match(/window ended/g)).toHaveLength(1);
+    const old = row().container;
+    expect(band(old)).not.toMatch(/window ended|days ago/);
+    expect(old.querySelector('.cpm-band__tag')).toBeNull();
   });
 
   it('opens the Workbench from Review evidence →', () => {
@@ -98,12 +92,11 @@ describe('LoopSummaryRow', () => {
     expect(band(container)).not.toMatch(/persisting/);
   });
 
-  it('keeps the age and the blocking count on the result line', () => {
+  it('keeps the blocking count on the result line', () => {
     hooks.gates.mockReturnValue({ data: { diagnosis: 'INSUFFICIENT_DATA', windowEnd: new Date(Date.now() - 26 * 86_400_000).toISOString(), gates: [] }, isLoading: false, isError: false });
     hooks.readiness.mockReturnValue({ data: { blocking: 1, causes: [], notes: [] } });
     const { container } = row();
     expect(headline(container)).toMatch(/not enough data/i);
-    expect(headline(container)).toMatch(/window ended 26 days ago/);
     expect(headline(container)).toMatch(/1 blocking/);
   });
 
@@ -113,21 +106,20 @@ describe('LoopSummaryRow', () => {
       isLoading: false, isError: false,
     });
 
-    it('says "Last stored result" with its time on the fact line, in place of the window end it is', () => {
+    it('is not repeated when it is the window end the page shows beside its switch (CHG-455)', () => {
       stored('2026-11-23T10:15:00Z', '2026-11-23T10:15:00Z');
+      const { container } = row();
+      expect(facts(container)).toMatch(/^13 % in band/);
+      expect(band(container)).not.toMatch(/Last stored result|23 Nov/);
+      expect(band(container)).not.toMatch(/restart|warm|refill|flink|engine|refresh/i);
+    });
+
+    it('says "Last stored result" with its time on the fact line when that is another time, once', () => {
+      stored(new Date(Date.now() - 30 * 60_000).toISOString(), '2026-11-23T10:15:00Z');
       const { container } = row();
       expect(facts(container)).toMatch(/^Last stored result · 23 Nov · 10:15 · 13 % in band/);
       expect(band(container).match(/Last stored result/g)).toHaveLength(1);
       expect(band(container)).not.toMatch(/window ended/);
-      expect(band(container).match(/23 Nov · 10:15/g)).toHaveLength(1);
-      expect(band(container)).not.toMatch(/restart|warm|refill|flink|engine|refresh/i);
-    });
-
-    it('keeps a different window end and adds the label after it', () => {
-      const end = new Date(Date.now() - 30 * 60_000).toISOString();
-      stored(end, '2026-11-23T10:15:00Z');
-      const { container } = row();
-      expect(facts(container)).toMatch(/^window ended [0-9]{1,2} [A-Z][a-z]{2} · [0-9]{2}:[0-9]{2} · Last stored result · 23 Nov · 10:15 · 13 % in band/);
     });
 
     it('says nothing when the result is new or the fields are absent', () => {
@@ -137,7 +129,7 @@ describe('LoopSummaryRow', () => {
       });
       const { container } = row();
       expect(band(container)).not.toMatch(/Last stored result/);
-      expect(facts(container)).toMatch(/^window ended /);
+      expect(facts(container)).toMatch(/^13 % in band/);
     });
   });
 

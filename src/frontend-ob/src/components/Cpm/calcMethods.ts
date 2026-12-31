@@ -82,7 +82,7 @@ const METHODS: Record<string, CalcMethod> = {
   },
   'CPLM-090': {
     formula: 'min(selected family score, G14 cap)',
-    text: 'Detector score times the class prior for the leading family. The cap is 0.89 without a mapped valve position, and 0.54 when the family has not persisted across recent windows. A score, not a probability.',
+    text: 'Detector score times the class prior for the leading family. The cap is 0.89 without a mapped valve position, and 0.54 until the finding is seen in 2 of the last 3 complete windows. A score, not a probability.',
   },
 };
 

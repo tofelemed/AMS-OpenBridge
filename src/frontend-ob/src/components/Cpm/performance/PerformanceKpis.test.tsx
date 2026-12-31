@@ -90,6 +90,21 @@ describe('PerformanceKpis', () => {
     expect(screen.getByText(/0 of 0 assessed loops contribute/)).toBeTruthy();
   });
 
+  // CHG-455: a figure older than its own window keeps its value and loses its colour; registry facts keep theirs
+  it('turns the periodic tile neutral when the result is older than its window, or when nothing was assessed', () => {
+    const toneOf = (name: RegExp) => screen.getByRole('button', { name }).className;
+    show();
+    expect(toneOf(/Periodic diagnosis/)).toContain('cpm-kpi--warn');
+    cleanup();
+    show({ past: true });
+    expect(toneOf(/Periodic diagnosis/)).toContain('cpm-kpi--muted');
+    expect(screen.getByRole('button', { name: /Periodic diagnosis/ }).textContent).toContain('9');
+    expect(toneOf(/Diagnostic capability/)).toContain('cpm-kpi--warn');
+    cleanup();
+    show({ performance: { ...P, assessed: 0, periodic: { count: 0, of: 0 } } });
+    expect(toneOf(/Periodic diagnosis/)).toContain('cpm-kpi--muted');
+  });
+
   it('a failed read says so on the tile', () => {
     show({ performance: undefined, failed: true });
     expect(screen.getByText('could not be read')).toBeTruthy();

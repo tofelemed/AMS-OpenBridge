@@ -1,10 +1,12 @@
 /**
  * KPI Phase 5: one KPI's daily series from `GET /fleet/kpis/trend` — pure, tested. A day with no denominator (nothing to
- * judge then, e.g. before the loops were evaluated) is "no data", never 0 %.
+ * judge then, e.g. before the loops were evaluated) is "no data", never 0 %. CHG-455: the same when no loop was assessed that
+ * day, for the figures only an assessed loop can be in (the cards' rule).
  * CHG-102: points carry their plant day (UTC); up to 3 years of them.
  */
 import type { FleetKpiKey, FleetKpiTrend } from '../../../api/cpm/fleetKpis';
 import { activeZone } from '../../../cpa/activeZone';
+import { hasBase } from './fleetKpiView';
 
 export interface KpiTrendDay {
   asOf: string;
@@ -24,7 +26,7 @@ export function kpiSeries(trend: FleetKpiTrend | undefined, key: FleetKpiKey): K
     const denominator = f?.denominator ?? 0;
     return {
       asOf: p.asOf, day: p.day ?? null, isNow: !!p.isNow, count, denominator,
-      pct: denominator > 0 ? Math.round((count / denominator) * 1000) / 10 : null,
+      pct: hasBase({ key, denominator }, p.assessed) ? Math.round((count / denominator) * 1000) / 10 : null,
     };
   });
 }

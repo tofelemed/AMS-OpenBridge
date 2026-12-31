@@ -53,6 +53,14 @@ button.cpm-kpicard--link { width: 100%; font: inherit; text-align: start; cursor
 .cpm-kpicard__bar > span { display: block; height: 100%; background: var(--traverse-text-secondary); }
 .cpm-kpicard--warn .cpm-kpicard__bar > span { background: var(--traverse-status-warning-fg); }
 .cpm-kpicard--bad .cpm-kpicard__bar > span { background: var(--traverse-status-danger-fg); }
+/* CHG-456: "+16 detected" beside the number: its own link above the card-wide one. The padding gives a finger-sized target without
+   making the card taller; a long number wraps it under the value, never out of the card. The card keeps the look, focus ring and
+   hover tip of the link cards beside it. */
+.cpm-kpicard--also .cpm-kpicard__figure { flex-wrap: wrap; row-gap: 0; }
+.cpm-kpicard__also { position: relative; z-index: 1; margin-block: calc(-1 * var(--traverse-space-1)); padding-block: var(--traverse-space-1); font-size: var(--cpm-text-caption); white-space: nowrap; }
+.cpm-kpicard__also.cpm-kpicard__also--past { color: var(--traverse-text-secondary); }
+.cpm-kpicard--also.cpm-kpicard--open:has(.cpm-kpicard__opener:focus-visible) { outline-color: var(--instrument-enhanced-primary-color); }
+.cpm-kpicard--also:has(.cpm-kpicard__opener:focus-visible) .cpm-kpicard__tip { display: flex; }
 /* CHG-193 (owner Q3): a good card's bar stays neutral (the default above); no green for normal */
 
 /* Gate results: a tile is the mark over the key */

@@ -26,14 +26,16 @@ export const PerformanceKpis: React.FC<{
   windowKind: string;
   /** The instrument-health filter narrows the list, not these scope-wide figures. */
   healthFiltered: boolean;
-}> = ({ performance, failed, fleetTotal, capability, scope, windowKind, healthFiltered }) => {
+  /** CHG-455: the figures are older than their own window: they stay, without the colour of a current finding. */
+  past?: boolean;
+}> = ({ performance, failed, fleetTotal, capability, scope, windowKind, healthFiltered, past = false }) => {
   const navigate = useNavigate();
   const [open, setOpen] = React.useState<string | null>(null);
 
   const headline: Tile[] = performance ? headlineTiles(performance).map(t => ({
     key: t.key, caption: t.caption, value: t.value, sub: t.sub, drill: t.drill, explain: t.title,
     // CHG-093: these are fleet context, not a verdict, so neutral; periodic is the one that asks for a look
-    tone: t.key === 'periodic' && t.value !== '0' ? 'warn' : 'muted',
+    tone: t.key === 'periodic' && performance.periodic.count > 0 && !past ? 'warn' : 'muted',
     lines: basisLines(performance, t.counted, t.notCounted),
   })) : [];
   const cap = capabilityTile(fleetTotal, capability);

@@ -53,6 +53,13 @@ const LIMITATION: Record<string, string> = {
   NO_STEP_TEST: 'No approved step test: no process model to compare against',
   INSUFFICIENT_SAMPLES: 'Too few samples in the window',
   QUALITY_UNKNOWN: 'Source quality unknown for the window',
+  // CHG-457: what kept a finding's score down
+  PERSISTENCE_CAP: 'Found in one complete window so far: a finding needs 2 of the last 3',
+  FEW_PERIODS: 'Fewer than 3 full oscillation periods could be checked: too few to confirm',
+  VALVE_NOT_MOVING: 'The valve hardly moved: the finding stays detected',
+  EFFORT_NOT_SCALED: 'No usable PV range: excessive effort stays detected',
+  PV_RANGE_SUSPECT: 'PV range looks wrong: the PV moves more than this range allows',
+  AT_LIMIT: 'Valve at a limit for more than half of the window: oscillation, sticking and effort are not judged',
   // CHG-376: the cascade verdict flag in the same words as its cause (one rule for closed time; it read "Cascade not closed"
   // beside a header that said "Mostly closed (94 %)")
   CASCADE_NOT_CLOSED: `${NOT_CLOSED_CAUSE_WORD}: the cascade was closed less than 90 % of the window, so no pair cause is named`,

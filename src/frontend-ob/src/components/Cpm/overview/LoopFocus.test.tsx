@@ -3,7 +3,7 @@
 // its zoom tools and ?; an empty historian read is one line with the signal-mapping and Pipeline Health links.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 const { trendHook, liveHook, canPipeline, trendProps } = vi.hoisted(() => ({
@@ -71,6 +71,42 @@ describe('LoopFocus, the chosen loop (CHG-177)', () => {
     liveHook.mockReturnValue({ ...NOTHING_LIVE, pv: metric(41.6), hasData: true, lastTs: Date.now(), lastSourceTs: Date.now() });
     show();
     for (const text of ['PV 41.6', 'SP —', 'OP —', 'MODE —']) expect(screen.getByText(text)).toBeTruthy();
+  });
+
+  // CHG-455: an old value must not look live. The loop's newest source time decides: a steady signal is repeated with its last
+  // received time every 5 min (LoopLiveRbeJob), and after a stop that time stands still while the repeats go on.
+  describe('a stopped feed (CHG-455)', () => {
+    const MIN = 60_000;
+    const pills = () => [...document.querySelectorAll('.cpm-ov-focus__chips .cpm-pill')].map(p => p.textContent);
+    const live = (ageMs: number, spAgeMs = ageMs) => {
+      const at = Date.now() - ageMs;
+      const m = (value: number | string, ts: number) => ({ value, quality: 192, ts, sourceTs: ts, emissionTs: Date.now() });
+      liveHook.mockReturnValue({ ...NOTHING_LIVE, pv: m(41.6, at), sp: m(40, Date.now() - spAgeMs), op: m(63.2, at), mode: m('AUT', at),
+        hasData: true, lastTs: at, lastSourceTs: at, lastEmissionTs: Date.now() });
+    };
+
+    it('shows — on all four once the newest value is older than 10 min, although the repeats go on', () => {
+      live(11 * MIN);
+      show();
+      expect(pills()).toEqual(['PV —', 'SP —', 'OP —', 'MODE —']);
+    });
+
+    it('keeps a signal that did not change while the loop still delivers', () => {
+      live(1 * MIN, 60 * MIN);
+      show();
+      expect(pills()).toEqual(['PV 41.6', 'SP 40.0', 'OP 63.2', 'MODE AUT']);
+    });
+
+    it('turns to — by itself while the page stays open', () => {
+      vi.useFakeTimers();
+      try {
+        live(9 * MIN);
+        show();
+        expect(pills()[0]).toBe('PV 41.6');
+        act(() => { vi.advanceTimersByTime(MIN + 1000); });
+        expect(pills()).toEqual(['PV —', 'SP —', 'OP —', 'MODE —']);
+      } finally { vi.useRealTimers(); }
+    });
   });
 
   it('draws the trend without its zoom tools and ?, over the last 8 h, 260 px tall', () => {

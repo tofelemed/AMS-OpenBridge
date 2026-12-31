@@ -287,7 +287,7 @@ public sealed partial class CplmEventFrameService : BackgroundService
             SELECT id, family, opened_at, closed_at, peak_diagnosis, peak_confidence, last_diagnosis, last_confidence,
                    severity, window_count, availability_state, condition_state, qualified_support_ms, support_until,
                    result_revision, close_reason, candidate_family, candidate_windows,
-                   structure_id, pair_cause, cause_loop_id, affected_loop_ids, partner_loop_id, linked_loop_id
+                   structure_id, pair_cause, cause_loop_id, affected_loop_ids, partner_loop_id, linked_loop_id, counted_until
             FROM analytics.cplm_event_frames
             WHERE loop_id = @loopId AND window_kind = @windowKind AND closed_at IS NULL
             ORDER BY opened_at DESC LIMIT 1
@@ -301,7 +301,7 @@ public sealed partial class CplmEventFrameService : BackgroundService
             (long?)r.qualified_support_ms ?? 0, (DateTime?)r.support_until, (int?)r.result_revision ?? 1, (string?)r.close_reason,
             (string?)r.candidate_family, (int?)r.candidate_windows ?? 0,
             PairStamp.FromColumns((Guid?)r.structure_id, (string?)r.pair_cause, (string?)r.cause_loop_id, (string[]?)r.affected_loop_ids,
-                (string?)r.partner_loop_id), (string?)r.linked_loop_id));
+                (string?)r.partner_loop_id), (string?)r.linked_loop_id, (DateTime?)r.counted_until));
     }
 
     private static Task<long> InsertAsync(NpgsqlConnection conn, NpgsqlTransaction tx, GateVerdict v, FrameState f) => conn.ExecuteScalarAsync<long>("""
@@ -310,13 +310,13 @@ public sealed partial class CplmEventFrameService : BackgroundService
              last_diagnosis, last_confidence, severity, window_count,
              availability_state, condition_state, qualified_support_ms, support_until, result_revision,
              calculation_version, dynamics_profile_version,
-             structure_id, pair_cause, cause_loop_id, affected_loop_ids, partner_loop_id)
+             structure_id, pair_cause, cause_loop_id, affected_loop_ids, partner_loop_id, counted_until)
         VALUES
             (@loopId, @windowKind, @family, @openedAt, @peak, @peakConfidence,
              @last, @lastConfidence, @severity, @windowCount,
              @availability, @condition, @supportMs, @supportUntil, @revision,
              @calcVersion, @profileVersion,
-             @structureId, @pairCause, @causeLoopId, @affectedLoopIds, @partnerLoopId)
+             @structureId, @pairCause, @causeLoopId, @affectedLoopIds, @partnerLoopId, @countedUntil)
         ON CONFLICT (loop_id, window_kind, family) WHERE closed_at IS NULL
         DO UPDATE SET
             peak_diagnosis = CASE WHEN EXCLUDED.peak_confidence > analytics.cplm_event_frames.peak_confidence
@@ -339,7 +339,7 @@ public sealed partial class CplmEventFrameService : BackgroundService
             supportMs = f.QualifiedSupportMs, supportUntil = f.SupportUntil, revision = f.ResultRevision,
             calcVersion = v.CalculationVersion, profileVersion = v.DynamicsProfileVersion,
             structureId = f.Pair?.StructureId, pairCause = f.Pair?.Cause, causeLoopId = f.Pair?.CauseLoopId,
-            affectedLoopIds = f.Pair?.AffectedLoopIds, partnerLoopId = f.Pair?.PartnerLoopId,
+            affectedLoopIds = f.Pair?.AffectedLoopIds, partnerLoopId = f.Pair?.PartnerLoopId, countedUntil = f.CountedUntil,
         }, tx);
 
     private static Task<int> UpdateAsync(NpgsqlConnection conn, NpgsqlTransaction tx, long id, FrameState f) => conn.ExecuteAsync("""
@@ -350,7 +350,8 @@ public sealed partial class CplmEventFrameService : BackgroundService
             qualified_support_ms = @supportMs, support_until = @supportUntil, result_revision = @revision,
             close_reason = @closeReason, candidate_family = @candidateFamily, candidate_windows = @candidateWindows, updated_at = NOW(),
             structure_id = @structureId, pair_cause = @pairCause, cause_loop_id = @causeLoopId,
-            affected_loop_ids = @affectedLoopIds, partner_loop_id = @partnerLoopId, linked_loop_id = @linkedLoopId
+            affected_loop_ids = @affectedLoopIds, partner_loop_id = @partnerLoopId, linked_loop_id = @linkedLoopId,
+            counted_until = @countedUntil
         WHERE id = @id
         """, new
         {
@@ -361,6 +362,7 @@ public sealed partial class CplmEventFrameService : BackgroundService
             candidateFamily = f.CandidateFamily, candidateWindows = f.CandidateWindows,
             structureId = f.Pair?.StructureId, pairCause = f.Pair?.Cause, causeLoopId = f.Pair?.CauseLoopId,
             affectedLoopIds = f.Pair?.AffectedLoopIds, partnerLoopId = f.Pair?.PartnerLoopId, linkedLoopId = f.LinkedLoopId,
+            countedUntil = f.CountedUntil,
         }, tx);
 
     /// <summary>Kept for callers that only need the family (CpmEventsController).</summary>

@@ -18,11 +18,12 @@ import type { CpmHeatmapLoop } from '../../api/cpmApi';
 import { Pagination } from '../../ui/forms/Pagination';
 import { useDebounce } from '../../hooks/useDebounce';
 import { EmptyState } from './shared';
-import { filterCounts, filterRows, type MatrixView, type RowFilter } from './gateStatus';
+import { filterCounts, filterRows, isJudged, type MatrixView, type RowFilter } from './gateStatus';
 import { GateMatrixChecks } from './GateMatrixChecks';
 import { GateMatrixGrid } from './performance/GateMatrixGrid';
 import { MatrixToolbar } from './performance/MatrixToolbar';
 import { sortLoops, type LoopSort } from './performance/loopSort';
+import type { ShownTime } from './storedResult';
 import { RESULT_BAND_WORD, resultBandOf, type PerfLoopType, type ResultBand } from './performance/perfLoopTypes';
 
 const PAGE_SIZE = 15;
@@ -59,12 +60,14 @@ export interface GateMatrixProps {
   band?: React.ReactNode;
   /** CHG-377: a loop's role, declared normal mode and whether its problem is counted on its partner (absent: a single loop). */
   loopTypeOf?: (loopId: string) => PerfLoopType | undefined;
+  /** CHG-455: the time the page shows beside its switch; a row names its stored time only when it is another one. */
+  pageTime?: ShownTime;
 }
 
 export const GateMatrix: React.FC<GateMatrixProps> = ({
   loops, orderedGateKeys, tierGroups, filter, onFilterChange, page, onPageChange, selectedLoopId, onSelectLoop,
   onOpenLoop, onOpenGate, windowKind, fleetTotal, inputFlagsOf, view = 'checks', sort, onSortChange, rank,
-  toolbarStart, band, loopTypeOf,
+  toolbarStart, band, loopTypeOf, pageTime,
 }) => {
   // The text box and the result filter are deliberately NOT in the URL: the box churns one history entry per keystroke
   // and nobody shares "loops matching FIC-0". Mode and gate are, because "show me everything failing G1" is the link
@@ -108,6 +111,8 @@ export const GateMatrix: React.FC<GateMatrixProps> = ({
   const shortfall = fleetTotal != null && fleetTotal > loops.length
     ? `The matrix serves the first ${loops.length} of ${fleetTotal} loops in scope.` : null;
 
+  const judged = React.useMemo(() => loops.some(isJudged), [loops]);   // CHG-455: no all clear when no loop was evaluated
+
   const back = () => onPageChange(1);   // a new row set invalidates the page number
   const showAll = () => { setQDraft(''); setResult(''); onFilterChange({ mode: 'all', gate: null }); };
 
@@ -126,13 +131,13 @@ export const GateMatrix: React.FC<GateMatrixProps> = ({
 
       {rows.length === 0 ? (
         <EmptyState
-          title={filter.mode === 'attention' ? 'No loop needs attention' : 'No loops match'}
+          title={filter.mode !== 'attention' ? 'No loops match' : judged ? 'No loop needs attention' : 'No result to review'}
           copy={
             q && fleetTotal != null && fleetTotal > loops.length
               ? `No match among the ${loops.length} loops loaded — the matrix serves the first ${loops.length} of ${fleetTotal} in scope, so this loop may be beyond them. Narrow the plant scope.`
               : filter.gate || q || result
                 ? 'Clear the gate, result or text filter to widen the view.'
-                : filter.mode === 'attention'
+                : filter.mode === 'attention' && judged
                   ? 'Every evaluated loop passed its gates in this window.'
                   : undefined
           }
@@ -142,12 +147,14 @@ export const GateMatrix: React.FC<GateMatrixProps> = ({
         <>
           {view === 'checks' ? (
             <GateMatrixChecks rows={visible} orderedGateKeys={orderedGateKeys} selectedLoopId={selectedLoopId} windowKind={windowKind}
-              onSelectLoop={onSelectLoop} onOpenLoop={onOpenLoop} onOpenGate={onOpenGate} inputFlagsOf={inputFlagsOf} loopTypeOf={loopTypeOf} />
+              onSelectLoop={onSelectLoop} onOpenLoop={onOpenLoop} onOpenGate={onOpenGate} inputFlagsOf={inputFlagsOf} loopTypeOf={loopTypeOf}
+              pageTime={pageTime} />
           ) : (
             <GateMatrixGrid rows={visible} start={start} total={rows.length} orderedGateKeys={orderedGateKeys} tierGroups={tierGroups}
               selectedLoopId={selectedLoopId} windowKind={windowKind}
               resetKey={`${safePage}|${filter.mode}|${filter.gate}|${q}|${result}|${sort}`}
-              onSelectLoop={onSelectLoop} onOpenLoop={onOpenLoop} onOpenGate={onOpenGate} inputFlagsOf={inputFlagsOf} loopTypeOf={loopTypeOf} />
+              onSelectLoop={onSelectLoop} onOpenLoop={onOpenLoop} onOpenGate={onOpenGate} inputFlagsOf={inputFlagsOf} loopTypeOf={loopTypeOf}
+              pageTime={pageTime} />
           )}
 
           {pageCount > 1 && (

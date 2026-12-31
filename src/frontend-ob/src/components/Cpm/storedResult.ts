@@ -15,9 +15,16 @@ export function lastStoredText(item: CpmStoredResult | null | undefined): string
   return at === '—' ? LAST_STORED : `${LAST_STORED} · ${at}`;
 }
 
-/** True when the label names the same minute as `shown`, the time the row already prints: the row then says it once. */
-export function storedAtShownTime(item: CpmStoredResult | null | undefined, shown: string | null | undefined): boolean {
+/** A time already on screen: the row's own window end, or the page's "Last calculated" (ISO or ms). */
+export type ShownTime = string | number | null | undefined;
+
+/** True when the label names the same minute as `shown`: the time is then said once. */
+export function storedAtShownTime(item: CpmStoredResult | null | undefined, shown: ShownTime): boolean {
   if (lastStoredText(item) == null || !item?.resultAt || !shown) return false;
   const at = fmtWhen(item.resultAt);
   return at !== '—' && at === fmtWhen(shown);
 }
+
+/** CHG-455: the label, or null when the page already names that minute beside its 12h / 24h switch. */
+export const storedUnlessShown = (item: CpmStoredResult | null | undefined, pageTime: ShownTime): string | null =>
+  (storedAtShownTime(item, pageTime) ? null : lastStoredText(item));

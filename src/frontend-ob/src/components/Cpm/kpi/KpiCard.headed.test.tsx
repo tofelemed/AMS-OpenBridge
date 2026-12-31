@@ -109,6 +109,19 @@ describe('headed KPI card', () => {
     expect(open).toHaveBeenCalled();
   });
 
+  // CHG-456: "+16 detected" is a link of its own on a card that is a link: two links side by side, the card's under it
+  it('carries a second link beside the number without nesting it, and shows the rule on focus of the card', () => {
+    const { container } = card({ also: { text: '+16 detected', to: '/cpm?review=x', past: false } });
+    const [first, second] = screen.getAllByRole('link');
+    expect(first.className).toBe('cpm-kpicard__opener');
+    expect(first.getAttribute('href')).toBe('/cpm/kpis/stale');
+    expect(second.getAttribute('href')).toBe('/cpm?review=x');
+    expect(container.querySelector('a a')).toBeNull();
+    const css = readFileSync(join(__dirname, '../../../styles/cpm-explorer.css'), 'utf8');
+    expect(css).toMatch(/\.cpm-kpicard__also \{[^}]*position: relative; z-index: 1;/);
+    expect(css).toMatch(/:has\(\.cpm-kpicard__opener:focus-visible\) \.cpm-kpicard__tip \{ display: flex; \}/);
+  });
+
   it('never breaks between the last word of the title and its ?, while the title still wraps between words', () => {
     const css = readFileSync(join(__dirname, '../../../styles/cpm-explorer.css'), 'utf8');
     expect(css).toMatch(/\.cpm-kpicard__tail \{ white-space: nowrap; \}/);

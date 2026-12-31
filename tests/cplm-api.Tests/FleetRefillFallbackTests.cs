@@ -25,6 +25,9 @@ public sealed class FleetRefillFallbackTests : IAsyncLifetime
 
     // every probe; only REF is a refill with its verdict in reach
     private static readonly string[] Probes = { "REF", "FAR", "OUT", "WUV", "SRC", "OK", "STL", "NEW" };
+    // CHG-455: over all probes fewer than half are current, so the cards show a last picture; the refilling loop beside running
+    // ones is a scope of its own (unit r), where the present stays on screen with the refilling loop at its last result
+    private static readonly string[] Running = { "REF", "WUV", "OK" };
     private static readonly string[] NotStored = Probes.Where(n => n != "REF").ToArray();
 
     // the refill marker as the engine writes it: buffer covers from @cover ago
@@ -40,8 +43,8 @@ public sealed class FleetRefillFallbackTests : IAsyncLifetime
         foreach (var n in Probes)
             await conn.ExecuteAsync("""
                 INSERT INTO cpm.loop_registry (loop_id, display_name, loop_type, site, area, unit, criticality, monitoring)
-                VALUES (@loop, 'refill probe', 'FIC', @site, 'a', 'u', 'high', '{"enabled":true}'::jsonb)
-                """, new { loop = Loop(n), site = _site });
+                VALUES (@loop, 'refill probe', 'FIC', @site, 'a', @unit, 'high', '{"enabled":true}'::jsonb)
+                """, new { loop = Loop(n), site = _site, unit = Running.Contains(n) ? "r" : "u" });
         // REF: a verdict 12.5 h old (older than the 12 h stale age), the engine restarted 1 h ago and refills
         await Row("REF", "12h", "12 hours 30 minutes", "CONFIRMED_OSCILLATION", Osc, runIds: """{"G5":"run-ref"}""");
         await Row("REF", "12h", "10 minutes", "INSUFFICIENT_DATA", Warming("1 hour", NotEnough));
@@ -150,7 +153,10 @@ public sealed class FleetRefillFallbackTests : IAsyncLifetime
 
         var k = Json(await api.GetKpis(site: _site));
         k.GetProperty("states").GetProperty("stale").GetInt32().Should().Be(1, "STL alone: a refill that stopped is stale");
-        k.GetProperty("kpis").EnumerateArray().Single(f => f.GetProperty("key").GetString() == "oscillating").GetProperty("count").GetInt32().Should().Be(1);
+        k.GetProperty("lastPicture").GetBoolean().Should().BeTrue("3 of 7 loops are current");
+        var running = Json(await api.GetKpis(site: _site, unit: "r"));
+        running.GetProperty("lastPicture").GetBoolean().Should().BeFalse("a refilling loop counts as current: it keeps its result by the refill rule");
+        running.GetProperty("kpis").EnumerateArray().Single(f => f.GetProperty("key").GetString() == "oscillating").GetProperty("count").GetInt32().Should().Be(1);
         // 24 h: a verdict 20 h old is within one window length (24 h) of the coverage start
         var day = Json(await api.GetKpiLoops("all", site: _site, windowKind: "24h", pageSize: 200)).GetProperty("rows");
         OnlyRefIsStored(day, "kpi rows 24h");
@@ -181,7 +187,9 @@ public sealed class FleetRefillFallbackTests : IAsyncLifetime
         Near(r.GetProperty("updatingSince"), TimeSpan.FromHours(1), "the refill");
         foreach (var n in new[] { "OUT", "OK", "STL" })
             ById(ranked, n).GetProperty("updatingSince").ValueKind.Should().Be(JsonValueKind.Null, n);
-        OnlyRefIsStored(Json(await api.GetRankings(site: _site, windowKind: "12h", orderBy: "priority")).GetProperty("loops"), "priority queue");
+        var priority = Json(await api.GetRankings(site: _site, unit: "r", windowKind: "12h", orderBy: "priority")).GetProperty("loops");
+        priority.GetArrayLength().Should().Be(1);
+        OnlyRefIsStored(priority, "priority queue");
     }
 
     [Fact]

@@ -1,6 +1,6 @@
 // CHG-226: the words for a result kept on screen until a new one arrives, in the one short CPA time format (site zone).
 import { describe, expect, it, vi } from 'vitest';
-import { LAST_STORED, lastStoredText, storedAtShownTime } from './storedResult';
+import { LAST_STORED, lastStoredText, storedAtShownTime, storedUnlessShown } from './storedResult';
 
 vi.mock('../../cpa/siteTime', async orig => ({ ...(await orig<typeof import('../../cpa/siteTime')>()), siteZone: () => 'UTC' }));
 
@@ -39,5 +39,15 @@ describe('storedAtShownTime', () => {
     expect(storedAtShownTime({ lastStored: false, resultAt: AT }, AT)).toBe(false);
     expect(storedAtShownTime({ lastStored: true, resultAt: AT }, null)).toBe(false);
     expect(storedAtShownTime({ lastStored: true, resultAt: null }, AT)).toBe(false);
+  });
+});
+
+// CHG-455: the page names its time once beside the 12h / 24h switch; a row repeats it only when its own time differs
+describe('storedUnlessShown', () => {
+  it('is the label only where its time is not the one already shown', () => {
+    expect(storedUnlessShown({ lastStored: true, resultAt: AT }, '2026-11-23T10:15:30Z')).toBeNull();
+    expect(storedUnlessShown({ lastStored: true, resultAt: AT }, '2026-11-23T10:30:00Z')).toBe('Last stored result · 23 Nov · 10:15');
+    expect(storedUnlessShown({ lastStored: true, resultAt: AT }, undefined)).toBe('Last stored result · 23 Nov · 10:15');
+    expect(storedUnlessShown({ lastStored: false, resultAt: AT }, null)).toBeNull();
   });
 });

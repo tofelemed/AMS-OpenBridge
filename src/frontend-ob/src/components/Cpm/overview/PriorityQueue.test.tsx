@@ -141,6 +141,26 @@ describe('priority queue head and empty line (CHG-177)', () => {
     expect(retry).toHaveBeenCalled();
   });
 
+  // CHG-455: a failed refresh must not empty the list, and an empty list must not read as all clear when nothing was judged
+  it('keeps the rows on a failed refresh, without an error card', () => {
+    const { container } = queue({ loops: [loop('FIC1')], error: new Error('boom') });
+    expect(container.querySelectorAll('.cpm-queue-row')).toHaveLength(1);
+    expect(screen.queryByText('Priority queue unavailable')).toBeNull();
+  });
+
+  it('says No result available, No findings or No current findings, by what is known', () => {
+    const line = (over: Partial<React.ComponentProps<typeof PriorityQueue>>) => {
+      const { container } = queue(over);
+      const text = container.querySelector('.cpm-ov-head__state')!.textContent;
+      cleanup();
+      return text;
+    };
+    expect(line({ pictureAt: null })).toBe('No result available');
+    expect(line({ pictureAt: '2026-12-30T14:15:00Z', lastPicture: true })).toBe('No findings');
+    expect(line({ pictureAt: '2026-12-31T14:15:00Z', lastPicture: false })).toBe('No current findings');
+    expect(line({ pictureAt: '2026-12-30T14:15:00Z', lastPicture: true, shelvedCount: 2 })).toBe('Every finding is shelved');
+  });
+
   it('View all is a flat link, like All events', () => {
     const onViewAll = vi.fn();
     queue({ onViewAll });
@@ -165,6 +185,12 @@ describe('priority queue, a last stored result (CHG-226)', () => {
     expect(dx.textContent).toMatch(/Last stored result · 23 Nov · 10:15$/);
     expect(first.textContent!.match(/Last stored result/g)).toHaveLength(1);
     expect(second.textContent).not.toMatch(/Last stored result/);
+  });
+
+  it('does not repeat the time the page already shows beside its switch (CHG-455)', () => {
+    queue({ loops: [loop('FIC1', { lastStored: true, resultAt: '2026-11-23T10:15:30Z' }), loop('FIC2', { lastStored: true, resultAt: '2026-11-23T09:00:00Z' })],
+      pictureAt: '2026-11-23T10:15:00Z', lastPicture: true });
+    expect(screen.getAllByText(/Last stored result/).map(e => e.textContent)).toEqual(['Last stored result · 23 Nov · 09:00']);
   });
 
   it('says nothing for a new result or when the fields are absent', () => {

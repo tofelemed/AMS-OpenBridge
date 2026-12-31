@@ -70,7 +70,7 @@ export function headlineTiles(p: FleetPerformance): HeadlineTile[] {
     },
     {
       key: 'periodic', caption: 'Periodic diagnosis',
-      value: String(p.periodic.count),
+      value: p.periodic.of ? String(p.periodic.count) : '—',   // CHG-455: 0 of 0 is not a count
       sub: p.periodic.of ? 'Oscillation / valve nonlinearity' : 'no assessed loop',
       title: 'Assessed loops whose current diagnosis is an oscillation or final-element (valve) family at detected or any stronger band.',
       drill: 'periodic', counted: p.periodic.of, notCounted: [],

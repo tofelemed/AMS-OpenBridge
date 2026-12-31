@@ -510,6 +510,8 @@ export const getFleetRankings = (
     count: number; loops: CpmRankedLoop[];
     /** CHG-045, orderBy=priority only: current findings left out because their episode is shelved. */
     shelvedCount?: number | null;
+    /** CHG-455, orderBy=priority only: the picture the rows come from (as in FleetKpis); absent on an older cplm-api. */
+    pictureAt?: string | null; lastPicture?: boolean;
   }>(`${BASE}/fleet/rankings?${params.toString()}`);
 };
 

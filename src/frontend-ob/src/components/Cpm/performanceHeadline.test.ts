@@ -60,6 +60,12 @@ describe('Performance headline basis (SME review 2 #10/#11)', () => {
     expect(err.sub).toBe('no assessed loop');
   });
 
+  // CHG-455: 0 of 0 is not a count
+  it('Periodic diagnosis is — when no loop was assessed, and a real 0 otherwise', () => {
+    expect(headlineTiles(P({ assessed: 0, periodic: { count: 0, of: 0 } }))[2]).toMatchObject({ value: '—', sub: 'no assessed loop' });
+    expect(headlineTiles(P({ periodic: { count: 0, of: 120 } }))[2].value).toBe('0');
+  });
+
   it('the capability tile is a short count and the sentence behind it stays for the dialog', () => {
     const t = capabilityTile(72, { loopsCappedByMissingVp: 4, loopsWithoutDisturbanceContext: 0 });
     expect(t.value).toBe('68/72');

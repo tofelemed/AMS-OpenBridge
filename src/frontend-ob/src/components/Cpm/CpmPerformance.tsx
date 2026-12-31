@@ -13,6 +13,9 @@
  * CHG-377 (loop types Phase 6B round 2a): a role filter (Single loop / Cascade master / Cascade slave, ?role=) beside Any
  * condition, each loop's role and declared normal mode under its name, and a loop whose problem is counted on its partner shown
  * as "Counted on <partner>" (never Excluded, not in Needs attention). Shown only where a confirmed cascade is in the list.
+ *
+ * CHG-455 (owner, 31 Dec 2026): "Last calculated 31 Dec · 14:15" first in the header once the figures are old, like the Overview; it replaces
+ * the stale line, of which the way to Pipeline Health stays. Tiles older than their own window keep their numbers, not their colour.
  */
 import { ReasonedButton } from './ReasonedButton';
 import { usePipelineAccess } from './access';
@@ -24,7 +27,7 @@ import WindowKindToggle from './explorer/summary/WindowKindToggle';
 import { windowKindOf } from './useWindowKind';
 import { ObcButton } from '@oicl/openbridge-webcomponents-react/components/button/button';
 import {
-  EmptyState, WorkspaceHeader, QueryError, PanelHead, fmtDateTime,
+  EmptyState, WorkspaceHeader, QueryError, PanelHead,
 } from './shared';
 import { useCpmScope } from './plantScope';
 import GateRollup from './GateRollup';
@@ -38,10 +41,11 @@ import { loopSortOf, type LoopSort } from './performance/loopSort';
 import { useLoopRank } from './performance/useLoopRank';
 import { usePerfLoopTypes } from './performance/usePerfLoopTypes';
 import { RoleSelect } from './performance/PerfLoopTypeParts';
-import { buildTierGroups, isRowFilter, latestWindowEnd, matrixViewOf, type MatrixView } from './gateStatus';
+import { buildTierGroups, isRowFilter, matrixViewOf, type MatrixView } from './gateStatus';
 import { useCpmLoops, useCpmResolutions, useFleetHeatmap, useFleetSummary } from '../../hooks/useCpm';
 import { useFleetKpis } from './kpi/useFleetKpis';
-import { fleetFreshness } from './verdictFreshness';
+import { LastCalculated } from './LastCalculated';
+import { useResultTime } from './useResultTime';
 import { explorerHref, pipelineHref, registryHref, windowsHref } from './cpaHref';
 import { effectiveInputFlags } from './inputLimits';
 import { inputContextOf } from './optionalInputs';
@@ -52,13 +56,6 @@ const HEALTH_FILTERS: { id: CpmHealthFilter; label: string }[] = [
   { id: 'stale-collection', label: 'Stale collection' },
   { id: 'active-affected', label: 'Active affected-device condition' },
 ];
-
-/** A fused window older than this is called out rather than shown as current: the rule before CHG-170, kept for a cplm-api
- *  without fleet/kpis newestResultAt. */
-const STALE_AFTER_MS = 3 * 3_600_000;
-
-const fmtAge = (ms: number) =>
-  ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`;
 
 export const CpmPerformance: React.FC = () => {
   const [params, setParams] = useSearchParams();
@@ -175,15 +172,9 @@ export const CpmPerformance: React.FC = () => {
     () => buildTierGroups(heatmap.data?.gateKeys ?? []), [heatmap.data?.gateKeys]);
   const orderedGateKeys = useMemo(() => tierGroups.flatMap(g => g.keys), [tierGroups]);
 
-  // Staleness: a diagnostic screen that silently shows yesterday's verdicts as
-  // current is the dangerous failure mode. CHG-170 (owner answer 2): the fleet KPI answer's newest result, by the Overview's
-  // rule (Stale once older than basis.freshSeconds) - the field Pipeline Health's Last fused verdict reads, so the two agree.
-  // A cplm-api without the field keeps the heatmap's newest window and 3 h.
-  const heatmapNewest = useMemo(() => latestWindowEnd(heatmapLoops), [heatmapLoops]);
-  const freshness = fleetFreshness(fleetKpis.data);
-  const newestWindow = freshness ? freshness.at : heatmapNewest;
-  const windowAgeMs = newestWindow != null ? Date.now() - newestWindow : null;
-  const stale = freshness ? freshness.stale : windowAgeMs != null && windowAgeMs > STALE_AFTER_MS;
+  // A diagnostic screen that silently shows yesterday's verdicts as current is the dangerous failure mode: the header says when
+  // the figures were calculated, by the Overview's rule (CHG-170, CHG-455).
+  const result = useResultTime(fleetKpis.data, windowKind);
 
   const selectedRow = heatmapLoops.find(
     l => l.loopId.toLowerCase() === (selectedLoop ?? '').toLowerCase());
@@ -200,6 +191,7 @@ export const CpmPerformance: React.FC = () => {
         // 1m…60m results live in the Window Inspector, and the ? says so. The reason for a disabled button rides on a
         // wrapping span (ObcButton takes no title) and in the text (CHG-098, SME review 2 #29).
         actions={<>
+          <LastCalculated at={result.at} late={result.late} />
           {/* CHG-200 (final test #23): the reason for the disabled link is on screen, under it (ReasonedButton) */}
           <ReasonedButton className="ui-link" variant="flat" disabled={!selectedLoop} reason="Select a loop in the list first."
             title={selectedLoop ? `Per-window results for ${selectedLoop}` : undefined}
@@ -221,10 +213,10 @@ export const CpmPerformance: React.FC = () => {
       />
 
       <PerformanceKpis performance={fleetKpis.data?.performance} failed={fleetKpis.isError} fleetTotal={fleetTotal}
-        capability={summary.data?.capability} scope={scope.params} windowKind={windowKind} healthFiltered={Boolean(healthFilter)} />
+        capability={summary.data?.capability} scope={scope.params} windowKind={windowKind} healthFiltered={Boolean(healthFilter)}
+        past={result.past} />
 
       <section className="cpm-surface">
-        {/* A verdict's age is explained by the engine, not by this screen (A5): the line shows only when the data is stale. */}
         {/* CHG-156: the view toggle sits here, top right, beside How to read */}
         <PanelHead title="Gate summary"
           right={<>
@@ -232,21 +224,17 @@ export const CpmPerformance: React.FC = () => {
             <ObcButton variant="flat" onClick={() => setShowGuide(true)}>How to read</ObcButton>
           </>} />
         <div className="cpm-perf-bar">
-          {stale && windowAgeMs != null && newestWindow != null && (
-            <p className="cpm-freshness cpm-freshness--stale" role="status">
-              Stale · Newest fused window emitted {fmtAge(windowAgeMs)} ago ({fmtDateTime(new Date(newestWindow).toISOString())})
-              {canPipeline && (
-                <ObcButton className="ui-link" variant="flat" title="Whether the analysis is running and up to date"
-                  onClick={() => navigate(pipelineHref())}>
-                  Pipeline Health ↗
-                </ObcButton>
-              )}
-            </p>
+          {/* An old result is explained by the engine, not by this screen (A5) */}
+          {result.late && canPipeline && (
+            <ObcButton className="ui-link" variant="flat" title="Whether the analysis is running and up to date"
+              onClick={() => navigate(pipelineHref())}>
+              Pipeline Health ↗
+            </ObcButton>
           )}
         </div>
 
         {heatmap.isLoading && <EmptyState title="Loading gate matrix…" />}
-        {heatmap.isError && (
+        {heatmap.isError && heatmapLoops.length === 0 && (
           <QueryError title="Gate matrix unavailable" error={heatmap.error}
             retry={() => void heatmap.refetch()} />
         )}
@@ -293,6 +281,7 @@ export const CpmPerformance: React.FC = () => {
               rank={rank}
               toolbarStart={<>{conditionFilter}{roleFilter}</>}
               loopTypeOf={loopTypes.loopTypeOf}
+              pageTime={result.at}
               // CHG-377: under a role filter the list is short on purpose, not cut by the server
               fleetTotal={loopTypes.role ? null : heatmap.data?.total ?? fleetTotal}
               band={selectedRow && <SelectedLoopBand row={selectedRow} windowKind={windowKind} onOpenLoop={openLoop}

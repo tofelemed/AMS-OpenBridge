@@ -21,6 +21,10 @@ describe('calcMethod', () => {
     expect(calcMethod('CPLM-014').formula).toBe('samples inside the band ÷ samples');
   });
 
+  it('caps CPLM-090 until 2 of the last 3 complete windows agree (CHG-457)', () => {
+    expect(calcMethod('CPLM-090').text).toMatch(/0\.54 until the finding is seen in 2 of the last 3 complete windows/);
+  });
+
   it('does not clamp completeness to 1', () => {
     expect(calcMethod('CPLM-001').text).toMatch(/above 1/);
   });

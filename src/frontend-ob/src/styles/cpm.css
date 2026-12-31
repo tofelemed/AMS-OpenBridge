@@ -372,19 +372,6 @@
 .cpm-matrix-toolbar__count { margin-left: auto; color: var(--traverse-text-secondary); font-size: var(--cpm-text-small); }
 .cpm-matrix-pager { display: flex; justify-content: center; margin-top: 12px; }
 
-/* ── Freshness / staleness ── */
-.cpm-freshness { margin: 0 0 10px; font-size: var(--cpm-text-small); color: var(--traverse-text-secondary); }
-.cpm-freshness--stale {
-  /* on the caution CONTAINER background the readable text is the theme's active text, not on-caution (black on the night
-     theme's dark caution container measured 1.3:1 in the lab sweep 2026-10-15) */
-  color: var(--element-active-color);
-  background: var(--tone-warning-bg, var(--container-section-color));
-  border: 1px solid var(--tone-warning);
-  border-radius: 6px;
-  padding: 4px 8px;
-  display: inline-block;
-  font-weight: 600;
-}
 
 /* ── The on-demand guidance toggle ── */
 .cpm-help-toggle {
@@ -990,9 +977,7 @@
 /* The route under a KPI number stays on one line inside a narrow tile. */
 .cpm-kpi__action > obc-button { white-space: nowrap; }
 
-/* ── Phase 2 (Performance): freshness line carries its Pipeline Health route;
-   the matrix loop cell reads as a route (chevron), still a native grid cell. */
-.cpm-freshness { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* ── Phase 2 (Performance): the matrix loop cell reads as a route (chevron), still a native grid cell. */
 .cpm-matrix__loop-btn:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 
 /* ── Phase 3 (Explorer › Summary): gate strip + selected gate + calculations ── */

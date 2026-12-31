@@ -13,15 +13,13 @@
   outline-offset: 2px;
 }
 
-/* One row above the gate tiles: the stale line when there is one, and How to read at the end */
+/* One row above the gate tiles: the way to Pipeline Health while the results are old (CHG-455) */
 .cpm-perf-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
   gap: var(--traverse-space-2) var(--traverse-space-4);
 }
-.cpm-perf-bar .cpm-freshness { margin: 0 auto 0 0; }
 
 /* The fusion column keeps its full width: the Result column scrolls with the table instead of covering the last gates,
    and a tier heading never wraps or clips */

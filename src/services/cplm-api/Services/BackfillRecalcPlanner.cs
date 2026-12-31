@@ -38,7 +38,9 @@ public static class BackfillRecalcPlanner
     /// How far before its first mark a job reads: the first mark's 24 h window, plus the warm-up marks whose verdicts feed the
     /// persistence history. CHG-421 (SME review R02 15.1): persistence counts DISJOINT windows, so the history must reach back
     /// (P - 1) windows of the longest fused kind (24 h) - the old P marks would leave a recalculated window with fewer votes than
-    /// live had (live and recalculation must agree). Never less than the old P marks.
+    /// live had (live and recalculation must agree). Never less than the old P marks. CHG-457: live now skips windows it could not
+    /// judge and looks back up to 96 h for complete ones; the warm-up stays, because a recalculation reads the repaired historian,
+    /// where the windows of this range are complete. A loop in manual for longer than this range can keep one vote fewer than live.
     /// </summary>
     public static long WarmupMs(int persistenceWindows) =>
         DayMs + Math.Max(persistenceWindows * MarkMs, (persistenceWindows - 1L) * DayMs);

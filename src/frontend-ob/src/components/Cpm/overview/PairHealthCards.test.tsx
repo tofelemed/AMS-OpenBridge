@@ -66,6 +66,26 @@ describe('Overview: cascade and device health', () => {
     expect(new URLSearchParams(link.getAttribute('href')!.split('?')[1]).get('review')).toBe('counted-on-partner');
   });
 
+  // CHG-455: without a result in the last 24 hours nothing could be counted, so 0 would be a false all clear
+  it('shows — for Device health when no result came in the last 24 hours, and a real 0 otherwise', () => {
+    const at = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    const value = (newestResultAt: string | null | undefined, loops = 0) => {
+      vi.mocked(useFleetKpis).mockReturnValue({ data: { ...base, newestResultAt }, isError: false } as never);
+      vi.mocked(useHealthEffects).mockReturnValue(effects(loops, 12) as never);
+      show();
+      const card = screen.getByRole('link', { name: /Device health/ });
+      const seen = [card.querySelector('.cpm-kpicard__value')!.textContent, card.textContent];
+      cleanup();
+      return seen;
+    };
+    expect(value(at(25))[0]).toBe('—');
+    expect(value(at(25))[1]).toContain('No result in the last 24 hours');
+    expect(value(null)[0]).toBe('—');
+    expect(value(at(2))[0]).toBe('0');
+    expect(value(undefined)[0]).toBe('0');
+    expect(value(at(25), 3)[0]).toBe('3');
+  });
+
   it('shows Device health with its denominator once a loop in scope has a device, reading the summary in the same scope', () => {
     vi.mocked(useHealthEffects).mockReturnValue(effects(3, 12) as never);
     show();

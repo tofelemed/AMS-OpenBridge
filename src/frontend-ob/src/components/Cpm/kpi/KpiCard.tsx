@@ -14,6 +14,9 @@
  * CHG-186 (owner review item 8): the same layout with neither `to` nor `onOpen` is a plain tile (the Investigation's result
  * facts, which open nothing): title and ? tip, then the value and bar. `Icon` is optional there, and `tip` replaces the tip's
  * `sub` / `title` text when the explanation is a block of its own.
+ *
+ * CHG-456: `also` ("+16 detected") is a second link beside the number of a headed link card. The card is then a plain box whose
+ * own link covers it, with the second link above that area, so no link sits in a link. Tab order: the card, then the second link.
  */
 import React, { useId } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
@@ -48,11 +51,14 @@ export const KpiCard: React.FC<{
   group?: string;
   /** `headed` without `to`: the ? tip's content, in place of `sub` and `title` (CHG-186). */
   tip?: React.ReactNode;
+  /** `headed` with `to` only: a second, small link beside the number (CHG-456); `past` greys it with the card. */
+  also?: { text: string; to: string; past?: boolean };
   /** `onOpen` opens a dialog (the default); false when it opens a tab or a page part instead (CHG-195, System Response). */
   opensDialog?: boolean;
-}> = ({ Icon, value, label, sub, tone = 'muted', title, to, size = 'regular', headed = false, relevant = false, iconTone = 'none', onOpen, bar, group, tip, opensDialog = true }) => {
+}> = ({ Icon, value, label, sub, tone = 'muted', title, to, size = 'regular', headed = false, relevant = false, iconTone = 'none', onOpen, bar, group, tip, also, opensDialog = true }) => {
   const tipId = useId();
   const valueId = useId();
+  const labelId = useId();
   const cls = `cpm-kpicard cpm-kpicard--${tone} cpm-kpicard--${size}${headed ? ' cpm-kpicard--headed' : ''}${relevant ? ' cpm-kpicard--relevant' : ''}`;
 
   // CHG-185: the title opens the dialog and its click area covers the card; the ? tip sits above it, so a tap on the ? opens the tip.
@@ -100,11 +106,15 @@ export const KpiCard: React.FC<{
   const body = headed ? (
     <>
       <span className="cpm-kpicard__head">
-        <span className="cpm-kpicard__label">{label}</span>
+        <span className="cpm-kpicard__label" id={labelId}>{label}</span>
         {Icon && <span className={`cpm-kpicard__icon cpm-kpicard__icon--${iconTone}`} aria-hidden><Icon /></span>}
       </span>
       <span className="cpm-kpicard__figure">
-        <span className="cpm-kpicard__value">{value}</span>
+        <span className="cpm-kpicard__value" id={valueId}>{value}</span>
+        {to && also && (
+          <RouterLink className={`cpm-link cpm-kpicard__also${also.past ? ' cpm-kpicard__also--past' : ''}`} to={also.to}
+            aria-label={`${also.text}: ${label}`}>{also.text}</RouterLink>
+        )}
       </span>
       <span className="cpm-kpicard__tip" id={tipId} role="tooltip">
         <strong>{sub}</strong>{title && <span>{title}</span>}
@@ -122,6 +132,12 @@ export const KpiCard: React.FC<{
       {bar != null && <Bar value={bar} />}
       {sub ? <span className="cpm-kpicard__sub">{sub}</span> : null}
     </>
+  );
+  if (headed && to && also) return (
+    <div className={`${cls} cpm-kpicard--link cpm-kpicard--open cpm-kpicard--also`}>
+      <RouterLink className="cpm-kpicard__opener" to={to} aria-labelledby={`${labelId} ${valueId}`} aria-describedby={tipId} />
+      {body}
+    </div>
   );
   if (headed && to) return <RouterLink className={`${cls} cpm-kpicard--link`} to={to} aria-describedby={tipId}>{body}</RouterLink>;
   if (onOpen) return <button type="button" className={`${cls} cpm-kpicard--link`} title={title} aria-haspopup="dialog" onClick={onOpen}>{body}</button>;

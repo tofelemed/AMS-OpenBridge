@@ -38,6 +38,16 @@ describe('KPI proof words (CHG-082)', () => {
     expect(contextText(row({ inputs: { goodErrorPct: null, errorPctOfSpan: null } }), 'assessed')).toBe('');
   });
 
+  // CHG-456: a detected list is explained as its card is
+  it('gives a detected loop the inputs and the calculation of its card', () => {
+    const r = row({ inputs: { periodS: 420, acfRegularity: 0.31, travelPerDay: 900 } });
+    for (const [detected, card] of [['oscillating-detected', 'oscillating'], ['valve-detected', 'valve'], ['effort-detected', 'effort']] as const) {
+      expect(contextText(r, detected)).toBe(contextText(r, card));
+      expect(contextText(r, detected)).not.toBe('');
+      expect(proofLinks(r, detected)).toEqual(proofLinks(r, card));
+    }
+  });
+
   it('no evidence score without a verdict; links reach the loop, its window, the formula and the trend', () => {
     expect(verdictText(row({ state: 'NotAssessable', reason: 'INCOMPLETE_DATA', evidenceScore: null }))).toBe('Not assessable — incomplete data');
     expect(verdictText(row({ diagnosis: 'NO_CALL', evidenceScore: 10 }))).toBe('No fault identified · evidence 10');

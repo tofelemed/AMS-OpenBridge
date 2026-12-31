@@ -79,3 +79,11 @@
   .cpm-gate-actions__primary { grid-area: primary; margin-inline-start: 0; }
   .cpm-gate-actions__links { grid-area: links; justify-content: flex-start; gap: var(--traverse-space-1) var(--traverse-space-3); }
 }
+
+/* CHG-455: when the figures of the page were calculated, first of the header's controls, only once they are old. */
+.cpm-lastcalc {
+  color: var(--traverse-status-warning-fg);
+  font-size: var(--traverse-type-metadata);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}

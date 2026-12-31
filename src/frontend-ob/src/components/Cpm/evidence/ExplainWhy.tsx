@@ -26,6 +26,8 @@ import { StatusBadge } from '../../../ui/StatusBadge';
 const LIMITS_GATE: Record<string, string[]> = {
   ...INPUT_LIMITS_GATE, NO_VALID_CYCLE: ['G5', 'G7', 'G8', 'G9', 'G15'],
   INSUFFICIENT_SAMPLES: ['*'], QUALITY_UNKNOWN: ['*'], AREA_OUT_OF_BAND: ['G9'], PERIOD_OUT_OF_BAND: ['G5', 'G6'],
+  // CHG-457: limits on the score G15 gives (PERSISTENCE_CAP is its "complete windows" row)
+  FEW_PERIODS: ['G15'], VALVE_NOT_MOVING: ['G15'], EFFORT_NOT_SCALED: ['G15'], PV_RANGE_SUSPECT: ['G4', 'G15'], AT_LIMIT: ['G15'],
 };
 
 export interface WhyInput {

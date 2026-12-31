@@ -16,6 +16,7 @@ import { ObiPending } from '@oicl/openbridge-webcomponents-react/icons/icon-pend
 import { ObiLinkRemove } from '@oicl/openbridge-webcomponents-react/icons/icon-link-remove';
 import { ObiLink } from '@oicl/openbridge-webcomponents-react/icons/icon-link';
 import { ValveIcon } from './kpiIcons';
+import { cardOf } from './fleetKpiView';
 import type { FleetKpiBasis, FleetKpiFigure, FleetKpiKey } from '../../../api/cpm/fleetKpis';
 
 export interface KpiMeta {
@@ -26,7 +27,7 @@ export interface KpiMeta {
 
 const pc = (v: number) => `${Math.round(v * 100)} %`;
 
-export const KPI_META: Partial<Record<FleetKpiKey, KpiMeta>> = {
+const CARD_META = {
   acceptable: { Icon: ObiSpeedGood,
     // CHG-093 (SME review 2 #12): no fault identified is a diagnosis; acceptable control needs its own performance criteria
     formula: 'count(no fault identified ∧ AUTO ≥ normal-mode limit ∧ time at OP limit ≤ saturation limit ∧ G3 pass ∧ G4 not strong) ÷ monitored loops',
@@ -49,7 +50,8 @@ export const KPI_META: Partial<Record<FleetKpiKey, KpiMeta>> = {
     threshold: () => 'Suspected or confirmed stiction / backlash' },
   effort: { Icon: ObiBoltGoogle,
     formula: 'count(diagnosis ∈ {SUSPECTED, CONFIRMED}_EXCESSIVE_EFFORT) ÷ assessed loops',
-    threshold: () => 'Suspected or confirmed (OP travel, reversals)' },
+    // CHG-457: the score is this ratio ÷ 8, so 75 is reached at 6
+    threshold: () => 'Suspected or confirmed: valve movement ≥ 6 × the PV movement, in % of range' },
   saturated: { Icon: ObiLimitsOutsideOver,
     formula: 'count(time with OP fully open or closed ÷ window time > limit) ÷ loops with a measured OP',
     threshold: b => `> ${pc(b.saturationMax)} of the window at an OP limit` },
@@ -69,6 +71,19 @@ export const KPI_META: Partial<Record<FleetKpiKey, KpiMeta>> = {
   'counted-on-partner': { Icon: ObiLink,
     formula: 'count(cascade members whose problem the engine counted on the partner loop) ÷ assessed loops',
     threshold: () => 'The pair’s problem is counted once, on the other loop' },
+} satisfies Partial<Record<FleetKpiKey, KpiMeta>>;
+
+/** CHG-456: a detected list has its card's icon and formula, with the weaker bands. */
+const detected = (card: KpiMeta): KpiMeta => ({
+  Icon: card.Icon, formula: card.formula.replace('{SUSPECTED, CONFIRMED}', '{DETECTED, CLASSIFIED}'),
+  threshold: () => 'Detected: score 35 to 74, or found in one window so far',
+});
+
+export const KPI_META: Partial<Record<FleetKpiKey, KpiMeta>> = {
+  ...CARD_META,
+  'oscillating-detected': detected(CARD_META.oscillating),
+  'valve-detected': detected(CARD_META.valve),
+  'effort-detected': detected(CARD_META.effort),
 };
 
 export const basisShort = (b: FleetKpiBasis): string => `Newest result ≤ ${Math.round(b.freshSeconds / 60)} min old`;
@@ -80,4 +95,4 @@ const ICON_TONE: Partial<Record<FleetKpiKey, KpiIconTone>> = {
   'cascade-open': 'warn',   // CHG-376
 };
 export const kpiIconTone = (f: Pick<FleetKpiFigure, 'key' | 'count'>): KpiIconTone =>
-  (f.key === 'acceptable' ? (f.count > 0 ? 'good' : 'none') : ICON_TONE[f.key] ?? 'none');
+  (f.key === 'acceptable' ? (f.count > 0 ? 'good' : 'none') : ICON_TONE[cardOf(f.key)] ?? 'none');

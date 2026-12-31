@@ -15,7 +15,7 @@ describe('evidence score', () => {
     const valve = 'selected_family=stiction, family_score=1.000, weighted=0.4, confidence=0.890, G14_cap=0.89, class=TIC';
     expect(evidenceScoreCap(valve, 0.89)).toBe('capped at 89: a valve cause cannot be confirmed without valve position (G14)');
     expect(evidenceScoreCap('selected_family=oscillation, family_score=1.000, confidence=1.000, G14_cap=0.89', 1)).toBeNull();
-    expect(evidenceScoreCap('selected_family=oscillation, confidence=0.540, G14_cap=0.89; persistence_cap agree=1/3', 0.54))
-      .toBe('capped at 54: not yet persistent (1 of 3 windows agree)');
+    expect(evidenceScoreCap('selected_family=oscillation, confidence=0.540, G14_cap=0.89; persistence_cap agree=1/2', 0.54))
+      .toBe('capped at 54: found in 1 of the 2 complete windows needed');
   });
 });

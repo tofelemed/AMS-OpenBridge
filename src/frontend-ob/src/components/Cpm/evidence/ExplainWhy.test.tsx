@@ -54,16 +54,27 @@ describe('MeasuredCheck, the whole-window sentence', () => {
 
 describe('MeasuredCheck, the gate head control', () => {
   it('opens a dialog with the cyan head, loop · gate, and a measure · measured · required · pass / fail table', () => {
-    rowWith({ metrics: { persistence_agree_count: 2, persistence_windows_required: 3 } });
+    rowWith({ metrics: { persistence_agree_count: 1, persistence_windows_required: 3 } });
     check('G15');
     const d = openDialog();
     expect(d.textContent).toContain('FIC10405 · G15');
     expect(within(d).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Measure', 'Measured', 'Required', 'Pass / fail']);
-    const r = within(d).getByRole('row', { name: /Agreeing windows/ });
-    expect(r.textContent).toContain('≥ 3 to persist');
+    const r = within(d).getByRole('row', { name: /Complete windows with this finding/ });
+    expect(r.textContent).toContain('2 of the last 3');
     expect(r.textContent).toContain('Fail');
     expect(within(d).queryByText(/What remains open/)).toBeNull();          // nothing open: no section, no "Nothing open" line
     expect(within(d).queryByText(/Nothing this window flags/)).toBeNull();
+  });
+
+  // CHG-457: what kept the score of this window down, at the gate that gives the score
+  it('names the limits of the score under What remains open of G15', () => {
+    rowWith({ observabilityFlags: ['FEW_PERIODS', 'EFFORT_NOT_SCALED', 'PV_RANGE_SUSPECT'] });
+    check('G15');
+    expect(within(openDialog('What remains open')).getAllByRole('listitem').map(li => li.textContent)).toEqual([
+      'Fewer than 3 full oscillation periods could be checked: too few to confirm',
+      'No usable PV range: excessive effort stays detected',
+      'PV range looks wrong: the PV moves more than this range allows',
+    ]);
   });
 
   it('shows "State check" and no measured button for a gate that reports only a state', () => {
@@ -105,7 +116,7 @@ describe('MeasuredCheck, the gate head control', () => {
 
   it('does not repeat "required" under the Required heading', () => {
     expect(requiredText('≥ 5 required')).toBe('≥ 5');
-    expect(requiredText('≥ 3 required to persist')).toBe('≥ 3 to persist');
+    expect(requiredText('2 of the last 3 required')).toBe('2 of the last 3');
     expect(requiredText('no threshold configured for this profile')).toBe('No threshold configured');
     expect(requiredText('')).toBe('—');
   });

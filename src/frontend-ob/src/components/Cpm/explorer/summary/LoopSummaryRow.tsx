@@ -1,11 +1,11 @@
 /**
- * The loop's assessment in the band, on the Summary tab only: the result with the age and any blocking count on one line, so a
- * stale or blocked loop cannot look fine without a click, and one fact line under it. CHG-158 (owner review): the window end is
- * said once — its age when old (the time on hover), else its time — and not with the window kind the page switch shows.
+ * The loop's assessment in the band, on the Summary tab only: the result with any blocking count on one line, so a blocked loop
+ * cannot look fine without a click, and one fact line under it. CHG-455: when the window ended is said beside the page's 12h / 24h
+ * switch ("Last calculated …", CpmExplorer), so not here.
  * Review evidence → is the next step (the Evidence Workbench); Open details holds the full card, next check, readiness and
  * limitations. The dialog does not repeat who the loop is: the band names it, Loop model & setup holds its type and criticality.
- * CHG-226: a result kept until a new one arrives says so on the fact line, where the window time is ("Last stored result · 23 Nov
- * · 10:15"); when that is the window's own end, the label takes the place of the window end and its age.
+ * CHG-226: a result kept until a new one arrives says so on the fact line ("Last stored result · 23 Nov · 10:15"), only when its
+ * time is not the window end the page shows.
  */
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -17,7 +17,6 @@ import { Dialog } from '../../../../ui/Dialog';
 import { evidenceScoreText } from '../../evidenceScore';
 import { hasVerdict } from '../../metricAvailability';
 import { persistingText } from '../../overview/priorityReason';
-import { fmtWhen } from '../../blocks/whenText';
 import { HISTORY_QUERY } from '../historyQuery';
 import { loopHealthSummary } from '../../health/TransmitterHealthPanel';
 import { useInstrumentHealth } from '../../health/useInstrumentHealth';
@@ -26,8 +25,8 @@ import { isNoVerdictYet } from '../LoopWorkspace';
 import { readinessCauses, type ExplorerTab } from '../readinessCauses';
 import LoopSummaryCard, { workbenchExit } from './LoopSummaryCard';
 import { useLoopKpis } from './useLoopKpis';
-import { conditionOf, windowAgeOf } from './summaryText';
-import { lastStoredText, storedAtShownTime } from '../../storedResult';
+import { conditionOf } from './summaryText';
+import { storedUnlessShown } from '../../storedResult';
 
 export const LoopSummaryRow: React.FC<{
   loop: CpmLoop;
@@ -47,9 +46,7 @@ export const LoopSummaryRow: React.FC<{
   const failed = gates.isError && !isNoVerdictYet(gates.error);
   const condition = conditionOf(gates.data?.diagnosis ?? 'NOT_EVALUATED');
   const result = gates.isLoading ? 'Loading…' : failed ? 'Verdict unavailable' : condition.label;
-  const stored = lastStoredText(gates.data);
-  const storedIsWindowEnd = storedAtShownTime(gates.data, gates.data?.windowEnd);
-  const age = gates.data && !storedIsWindowEnd ? windowAgeOf(gates.data, windowKind) : null;
+  const stored = storedUnlessShown(gates.data, gates.data?.windowEnd);
   const summary = readinessCauses(readiness.data, loop.loopId);
   const readinessInCard = !!gates.data && !!summary && summary.blocking === 0;
   const health = loopHealthSummary(instrumentHealth.data);
@@ -57,10 +54,9 @@ export const LoopSummaryRow: React.FC<{
   const openEpisode = events.data?.events.find(e => e.window_kind === windowKind && !e.closed_at);
   const persisting = persistingText(openEpisode?.opened_at ?? null, Date.now());
   const score = gates.data && hasVerdict(gates.data.diagnosis) ? evidenceScoreText(gates.data.confidence) : '';
-  const ended = gates.data?.windowEnd ? fmtWhen(gates.data.windowEnd) : '';
-  // Missing facts are left out, never shown as zero. A recent window says when it ended here; an old one says its age above.
+  // Missing facts are left out, never shown as zero.
   const fact = [
-    !age && ended && !storedIsWindowEnd ? `window ended ${ended}` : '', stored ?? '',
+    stored ?? '',
     inBand != null ? `${Math.round(inBand * 100)} % in band` : '', persisting !== '—' ? persisting : '', score,
   ].filter(Boolean).join(' · ');
 
@@ -69,7 +65,6 @@ export const LoopSummaryRow: React.FC<{
       <div className="cpm-band__result cpm-band__result--stack">
         <p className="cpm-band__headline">
           <strong>{result}</strong>
-          {age && <span className="cpm-band__tag" title={`The latest ${windowKind} window ended ${ended}`}>window ended {age}</span>}
           {!!summary?.blocking && <span className="cpm-band__tag">{summary.blocking} blocking</span>}
         </p>
         {fact && <p className="cpm-band__facts">{fact}</p>}

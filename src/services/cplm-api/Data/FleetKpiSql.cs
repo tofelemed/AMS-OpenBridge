@@ -6,6 +6,8 @@
 // tile counts and the drill-down rows can never disagree.
 // CHG-226: while the newest row is a refill window after a Flink restart (RefillSql), the loop's last real verdict in reach is read
 // as well (f_*, a third probe that only runs for a warming_up newest row) and classified in its place; freshness stays the newest row's.
+// CHG-455: the payload (about 11 KB, stored compressed) is unpacked ONCE per loop (Unpacked); every ->> on the stored column unpacks
+// it again, about 35 times per loop: 200 loops took 4.6-5.9 s instead of 0.3-0.4 s.
 namespace Traverse.CplmApi.Data;
 
 public static class FleetKpiSql
@@ -51,6 +53,36 @@ public static class FleetKpiSql
                     THEN (({a}.payload->'cascade') - 'state_segments')::text END AS {a}_cascade
         """;
 
+    /// <summary>One probe's row with its payload unpacked in memory. The probe picks its row first (LIMIT inside), then the
+    /// payload is unpacked for that row alone; OFFSET 0 keeps the planner from merging the two steps again.</summary>
+    private static string Unpacked(string probe) => $"""
+            SELECT p.window_end, p.diagnosis, p.confidence, p.payload || '{"{}"}'::jsonb AS payload, p.good_error_pct, p.mae
+            FROM (
+        {probe}
+            ) p OFFSET 0
+        """;
+
+    private static readonly string Newest = Unpacked("""
+            SELECT g.window_end, g.diagnosis, g.confidence, g.payload, g.good_error_pct, g.mae
+            FROM analytics.cplm_gate_results g
+            WHERE lower(g.loop_id) = lower(r.loop_id) AND g.window_kind = @windowKind AND g.purpose = 'LIVE'
+              AND g.window_end <= @asOf
+            ORDER BY g.window_end DESC NULLS LAST, g.created_at DESC
+            LIMIT 1
+        """);
+
+    private static readonly string RefillVerdict = Unpacked($"""
+            SELECT g.window_end, g.diagnosis, g.confidence, g.payload, g.good_error_pct, g.mae
+            FROM analytics.cplm_gate_results g
+            WHERE {RefillSql.Refilling("n", "@asOf", "@freshSeconds")} AND NOT {RefillSql.IsVerdict("n")}
+              AND lower(g.loop_id) = lower(r.loop_id) AND g.window_kind = @windowKind AND g.purpose = 'LIVE' AND g.source = 'flink'
+              AND g.diagnosis IS NOT NULL AND g.diagnosis <> 'INSUFFICIENT_DATA'
+              AND g.window_end <= @asOf
+              AND g.window_end >= {RefillSql.CoverageFrom("n")} - {RefillSql.WindowLength}
+            ORDER BY g.window_end DESC NULLS LAST, g.created_at DESC
+            LIMIT 1
+        """);
+
     public static readonly string Rows = $"""
         SELECT r.loop_id, r.display_name, r.site, r.area, r.unit, r.loop_type, r.criticality,
         {Window("n")},
@@ -66,26 +98,13 @@ public static class FleetKpiSql
                v.diagnosis             AS v_diagnosis
         FROM cpm.loop_registry r
         LEFT JOIN LATERAL (
-            SELECT g.window_end, g.diagnosis, g.confidence, g.payload, g.good_error_pct, g.mae
-            FROM analytics.cplm_gate_results g
-            WHERE lower(g.loop_id) = lower(r.loop_id) AND g.window_kind = @windowKind AND g.purpose = 'LIVE'
-              AND g.window_end <= @asOf
-            ORDER BY g.window_end DESC NULLS LAST, g.created_at DESC
-            LIMIT 1
+        {Newest}
         ) n ON TRUE
         -- CHG-226: while the newest row is a fresh refill window (flagged, ended within @freshSeconds of @asOf), the last real verdict
         -- of the streaming engine within one window length of the refill's coverage start; the leading conditions name only the
         -- outer row, so for a newest row that is not a refill window no index is touched
         LEFT JOIN LATERAL (
-            SELECT g.window_end, g.diagnosis, g.confidence, g.payload, g.good_error_pct, g.mae
-            FROM analytics.cplm_gate_results g
-            WHERE {RefillSql.Refilling("n", "@asOf", "@freshSeconds")} AND NOT {RefillSql.IsVerdict("n")}
-              AND lower(g.loop_id) = lower(r.loop_id) AND g.window_kind = @windowKind AND g.purpose = 'LIVE' AND g.source = 'flink'
-              AND g.diagnosis IS NOT NULL AND g.diagnosis <> 'INSUFFICIENT_DATA'
-              AND g.window_end <= @asOf
-              AND g.window_end >= {RefillSql.CoverageFrom("n")} - {RefillSql.WindowLength}
-            ORDER BY g.window_end DESC NULLS LAST, g.created_at DESC
-            LIMIT 1
+        {RefillVerdict}
         ) f ON TRUE
         LEFT JOIN LATERAL (
             SELECT g.window_end, g.diagnosis

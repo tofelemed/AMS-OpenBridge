@@ -1688,11 +1688,6 @@ select.ob-input option {
 }
 .ams-conn__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .ams-conn__text span { color: var(--element-neutral-color); }
-.ams-conn__detail {
-  font-size: 0.75rem;
-  opacity: 0.75;
-  overflow-wrap: anywhere;
-}
 .ams-conn__retry {
   flex: 0 0 auto;
   padding: 6px 16px;

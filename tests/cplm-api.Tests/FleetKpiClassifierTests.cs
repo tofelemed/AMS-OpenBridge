@@ -46,6 +46,43 @@ public sealed class FleetKpiClassifierTests
         man.Denominator.Should().Be(1, "loops with a measured manual share");
     }
 
+    [Fact]
+    public void The_three_finding_cards_carry_the_loops_that_are_only_detected()   // CHG-456
+    {
+        var loops = new[] { "SUSPECTED_OSCILLATION", "DETECTED_OSCILLATION", "CLASSIFIED_OSCILLATION", "DETECTED_FINAL_ELEMENT_NONLINEARITY",
+            "CONFIRMED_EXCESSIVE_EFFORT", "NO_CALL" }.Select(d => C(Row(d))).Append(C(Row("DETECTED_EXCESSIVE_EFFORT", ageS: 7200))).ToList();
+        var figures = FleetKpiClassifier.Figures(loops, T);
+        (int, int?) Of(string key) => figures.Where(f => f.Key == key).Select(f => (f.Count, f.Detected)).Single();
+        Of("oscillating").Should().Be((1, 2));
+        Of("valve").Should().Be((0, 1));
+        Of("effort").Should().Be((1, 0), "a stale loop counts nowhere");
+        figures.Where(f => f.Key is not ("oscillating" or "valve" or "effort")).Should().OnlyContain(f => f.Detected == null);
+
+        figures.Select(f => f.Key).Should().NotContain(k => k.EndsWith("-detected"), "they are lists, not cards of their own");
+        foreach (var (key, label) in new[] { ("oscillating", "Oscillation detected"), ("valve", "Valve problem detected"), ("effort", "Excessive effort detected") })
+        {
+            var list = FleetKpiClassifier.ListFigure(loops, T, key + "-detected")!;
+            (list.Key, list.Label, list.Denominator, list.DenominatorLabel).Should().Be((key + "-detected", label, 6, "assessed loops"));
+            list.Count.Should().Be(loops.Count(l => FleetKpiClassifier.Matches(l, key + "-detected"))).And.Be(Of(key).Item2);
+            list.Rule.Should().Contain("12h");
+            FleetKpiBar.IsListKey(key + "-detected").Should().BeTrue();
+            FleetKpiBar.RowKey(key + "-detected").Should().Be(key, "ordered and explained by the parent's measure");
+            loops.Any(l => FleetKpiClassifier.Matches(l, key) && FleetKpiClassifier.Matches(l, key + "-detected")).Should().BeFalse();
+        }
+        FleetKpiClassifier.ListFigure(loops, T, "oscillating").Should().Be(figures.Single(f => f.Key == "oscillating"));
+        FleetKpiClassifier.ListFigure(loops, T, "bar-oscillating")!.Count.Should().Be(1);
+        FleetKpiClassifier.ListFigure(loops, T, "finding").Should().BeNull("as before: no figure of its own");
+    }
+
+    [Fact]
+    public void The_detected_count_is_left_out_of_the_JSON_of_every_other_figure()   // CHG-456
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(FleetKpiClassifier.Figures(new[] { C(Row("NO_CALL")) }, T),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        json.Split("\"detected\":0").Length.Should().Be(4);
+        json.Should().NotContain("\"detected\":null");
+    }
+
     private static KpiLoop C(KpiLoopRow r) => FleetKpiClassifier.Classify(r, T, Now);
 
     [Fact]

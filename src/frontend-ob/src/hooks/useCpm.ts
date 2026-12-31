@@ -139,10 +139,13 @@ export function useEventActions(id: number | undefined, enabled: boolean) {
   });
 }
 
-export function useLatestGates(loopId: string | undefined, windowKind = '12h', enabled = true) {
+/** `pollMs` (CHG-455): read a known result again at this interval, off the idle-session clock; a loop without one is not polled. */
+export function useLatestGates(loopId: string | undefined, windowKind = '12h', enabled = true, pollMs?: number) {
+  const read = ({ signal }: { signal?: AbortSignal }) => cpm.getLatestGates(loopId!, windowKind, signal);
   return useQuery({
     queryKey: KEYS.gatesLatest(loopId ?? '', windowKind),
-    queryFn: ({ signal }) => cpm.getLatestGates(loopId!, windowKind, signal),
+    queryFn: pollMs ? backgroundPoll(read) : read,
+    refetchInterval: q => (pollMs && q.state.data ? pollMs : false),
     enabled: enabled && !!loopId,
     // gates/latest answers 404 for a loop with no fused window yet. That is a
     // definitive answer, not a transient failure, so the global retry:2 turned

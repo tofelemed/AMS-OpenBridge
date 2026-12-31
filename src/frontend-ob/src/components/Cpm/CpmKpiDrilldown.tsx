@@ -6,6 +6,9 @@
  * its count), each with its measured value, verdict, window and links to the evidence. The calculation sits behind the
  * number's ?. The URL is the whole selection (shareable); the KPI, reason and range dropdowns rewrite it.
  * CHG-155 (owner review): the number and its share read on one baseline; no change since 24 h ago, no "matches" pill.
+ * CHG-455: when the figures were calculated, left of 12h | 24h, only once they are old (nothing while a trend day is picked: the list names it); a figure
+ * no loop was judged for is "—"; an old picture keeps its number without its colour.
+ * CHG-456: the detected lists (`<card>-detected`) follow their card in the dropdown, when the server has them.
  */
 import React, { useCallback, useMemo, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
@@ -20,7 +23,7 @@ import { overviewHref } from './cpaHref';
 import { useFleetKpiLoops, useFleetKpiTrend, useFleetKpis } from './kpi/useFleetKpis';
 import { KpiTrendChart } from './kpi/KpiTrendChart';
 import { kpiSeries, plantDayLabel, pointLabel, seriesRange } from './kpi/kpiTrend';
-import { KPI_GROUPS, pct, reasonLabel } from './kpi/fleetKpiView';
+import { KPI_GROUPS, assessedOf, denominatorText, detectedOf, figureText, hasBase, isAsOfNow, pct, reasonLabel } from './kpi/fleetKpiView';
 import { KPI_WHY } from './kpi/kpiProof';
 import { KPI_META, kpiIconTone } from './kpi/kpiMeta';
 import { KpiCalculation } from './kpi/KpiCalculation';
@@ -30,6 +33,8 @@ import { membershipsOf, typedMembershipOf } from '../../hooks/useLoopRelations';
 import { useStickyOffset } from './context/LoopContextBar';
 import WindowKindToggle from './explorer/summary/WindowKindToggle';
 import { WINDOW_KINDS, useWindowKind } from './useWindowKind';
+import { LastCalculated } from './LastCalculated';
+import { useResultTime } from './useResultTime';
 
 const PAGE = 25;
 const PAIR_KPIS: FleetKpiKey[] = ['cascade-open', 'counted-on-partner'];
@@ -77,14 +82,22 @@ export const CpmKpiDrilldown: React.FC = () => {
   const isBarState = kpi.startsWith('bar-');
   const measureKey = (list.data?.rows[0]?.rowKey ?? kpi) as FleetKpiKey;
   const meta = KPI_META[measureKey];
+  const result = useResultTime(k, windowKind);
+  const assessed = k && assessedOf(k);
+  const known = !!figure && hasBase(figure, assessed);
+  const iconTone = figure && known && !(result.past && !isAsOfNow(measureKey)) ? kpiIconTone({ key: measureKey, count: figure.count }) : 'none';
   const options = useMemo(() => [
-    ...KPI_GROUPS.flatMap(g => g.keys).map(key => ({ key, label: k?.kpis.find(f => f.key === key)?.label ?? key })),
+    ...KPI_GROUPS.flatMap(g => g.keys).flatMap(key => {
+      const f = k?.kpis.find(x => x.key === key);
+      const detected = detectedOf(key);
+      return [{ key, label: f?.label ?? key }, ...(detected && (f?.detected != null || detected.key === kpi) ? [detected] : [])];
+    }),
     // CHG-379 (loop types Phase 6B round 2a): the cascade KPIs, only when the scope has them (the server sends them then)
     ...(k?.kpis ?? []).filter(f => PAIR_KPIS.includes(f.key)).map(f => ({ key: f.key, label: f.label })),
     ...DRILL_ONLY,
     // CHG-127: a state of the Overview bar, so a segment's list can say which state it shows
     ...(k?.segments ?? []).map(s => ({ key: s.key, label: `State: ${s.label}` })),
-  ], [k]);
+  ], [k, kpi]);
   const go = (next: Record<string, string | null>) => {
     setPage(0);
     setParams(p => { for (const [key, v] of Object.entries(next)) { if (v) p.set(key, v); else p.delete(key); } return p; });
@@ -114,21 +127,22 @@ export const CpmKpiDrilldown: React.FC = () => {
           </select>
           {figure && (
             <span className="cpm-kpi-figure">
-              {meta && <span className={`cpm-kpi-figure__icon cpm-kpicard__icon cpm-kpicard__icon--${kpiIconTone({ key: measureKey, count: figure.count })}`} aria-hidden><meta.Icon /></span>}
-              <span className="cpm-kpicard__value">{figure.count}</span>
+              {meta && <span className={`cpm-kpi-figure__icon cpm-kpicard__icon cpm-kpicard__icon--${iconTone}`} aria-hidden><meta.Icon /></span>}
+              <span className="cpm-kpicard__value">{figureText(figure, assessed)}</span>
               <span className="cpm-kpi-figure__of">
-                of {figure.denominator} {figure.denominatorLabel} · <strong>{pct(figure.count, figure.denominator)} %</strong>
+                {denominatorText(figure)}{known && <> · <strong>{pct(figure.count, figure.denominator)} %</strong></>}
               </span>
               {k && <KpiCalculation figure={figure} meta={meta} why={KPI_WHY[measureKey]} kpis={k} />}
             </span>
           )}
           <div className="cpm-band__end">
+            {!day && <LastCalculated at={result.at} late={result.late} />}
             <WindowKindToggle value={windowKind} kinds={WINDOW_KINDS} onChange={k2 => { setPage(0); setWindowKind(k2); }} />
           </div>
         </div>
       </div>
 
-      {kpis.isError && <QueryError title="KPI unavailable" error={kpis.error} retry={() => void kpis.refetch()} />}
+      {kpis.isError && !k && <QueryError title="KPI unavailable" error={kpis.error} retry={() => void kpis.refetch()} />}
 
       {!isBarState && (
       <section className="cpm-surface cpm-kpi-trend" aria-label={`Trend, last ${rangeLabel}`}>
@@ -145,7 +159,7 @@ export const CpmKpiDrilldown: React.FC = () => {
               {KPI_TREND_RANGES.map(r => <option key={r.days} value={r.days}>{r.label}</option>)}
             </select>
           </>} />
-        {trend.isError && <QueryError title="The trend is unavailable" error={trend.error} retry={() => void trend.refetch()} />}
+        {trend.isError && !trend.data && <QueryError title="The trend is unavailable" error={trend.error} retry={() => void trend.refetch()} />}
         {!trend.data && !trend.isError && <EmptyState title={`Loading the last ${rangeLabel}…`} />}
         {trend.data && (
           <>
@@ -175,7 +189,7 @@ export const CpmKpiDrilldown: React.FC = () => {
               onChange={e => { setSearch(e.target.value); setPage(0); }} />
           </div>
         </div>
-        {list.isError && <QueryError title="The loop list is unavailable" error={list.error} retry={() => void list.refetch()} />}
+        {list.isError && !list.data && <QueryError title="The loop list is unavailable" error={list.error} retry={() => void list.refetch()} />}
         {list.data && list.data.rows.length === 0 && (
           <EmptyState title={search ? 'No loop matches the search'
             // days stored before the capability flag existed carry no list: say so, not "no loop"
@@ -185,7 +199,7 @@ export const CpmKpiDrilldown: React.FC = () => {
         )}
         {list.data && list.data.rows.length > 0 && (
           <>
-            <KpiRowsTable rows={list.data.rows} kpi={kpi} typedOf={typedOf} />
+            <KpiRowsTable rows={list.data.rows} kpi={kpi} typedOf={typedOf} pageTime={day ? null : result.at} />
             <ListPager page={page} pageSize={PAGE} total={list.data.matched}
               pageCount={Math.max(1, Math.ceil(list.data.matched / PAGE))} onPageChange={setPage}
               note={search ? `${list.data.matched} of ${list.data.total} match the search` : undefined} />

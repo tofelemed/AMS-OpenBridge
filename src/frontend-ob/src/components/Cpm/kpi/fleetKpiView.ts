@@ -18,8 +18,46 @@ export const KPI_GROUPS: KpiGroup[] = [
   { id: 'coverage', title: 'What could not be judged', keys: ['not-assessable', 'stale', 'never-evaluated'] },
 ];
 
-export const pct = (count: number, denominator: number): number =>
-  denominator > 0 ? Math.round((count / denominator) * 100) : 0;
+/** CHG-456: the list behind "+N detected" on a card: a weaker sign, or a finding seen in one window so far. */
+const DETECTED: Partial<Record<FleetKpiKey, { key: FleetKpiKey; label: string }>> = {
+  oscillating: { key: 'oscillating-detected', label: 'Oscillation detected' },
+  valve: { key: 'valve-detected', label: 'Valve problem detected' },
+  effort: { key: 'effort-detected', label: 'Excessive effort detected' },
+};
+export const detectedOf = (card: FleetKpiKey) => DETECTED[card];
+/** The card a detected list belongs to (same icon, measure and proof); every other KPI is its own. */
+export const cardOf = (key: FleetKpiKey): FleetKpiKey =>
+  (Object.keys(DETECTED) as FleetKpiKey[]).find(card => DETECTED[card]!.key === key) ?? key;
+
+/** The share in whole %, or null where there is nothing to divide by: 0 of 0 is not known, never 0 (CHG-455). */
+export const pct = (count: number, denominator: number): number | null =>
+  denominator > 0 ? Math.round((count / denominator) * 100) : null;
+
+/** CHG-455: the figures only an assessed loop can be in, whatever their denominator ("Performing acceptably" is of the
+ *  monitored loops). With no assessed loop their 0 is not a count. Mode, saturation and cascade are measured on their own base. */
+const ON_ASSESSED = new Set<FleetKpiKey>([
+  'acceptable', 'no-fault-limited', 'finding', 'symptom', 'oscillating', 'valve', 'effort', 'periodic', 'counted-on-partner',
+  'oscillating-detected', 'valve-detected', 'effort-detected',
+  'bar-acceptable', 'bar-oscillating', 'bar-valve', 'bar-effort', 'bar-review', 'bar-counted-on-partner',
+]);
+
+/** The three cards about coverage: always as of now, also while the others show the last complete picture (CHG-455). */
+export const isAsOfNow = (key: FleetKpiKey): boolean =>
+  key === 'not-assessable' || key === 'stale' || key === 'never-evaluated';
+
+/** The assessed loops of the picture the performance figures come from (`states` is always as of now). */
+export const assessedOf = (k: Pick<FleetKpis, 'performance' | 'states'>): number => k.performance?.assessed ?? k.states.assessed;
+
+/** Is there anything behind this figure? A figure with nothing behind it shows "—"; a real 0 stays 0 (CHG-455). */
+export const hasBase = (f: Pick<FleetKpiFigure, 'key' | 'denominator'>, assessed: number | undefined): boolean =>
+  f.denominator > 0 && !(assessed === 0 && ON_ASSESSED.has(f.key));
+
+export const figureText = (f: FleetKpiFigure, assessed: number | undefined): string => (hasBase(f, assessed) ? String(f.count) : '—');
+
+/** The card's hover line: "25 % of 12 assessed loops", or what is missing ("No assessed loops"). */
+export const shareText = (f: FleetKpiFigure, assessed: number): string =>
+  (hasBase(f, assessed) ? `${pct(f.count, f.denominator)} % of ${f.denominator} ${f.denominatorLabel}`
+    : `No ${ON_ASSESSED.has(f.key) ? 'assessed loops' : f.denominatorLabel}`);
 
 export function kpiTone(f: FleetKpiFigure, outOfModeTarget = 0.10): CpmTone {
   if (f.key === 'acceptable') return f.count > 0 ? 'good' : 'muted';
@@ -68,9 +106,8 @@ export const reasonsText = (k: FleetKpis): string =>
 export function basisRows(k: FleetKpis): Array<[term: string, meaning: string]> {
   const b = k.basis;
   return [
-    ['Each monitored loop', `Counted once, from its newest ${b.windowKind} result, at most ${Math.round(b.freshSeconds / 60)} min old.`],
+    ['Each monitored loop', `Counted once, from its newest ${b.windowKind} result, at most ${Math.round(b.freshSeconds / 60)} min old. When data stops, the cards keep the last complete picture.`],
     ['In auto mode', `AUTO / CASCADE ≥ ${Math.round(b.normalModeMin * 100)} % of the window.`],
     ['Saturated / at limit', `OP fully open or closed > ${Math.round(b.saturationMax * 100)} % of the window.`],
-    ['Findings', 'Suspected or confirmed.'],
   ];
 }

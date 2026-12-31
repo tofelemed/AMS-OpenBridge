@@ -11,6 +11,7 @@ vi.mock('@oicl/openbridge-webcomponents-react/components/button/button', () => (
 }));
 vi.mock('./kpi/KpiTrendChart', () => ({ KpiTrendChart: () => <p>chart</p> }));
 vi.mock('./kpi/KpiRowsTable', () => ({ KpiRowsTable: () => <p>rows</p> }));
+vi.mock('../../cpa/siteTime', async orig => ({ ...(await orig<typeof import('../../cpa/siteTime')>()), siteZone: () => 'UTC' }));
 vi.mock('./plantScope', () => ({ useCpmScope: () => ({ params: {}, active: false }) }));
 vi.mock('../../hooks/useLoopTypes', () => ({ useStructures: () => ({ data: [] }) }));   // CHG-387: the shared structure list
 vi.mock('./kpi/useFleetKpis', () => ({ useFleetKpis: vi.fn(), useFleetKpiLoops: vi.fn(), useFleetKpiTrend: vi.fn() }));
@@ -25,7 +26,6 @@ const kpis = {
   states: { notAssessable: 12 },
   notAssessableByReason: [{ reason: 'INSUFFICIENT_DATA', count: 7 }, { reason: 'EXCLUDED_MAINTENANCE', count: 5 }],
   segments: [],
-  previous: { kpis: [{ ...figure('stale', 141) }] },
 };
 const list = (total: number, extra: object = {}) => ({ data: { total, matched: total, rows: [{ loopId: 'FIC1' }], figure: null, ...extra }, isError: false });
 
@@ -61,6 +61,83 @@ describe('CpmKpiDrilldown', () => {
     expect(container.textContent).not.toMatch(/\bpp\b/);
     expect(screen.queryByText('Since 24 h ago')).toBeNull();
     expect(screen.queryByText(/^matches/)).toBeNull();
+  });
+
+  // CHG-455: the time of the figures beside the switch; — where no loop was judged
+  describe('last calculated (CHG-455)', () => {
+    const last = { ...kpis, pictureAt: '2026-12-30T14:15:00Z', lastPicture: true, performance: { assessed: 0 },
+      kpis: [figure('stale'), { ...figure('acceptable', 0), label: 'Performing acceptably' }, { ...figure('oscillating', 0), label: 'Oscillating', denominator: 0, denominatorLabel: 'assessed loops' }] };
+    const band = () => screen.getByRole('region', { name: 'KPI and its controls' });
+
+    it('says when the figures were calculated, directly before 12h | 24h, also for a KPI that is as of now', () => {
+      vi.mocked(useFleetKpis).mockReturnValue({ data: last, isError: false } as never);
+      open('/cpm?review=stale');
+      const text = band().querySelector('.cpm-lastcalc')!;
+      expect(text.textContent).toBe('Last calculated 30 Dec · 14:15');
+      expect(text.nextElementSibling).toBe(screen.getByRole('group', { name: 'Fused evaluation window' }));
+    });
+
+    it('keeps the number, the trend and the rows when a refresh fails, with no error panel', () => {
+      const failed = (hook: unknown) => vi.mocked(hook as typeof useFleetKpis).mockReturnValue({ ...vi.mocked(hook as typeof useFleetKpis)({} as never), isError: true, error: new Error('Failed to fetch') } as never);
+      for (const hook of [useFleetKpis, useFleetKpiLoops, useFleetKpiTrend]) failed(hook);
+      open('/cpm?review=stale');
+      expect(screen.queryByText(/unavailable/)).toBeNull();
+      expect(screen.getByRole('heading', { name: '165 loops' })).toBeTruthy();
+    });
+
+    it('says nothing there while a trend day is picked: the list names that day', () => {
+      vi.mocked(useFleetKpis).mockReturnValue({ data: last, isError: false } as never);
+      open('/cpm?review=stale&day=2026-11-05T20:00:00Z');
+      expect(band().querySelector('.cpm-lastcalc')).toBeNull();
+    });
+
+    it('shows — and no 0 % where no loop was assessed', () => {
+      vi.mocked(useFleetKpis).mockReturnValue({ data: last, isError: false } as never);
+      open('/cpm?review=oscillating');
+      expect(band().querySelector('.cpm-kpicard__value')!.textContent).toBe('—');
+      expect(band().querySelector('.cpm-kpi-figure__of')!.textContent).toBe('of 0 assessed loops');
+      cleanup();
+      open('/cpm?review=acceptable');
+      expect(band().querySelector('.cpm-kpicard__value')!.textContent).toBe('—');
+      expect(band().textContent).not.toMatch(/0 %/);
+    });
+  });
+
+  // CHG-456: the lists behind "+N detected" on three Overview cards
+  describe('detected lists (CHG-456)', () => {
+    const card = (key: string, label: string, count: number, detected?: number) => ({ ...figure(key, count), label, detected, denominatorLabel: 'assessed loops' });
+    const withDetected = { ...kpis, performance: { assessed: 241 }, kpis: [card('oscillating', 'Oscillating', 0, 16), card('valve', 'Suspected valve problem', 0, 0), card('saturated', 'Saturated / at limit', 5)] };
+    const pick = () => screen.getByRole('combobox', { name: 'Show another KPI' }) as HTMLSelectElement;
+
+    it('shows the number, the rule and the icon tone of a detected list', () => {
+      vi.mocked(useFleetKpis).mockReturnValue({ data: withDetected, isError: false } as never);
+      vi.mocked(useFleetKpiLoops).mockReturnValue(list(16, { figure: { ...card('oscillating-detected', 'Oscillation detected', 16), rule: 'Weaker' } }) as never);
+      open('/cpm?review=oscillating-detected');
+      const band = screen.getByRole('region', { name: 'KPI and its controls' });
+      expect(band.querySelector('.cpm-kpicard__value')!.textContent).toBe('16');
+      expect(band.querySelector('.cpm-kpi-figure__icon')!.className).toContain('cpm-kpicard__icon--warn');
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Oscillation detected');
+      expect(screen.getByRole('heading', { name: '16 loops' })).toBeTruthy();
+      expect(screen.getByText('chart')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'How this number is calculated' }));
+      expect(screen.getByText('Detected: score 35 to 74, or found in one window so far')).toBeTruthy();
+    });
+
+    it('names each one in the dropdown after its card, only when the server has it', () => {
+      vi.mocked(useFleetKpis).mockReturnValue({ data: withDetected, isError: false } as never);
+      open('/cpm?review=oscillating-detected');
+      const options = [...pick().options].map(o => o.textContent);
+      expect(options.slice(options.indexOf('Oscillating'), options.indexOf('Oscillating') + 4)).toEqual(['Oscillating', 'Oscillation detected', 'Suspected valve problem', 'Valve problem detected']);
+      expect(options).not.toContain('Excessive effort detected');
+      expect(pick().selectedOptions[0].textContent).toBe('Oscillation detected');
+    });
+
+    it('is named also before the figures arrive', () => {
+      vi.mocked(useFleetKpis).mockReturnValue({ data: undefined, isError: false } as never);
+      vi.mocked(useFleetKpiLoops).mockReturnValue({ data: undefined, isError: false } as never);
+      open('/cpm?review=effort-detected');
+      expect(pick().selectedOptions[0].textContent).toBe('Excessive effort detected');
+    });
   });
 
   it('names one loop in the singular', () => {

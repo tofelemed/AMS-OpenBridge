@@ -118,8 +118,11 @@ describe('conclusionLimits', () => {
   });
 
   it('keeps the reason a score stopped where it did on screen', () => {
-    const capped = { ...finding, confidence: 0.54, narrative: { selectedFamily: null, recommendation: null, statusReason: 'persistence_cap agree=1/3' } };
-    expect(conclusionLimits(capped, { basis: null, limits: [], machineReason: null }).lines).toEqual(['Evidence score capped at 54: not yet persistent (1 of 3 windows agree)']);
+    const capped = { ...finding, confidence: 0.54, narrative: { selectedFamily: null, recommendation: null, statusReason: 'persistence_cap agree=1/2' } };
+    // CHG-457: once, not also as the flag's own line
+    const flag = 'Found in one complete window so far: a finding needs 2 of the last 3';
+    expect(conclusionLimits({ ...capped, narrative: null as never }, { basis: null, limits: [flag], machineReason: null }).lines).toEqual([flag]);
+    expect(conclusionLimits(capped, { basis: null, limits: [flag], machineReason: null }).lines).toEqual(['Evidence score capped at 54: found in 1 of the 2 complete windows needed']);
   });
 
   it('gives a window that was not judged its reason in words', () => {

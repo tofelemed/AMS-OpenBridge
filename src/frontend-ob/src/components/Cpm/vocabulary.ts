@@ -62,6 +62,9 @@ const REASON: Record<string, string> = {
   NON_FOLLOWING_DWELL: 'Valve did not follow its command', DISABLED_BY_CONFIG: 'Switched off in configuration',
   NO_OBJECTIVE: 'No control objective declared', NO_SPAN: 'No engineering span declared', PEER_UNOBSERVED: 'Peer loop has no samples',
   MODE_TRANSFER: 'Controller changed mode', ACTUATOR_CONSTRAINT: 'Valve at its limit', REGION_EXIT: 'PV left its operating region', SUPERSEDED_BY_EVENT: 'Superseded by a later event', CAPTURE_MAX: 'Capture reached its maximum length',
+  // CHG-457: what kept a finding's score down
+  PERSISTENCE_CAP: 'Found in one window so far', FEW_PERIODS: 'Fewer than 3 periods checked', VALVE_NOT_MOVING: 'Valve hardly moved',
+  EFFORT_NOT_SCALED: 'No usable PV range', PV_RANGE_SUSPECT: 'PV range looks wrong', AT_LIMIT: 'Valve at a limit most of the window',
   // CHG-212 / CHG-214: controller tuning from the DCS (P, I, D) and the tuning advice
   TUNING_CHANGED: 'Controller tuning changed', CONTROLLER_FORM_UNKNOWN: 'Tuning not received from the DCS', PV_RANGE_NOT_SET: 'No PV range recorded',
   LAMBDA_NOT_APPROVED: 'No approved λ', DEAD_TIME_ZERO: 'The model has no dead time', DEAD_TIME_RULE: 'Dead time (default until approved)',

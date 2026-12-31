@@ -58,6 +58,17 @@ describe('limitationsOf', () => {
     ]);
     expect(limitationsOf(undefined)).toEqual([]);
   });
+  // CHG-457
+  it('says what each limit of the score means', () => {
+    expect(limitationsOf(['PERSISTENCE_CAP', 'FEW_PERIODS', 'VALVE_NOT_MOVING', 'EFFORT_NOT_SCALED', 'PV_RANGE_SUSPECT', 'AT_LIMIT'])).toEqual([
+      'Found in one complete window so far: a finding needs 2 of the last 3',
+      'Fewer than 3 full oscillation periods could be checked: too few to confirm',
+      'The valve hardly moved: the finding stays detected',
+      'No usable PV range: excessive effort stays detected',
+      'PV range looks wrong: the PV moves more than this range allows',
+      'Valve at a limit for more than half of the window: oscillation, sticking and effort are not judged',
+    ]);
+  });
   it('words the cascade flag as its cause does, never "Cascade not closed" (CHG-376)', () => {
     expect(limitationsOf(['CASCADE_NOT_CLOSED'])).toEqual([
       'Closed too little to judge the pair: the cascade was closed less than 90 % of the window, so no pair cause is named',

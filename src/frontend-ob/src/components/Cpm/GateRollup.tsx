@@ -11,7 +11,7 @@
 import React from 'react';
 import type { CpmHeatmapLoop } from '../../api/cpmApi';
 import { GateTierRow } from './blocks/GateTierRow';
-import { gateFailureCounts, gateName } from './gateStatus';
+import { gateFailureCounts, gateName, isJudged } from './gateStatus';
 
 export const GateRollup: React.FC<{
   loops: CpmHeatmapLoop[];
@@ -23,7 +23,12 @@ export const GateRollup: React.FC<{
     () => new Map(gateFailureCounts(loops, gateKeys).map(c => [c.key, c])), [loops, gateKeys]);
 
   if (![...byKey.values()].some(c => c.total > 0)) {
-    return <p className="cpm-copy cpm-rollup__none">No gate is holding back any loop in scope for this window.</p>;
+    // CHG-455: with no loop evaluated there is no all clear to give
+    return (
+      <p className="cpm-copy cpm-rollup__none">
+        {loops.some(isJudged) ? 'No gate is holding back any loop in scope for this window.' : 'No loop was evaluated in this window.'}
+      </p>
+    );
   }
 
   return (

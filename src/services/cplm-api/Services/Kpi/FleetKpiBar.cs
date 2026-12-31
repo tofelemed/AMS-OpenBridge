@@ -58,8 +58,8 @@ public static class FleetKpiBar
     /// <summary>A key GET loops accepts: every card and drill-down key, and every bar state.</summary>
     public static bool IsListKey(string key) => FleetKpiClassifier.Keys.Contains(key) || States.Any(s => s.Key == key);
 
-    /// <summary>The key a bar list orders and explains its rows by: the card it comes from.</summary>
-    public static string RowKey(string key) => States.FirstOrDefault(s => s.Key == key).RowKey ?? key;
+    /// <summary>The key a bar or detected list (CHG-456) orders and explains its rows by: the card it comes from.</summary>
+    public static string RowKey(string key) => States.FirstOrDefault(s => s.Key == key).RowKey ?? FleetKpiDetected.CardOf(key) ?? key;
 
     /// <summary>The same for one row: Needs review holds two kinds of loop, and each is explained by its own measure.</summary>
     public static string RowKeyFor(string key, KpiLoop l) =>

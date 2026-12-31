@@ -217,6 +217,10 @@ export function drivingGates(row: CpmHeatmapLoop, gateKeys: string[]): string[] 
 export const isEvaluated = (row: CpmHeatmapLoop): boolean =>
   row.diagnosis !== 'NOT_EVALUATED';
 
+/** CHG-455: did this row get a judgement? Without one in the list, "nothing is held back" would be a false all clear. */
+export const isJudged = (row: CpmHeatmapLoop): boolean =>
+  isEvaluated(row) && row.diagnosis !== 'INSUFFICIENT_DATA' && !row.diagnosis.startsWith('EXCLUDED');
+
 /** Row-set the matrix is showing. `attention` is the default: see filterRows. */
 export type RowFilter = 'attention' | 'evaluated' | 'notEvaluated' | 'all';
 
@@ -296,15 +300,4 @@ export function gateFailureCounts(
     }
     return { key, warn, bad, total: warn + bad };
   });
-}
-
-/** Newest window end across the served rows — drives the staleness indicator. */
-export function latestWindowEnd(loops: CpmHeatmapLoop[]): number | null {
-  let newest: number | null = null;
-  for (const row of loops) {
-    if (!row.windowEnd) continue;
-    const t = Date.parse(row.windowEnd);
-    if (!Number.isNaN(t) && (newest == null || t > newest)) newest = t;
-  }
-  return newest;
 }

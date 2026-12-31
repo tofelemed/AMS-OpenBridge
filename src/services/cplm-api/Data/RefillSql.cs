@@ -40,12 +40,17 @@ public static class RefillSql
     /// Per registry loop r: the newest LIVE row of the kind (the any-row index probe) with its refill facts, as
     /// <c>rf.has_row, rf.newest_end, rf.newest_is_verdict, rf.refilling, rf.coverage_from</c>.
     /// </summary>
-    public static readonly string NewestProbe = $"""
+    public static readonly string NewestProbe = NewestProbeSql(false);
+
+    /// <summary>CHG-455: the same probe as of @asOf, for a last picture (the review list).</summary>
+    public static readonly string NewestProbeAsOf = NewestProbeSql(true);
+
+    private static string NewestProbeSql(bool asOf) => $"""
         LEFT JOIN LATERAL (
             SELECT TRUE AS has_row, g.window_end AS newest_end, {IsVerdict("g")} AS newest_is_verdict,
-                   {Refilling("g")} AS refilling, {CoverageFrom("g")} AS coverage_from
+                   {Refilling("g", asOf ? "@asOf" : "now()")} AS refilling, {CoverageFrom("g")} AS coverage_from
             FROM analytics.cplm_gate_results g
-            WHERE lower(g.loop_id) = lower(r.loop_id) AND g.window_kind = @windowKind AND g.purpose = 'LIVE'
+            WHERE lower(g.loop_id) = lower(r.loop_id) AND g.window_kind = @windowKind AND g.purpose = 'LIVE'{(asOf ? " AND g.window_end <= @asOf" : "")}
             ORDER BY g.window_end DESC NULLS LAST, g.created_at DESC
             LIMIT 1
         ) rf ON TRUE
