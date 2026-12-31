@@ -7,8 +7,8 @@
 | Audience | CPA development lead; whoever operates or changes the ingestion service |
 | Component | `traverse-ingestion-service`, MQTT path of data source `f10c2493-9538-4093-9f55-25d709d9a8b0` ("HDPE OT loops (PIDParams)") |
 | Production baseline | CPA v2.11.0 (`c1a3deb6`), with the 847-filter workaround of 2026-12-30 15:21:27Z |
-| Change record | CHG-454, proposed release v2.11.1 |
-| Status | **Implemented and tested on the development PC. Not bundled, not deployed.** Production retest open (section 7) |
+| Change record | CHG-454, release v2.11.1 |
+| Status | **Implemented, tested on the development PC and built as v2.11.1** (bundle `release-out/v2.11.1-20261231` (156 MB, 64 checksums OK), source `c1737a1f`, image ingestion-service `5ab1672927cd` (PROD)). Not deployed. Production retest open (section 7) |
 | Related | Phase 1 review (`CPA-DEV-ING-001-phase1-review.md`), CPA-CHG-20261230, CPA-INC-20261125 Rev C, risk R-19 |
 
 Rev B records the behaviour confirmed in the code, the design as built, and the test results. Measurements and code references of the
@@ -157,6 +157,7 @@ rows are the final code.
 | **T-10** process killed under load, broker session kept | **Pass.** Running again after 20 s. Only the four slots of the downtime are empty, nothing double |
 | **T-11** malformed payloads from unregistered loops, in T-1 | **Pass.** 87 sources with such a payload stored, no failed write |
 | **Extra:** Kafka stopped for 12 min, room for only 1,000 samples | As designed: 10,241 oldest samples dropped and counted, exactly one whole-source data gap of 11.1 min. 2 of 3,621 samples arrived twice, see below |
+| **Extra:** the image of the bundle itself, 2 min with malformed messages | 72,058 of 72,058 messages processed, no empty slot, values at most 3.4 s old, 59 malformed = 59 dead letters |
 | **Extra:** a MODE text of 1.5 MB for one loop, 2 min, final code | Only the 2 samples with that text dropped and counted. The other 76 loops: no empty slot, values at most 4.6 s old |
 | **Extra:** `UnregisteredPolicy=deadletter` | 57,598 dead letters for 57,598 unregistered messages, no empty slot, age max 3.4 s |
 
@@ -201,8 +202,7 @@ The constraints of Rev A hold: `deploy.sh --prod --skip-migration`, no `ALLOW_FL
 
 | Item | Who |
 |---|---|
-| Approve the bundle and the version number (proposal: v2.11.1) | CPA development lead |
-| `feat/loop-types` (the source running at Marun) and this branch are only on the development PC; push them | CPA development lead |
+| Decide the date of the deployment | CPA development lead |
 | Is any registered loop published on two branches, for example `SYS` and `U100_...`? Its values would mix into one loop | plant check |
 | How many loops are active in the registry? 997 samples a minute is more than 77 loops can make | plant check |
 | Was the hole of 30 Dec, about 15:05 to 15:21 UTC, backfilled? | plant check, runbook B |

@@ -7543,11 +7543,11 @@ switches a unit to ENFORCE after 14 days of watching.
 - Rollback: run sheet section R (images re-tagged, previous jar, Long / Fusion from the pre-swap savepoints within 240 min, else
   fresh; SQL rollbacks optional, reverse order).
 
-## Release v2.11.1 (proposed, NOT BUILT) — CHG-454: ingestion keeps up with the full plant feed (CPA-DEV-ING-001)
+## Release v2.11.1 (BUILT 31 Dec 2026, not deployed) — CHG-454: ingestion keeps up with the full plant feed (CPA-DEV-ING-001)
 
-**Status: built and tested on the development PC, not bundled, not deployed.** Branch `fix/ingestion-throughput` (worktree
-`AMS-open-ingestion`) from `feat/loop-types` (`34f830b5`, plant v2.11.0 = `c1a3deb6` plus documents), committed locally, not pushed.
-Owner approval of the Phase 1 design: 30 Dec 2026. The version number is a proposal.
+**Status: tested and BUILT 31 Dec 2026, not deployed.** Bundle `release-out/v2.11.1-20261231` (156 MB, 64 checksums OK), source `c1737a1f`, image ingestion-service `5ab1672927cd` (PROD); no Flink, SQL or `.env` part. Branch `fix/ingestion-throughput` (worktree
+`AMS-open-ingestion`) from `feat/loop-types` (`34f830b5`, plant v2.11.0 = `c1a3deb6` plus documents), pushed to origin.
+Owner approval of the Phase 1 design: 30 Dec 2026.
 
 **Services updated:** `traverse-ingestion-service` only (image and seven optional compose settings with defaults). **No SQL, topic,
 historian, Flink or frontend change; no `.env` change needed.** Host tooling: `migration/daily-check.sh`.
@@ -7586,10 +7586,11 @@ restart, Kafka stop and process kill as designed. 1,171 loops: 3 of 3 runs witho
 it, on the overloaded development PC, one of two runs left 784 of 67,918 slots empty. Full table: `docs/next-release/CPA-DEV-ING-001-revB.md` section 6.
 
 **Not in this release:** subscription built from the loop registry (Change 4 of the document); the alarm on the Pipeline Health page;
-the backfill defects DEF-1 / DEF-2; CHG-226.
+the backfill defects DEF-1 / DEF-2; CHG-226. Follow-up for the next ingestion change: the log limiter keeps one entry per different
+unreadable MODE text (as v2.11.0); a data source that sends endless different texts would let it grow.
 
 **Scripts to run (version):**
-- Build box, only after the owner's yes: manifest `migration/deploy/releases/v2.11.1.txt` (one line: `traverse-ingestion-service`), then
+- Build box (done 31 Dec on the owner's word; needs a Flink jar in `src/flink/target`, not shipped: the plant's was copied there): manifest `migration/deploy/releases/v2.11.1.txt` (one line: `traverse-ingestion-service`), then
   `python migration/deploy/build-release.py --release v2.11.1 --skip-jar`.
 - Plant VM: `docs/next-release/v2.11.1-PROD-RUNBOOK.md`: one image, `deploy.sh --prod --skip-migration`, Flink untouched; then the
   subscription back to the 11 wildcard filters as a separate step with its own rollback.

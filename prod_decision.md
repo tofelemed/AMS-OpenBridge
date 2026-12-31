@@ -824,7 +824,7 @@ DCS inputs and what the app does until they arrive: `docs/next-release/loop-type
 | Where things are changed | loop: Edit loop from the loop page; instrument link: the loop page's signal rows only (not in Edit loop); structure Change / End / Confirm: the structure page only (Edit loop links to it) |
 | Lists | Loop Registry: Loop, Type, Structure, Ready; Structures: Name, Type, Status, From; Instruments: Device, Type, State, Linked loop, Last report. Detail stays on the sub pages |
 
-## Live feed: speed, dead letters, late-feed alarm (CHG-454, proposed v2.11.1, not deployed)
+## Live feed: speed, dead letters, late-feed alarm (CHG-454, v2.11.1, built 31 Dec 2026, not deployed)
 
 Service: `traverse-ingestion-service` only. No SQL, topic or Flink change. Why: the incident of 30 Dec 2026 (section 6). Design and
 test results: `docs/next-release/CPA-DEV-ING-001-revB.md`. Operation: `docs/ot-data-integration/10-ot-loop-ingestion-runbook.md`
